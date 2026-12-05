@@ -1,5 +1,6 @@
 import Foundation
 import CoreBluetooth
+import UIKit
 
 // ===========================================================================
 //  CATTransport.swift — transport abstraction + BLE UART serial transport
@@ -284,22 +285,18 @@ extension BLESerialTransport: CBCentralManagerDelegate, CBPeripheralDelegate {
 /// IC-705 BLE example. Thread-safety is hand-managed with a dedicated queue + lock,
 /// so the type is `@unchecked Sendable`.
 final class IComBLESerialTransport: NSObject, CATTransport, @unchecked Sendable {
-    /// Name shown in the radio's Pairing/Connect list. Must be exactly 16 bytes.
-    static let ourDeviceName = "ORBITDECK APP   "
+    static func deviceName(from phoneName: String) -> String {
+        let latin = phoneName.applyingTransform(StringTransform("Any-Latin; Latin-ASCII"), reverse: false) ?? phoneName
+        let printable = latin.unicodeScalars.map { (0x20...0x7E).contains($0.value) ? Character($0) : " " }
+        let words = String(printable).uppercased().split(separator: " ")
+        let name = words.isEmpty ? "IPHONE" : words.joined(separator: " ")
+        return String((name + String(repeating: " ", count: 16)).prefix(16))
+    }
 
     // Icom UART service; one characteristic carries both directions.
     // Computed (not stored) so the non-Sendable CBUUID isn't a shared global.
     static var icomService: CBUUID { CBUUID(string: "14CF8001-1EC2-D408-1B04-2EB270F14203") }
     static var icomCharacteristic: CBUUID { CBUUID(string: "14CF8002-1EC2-D408-1B04-2EB270F14203") }
-
-    /// Stable per-install ID the radio uses (with the name) to remember this pairing.
-    static var installationID: String {
-        let key = "OrbitDeckIOS.installationUUID"
-        if let id = UserDefaults.standard.string(forKey: key), id.count == 36 { return id }
-        let id = UUID().uuidString
-        UserDefaults.standard.set(id, forKey: key)
-        return id
-    }
 
     enum BLEError: LocalizedError, Equatable {
         case accessNotGranted
@@ -366,9 +363,11 @@ final class IComBLESerialTransport: NSObject, CATTransport, @unchecked Sendable 
     /// writes don't collide; only the final access grant is required.
     private func signIn() async throws {
         lock.withLock { configSeen.removeAll(); rxBuffer.removeAll() }
-        write(CATCodec.civBLEConfigFrame(cfgCommand: 0x61, payload: Array(Self.installationID.utf8)))
+        let name = Self.deviceName(from: await MainActor.run { UIDevice.current.name })
+        ODLog.shared.log("icom BT: signing in as \"\(name)\", ID \(identifier.uuidString.uppercased())", category: "cat")
+        write(CATCodec.civBLEConfigFrame(cfgCommand: 0x61, payload: Array(identifier.uuidString.uppercased().utf8)))
         _ = await awaitConfig(0x61, timeout: 0.5)
-        write(CATCodec.civBLEConfigFrame(cfgCommand: 0x62, payload: Array(Self.ourDeviceName.utf8)))
+        write(CATCodec.civBLEConfigFrame(cfgCommand: 0x62, payload: Array(name.utf8)))
         _ = await awaitConfig(0x62, timeout: 0.5)
         write(CATCodec.civBLEConfigFrame(cfgCommand: 0x63, payload: [0xEE, 0x39, 0x09, 0x10]))
         guard await awaitConfig(0x64, timeout: 5) else { throw BLEError.accessNotGranted }
