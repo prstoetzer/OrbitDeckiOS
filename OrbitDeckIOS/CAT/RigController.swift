@@ -52,12 +52,33 @@ final class RigController: ObservableObject {
     /// apart from FT4's `holdDoppler` so neither clears the other's hold: while it's on, the
     /// periodic loop AND `stepDopplerNow()` (FT4's per-slot step) leave the dial alone.
     private(set) var externalHold = false
+    /// Set while the CW keyer has text on the air (`setCWSendingHold`): the uplink isn't
+    /// retuned (a frequency change mid-element corrupts the keying on many radios), nor is
+    /// a downlink that shares the transmitting VFO. A separate downlink VFO keeps tracking.
+    private(set) var cwSendingHold = false
     /// "<NORAD>|<transponder id>" the FT4 hold applies to ("" = not yet known).
     private var holdSatTp = ""
     /// True while the hold is bypassed because CAT is on a different transponder (logged once).
     private var holdScopeMismatch = false
     /// Which transponder of the selected satellite CAT tracks.
     @Published var transponderID: String?
+    /// True while RX isofrequency is in effect (ISO chosen, the option on, and an eligible
+    /// transponder): the downlink is parked and the uplink follows it.
+    @Published private(set) var isoActive = false
+    /// The radio tracks the Moon (EME) instead of a satellite: echo Doppler on the band
+    /// frequency in `CATTuning.emeFrequencyHz` (see `moonTick`). Never persisted — off at
+    /// launch — and never shown in satellite-only places (pass reminders, Live Activity,
+    /// the watch, hams.at).
+    @Published var moonTarget = false {
+        didSet {
+            guard moonTarget != oldValue else { return }
+            // Re-engage (layout, modes) on the next tick: the Moon's, or the satellite's again.
+            lastEngageKey = ""
+            if moonTarget { tiltTuning = false }
+            ODLog.shared.log("radio target: \(moonTarget ? "Moon (EME)" : "satellite")", category: "cat")
+            if connected { Task { await stepDopplerNow() } }
+        }
+    }
     /// True while the passband offset is pinned at the transponder edge (clamped in `tick`).
     @Published private(set) var atPassbandEdge = false
     /// The satellite CAT is engaged on (nil = not yet / disconnected). During a pass it
@@ -189,8 +210,10 @@ final class RigController: ObservableObject {
         if connected, dopplerHeld() { Task { await stepDopplerNow() } }   // FT4 is slot-gated
     }
 
-    /// "<NORAD>|<transponder id>" CAT is tracking now, or "" if none.
+    /// "<NORAD>|<transponder id>" CAT is tracking now, or "" if none ("moon" while the radio
+    /// tracks the Moon, so no satellite-scoped FT4 hold or data-mode request applies).
     private func currentSatTp() -> String {
+        if moonTarget { return "moon" }
         guard let sat = trackedSatellite, let tp = transponder(for: sat) else { return "" }
         return "\(sat.id)|\(tp.id)"
     }
@@ -290,10 +313,20 @@ final class RigController: ObservableObject {
     /// Previous tick's commanded downlink dial + time, for the adaptive-deadband (D2)
     /// Doppler-slew estimate. Reset in startLoop().
     private var lastTickRxReal: Int64 = 0
+    private var lastTickTxReal: Int64 = 0
+    /// RX isofrequency: the parked receive dial (rig units), 0 = not known yet. Cleared on
+    /// each engage (a new satellite, transponder or mode).
+    private var isoParkedRxRig: Int64 = 0
     private var lastTickTime = Date.distantPast
     /// While the operator is turning the dial on the followed leg, Doppler on that leg is
     /// paused until this time (a short settle window) so we don't fight them mid-turn.
     private var followSettleUntil = Date.distantPast
+    /// Dial-follow bookkeeping (`DialFollowGuard`): per leg, when we last wrote it, what we
+    /// wrote, and what it was before that (rig units); and missed follow reads in a row.
+    private var legWrittenAt: [RigRole: Date] = [:]
+    private var legWrittenHz: [RigRole: Int64] = [:]
+    private var legPreviousHz: [RigRole: Int64] = [:]
+    private var followReadMisses = 0
 
     private struct LiveLink {
         let slot: RigSlot
@@ -317,7 +350,27 @@ final class RigController: ObservableObject {
         /// The self-test's short-lived link: its rigctld state lives in `selfTestInline`,
         /// never in the live links' bookkeeping.
         var selfTest = false
+        /// FlexRadio: the slices carrying the downlink and the uplink (set at engage).
+        var flexRx: Int?
+        var flexTx: Int?
     }
+
+    /// What a connected FlexRadio link is doing, for the Rig Control settings screen.
+    struct FlexLinkInfo: Sendable, Equatable {
+        var summary: String
+        var rxAntennas: [String]
+        var txAntennas: [String]
+        var slices: [FlexSlice]
+    }
+    /// FlexRadio links' state by link index (0 = Radio 1). Kept after a disconnect so the
+    /// antenna pickers still offer the radio's antennas.
+    @Published private(set) var flexInfo: [Int: FlexLinkInfo] = [:]
+    /// Slices OrbitDeck created on a FlexRadio (by link index), removed on disconnect.
+    private var flexCreatedSlices: [Int: [Int]] = [:]
+    /// The radio's own full-duplex setting before OrbitDeck changed it (by link index).
+    private var flexDuplexRestore: [Int: Bool] = [:]
+    /// Why a FlexRadio link couldn't be set up at engage (fails the connection).
+    private var flexEngageError: String?
 
     /// Links whose uplink CTCSS encoder OrbitDeck turned on (by `LiveLink.index`), so it
     /// is turned off again on a non-tone transponder and on an operator disconnect.
@@ -469,7 +522,20 @@ final class RigController: ObservableObject {
             }
 
             if statuses.allSatisfy({ $0.connected }) {
+                flexEngageError = nil
                 await engageOnce()
+                if let problem = flexEngageError {
+                    connecting = false; connected = false
+                    errorText = problem
+                    statusText = "Connection failed."
+                    if let i = links.firstIndex(where: { $0.spec.family == .flex }), i < statuses.count {
+                        statuses[i].connected = false; statuses[i].error = problem
+                    }
+                    ODLog.shared.log("FlexRadio engage failed: \(problem)", category: "cat")
+                    await sendFlexExit()
+                    await teardown()
+                    return
+                }
                 // An unkey that couldn't be sent when the link dropped (the radio may still
                 // be latched in transmit): send it now, before anything else drives the radio.
                 // After engageOnce, which learns a rigctld server's VFO syntax for `T 0`.
@@ -513,6 +579,11 @@ final class RigController: ObservableObject {
             let which = config.twoRadios ? "Radio \(i + 1)" : "the radio"
             return "Choose a BLE device for \(which) in Rig Control settings."
         }
+        for i in active where config.slots[i].spec?.family == .flex
+            && config.slots[i].host.trimmingCharacters(in: .whitespaces).isEmpty {
+            let which = config.twoRadios ? "Radio \(i + 1)" : "the FlexRadio"
+            return "Enter the IP address of \(which) in Rig Control settings (or pick it from the radios found on your network)."
+        }
         if ble.count == 2, config.slots[0].bleIdentifier == config.slots[1].bleIdentifier {
             return "Radio 1 and Radio 2 are set to the same BLE device. Each radio needs its own adapter (or its own built-in Bluetooth)."
         }
@@ -555,6 +626,7 @@ final class RigController: ObservableObject {
             await sendKenwoodSatExit()
             await sendSplitExit()
             await sendIcomSatExit()
+            await sendFlexExit()
             await teardown()
             statusText = "Not connected."
         }
@@ -696,6 +768,7 @@ final class RigController: ObservableObject {
         // A reconnect re-engages and re-records what it turns on.
         toneLinks.removeAll(); satModeLinks.removeAll()
         rigctldInline.removeAll(); rigctldCurrentVFO.removeAll()
+        flexCreatedSlices.removeAll(); flexDuplexRestore.removeAll()
         atPassbandEdge = false
     }
 
@@ -745,6 +818,11 @@ final class RigController: ObservableObject {
     }
 
     private func makeTransport(_ slot: RigSlot, spec: RadioSpec, index: Int) -> CATTransport {
+        // A FlexRadio only speaks SmartSDR, whatever transport an older config names.
+        if spec.family == .flex || slot.transport == .flex {
+            let port = UInt16(slot.port == 0 || slot.port == 50001 || slot.port == 4532 ? Int(FlexProtocol.port) : min(65535, max(1, slot.port)))
+            return FlexTransport(host: slot.host, port: port)
+        }
         switch slot.transport {
         case .network:
             let pass = OrbitSecretStore.get(index == 0 ? .rigPassword0 : .rigPassword1)
@@ -761,6 +839,8 @@ final class RigController: ObservableObject {
             // plain line-oriented TCP protocol. Default Hamlib NET port is 4532.
             let port = UInt16(slot.port == 0 ? 4532 : min(65535, max(1, slot.port)))
             return RotatorNetworkTransport(host: slot.host, port: port, udp: false)
+        case .flex:
+            return FlexTransport(host: slot.host)     // handled above
         }
     }
 
@@ -771,6 +851,12 @@ final class RigController: ObservableObject {
         for index in links.indices {
             let link = links[index]
             let addr = civAddr(link)
+            if link.spec.family == .flex {
+                let (engaged, problem) = await flexEngage(link)
+                links[index] = engaged
+                if let problem, flexEngageError == nil { flexEngageError = problem }
+                continue
+            }
             if link.split { links[index].directVFOB = await engageSplit(link); continue }
             // CardSat's YaesuRig::begin() sends CAT-ON on connect for both the
             // FT-847 (full-duplex) and the FT-736R. Mono FT-817-family legs don't.
@@ -931,7 +1017,7 @@ final class RigController: ObservableObject {
     private func startLoop() {
         timer?.cancel()
         lastSentRx = 0; lastSentTx = 0; lastEngageKey = ""; uplinkDeferTicks = 0
-        lastTickRxReal = 0; lastTickTime = .distantPast
+        lastTickRxReal = 0; lastTickTxReal = 0; lastTickTime = .distantPast; isoParkedRxRig = 0
         // A GCD timer on the main queue — reliable here, unlike a MainActor
         // `while { await Task.sleep }` loop, which can peg the main thread and
         // freeze the UI on this device. The overlap guard skips a tick if the
@@ -982,6 +1068,8 @@ final class RigController: ObservableObject {
         guard connected else { return }
         resolveEngagement()
         guard config.tuning.trackDoppler else { return bailLog("Track Doppler is off") }
+        // Moon (EME) radio target: its own tuning path, no satellite involved.
+        if moonTarget, let store { return await moonTick(observer: store.preferences.observer) }
         guard let store, let sat = trackedSatellite else { return bailLog("no satellite selected") }
         guard let tp = transponder(for: sat) else { return bailLog("no transponder for \(sat.name) — select one on the Home card") }
         if sat.id == store.selectedSatellite?.id { engagedTpID = tp.id }
@@ -998,6 +1086,15 @@ final class RigController: ObservableObject {
         if config.tuning.linearCW, tp.isLinear, !useDataModeForDigital {
             if dlMode == .usb || dlMode == .lsb { dlMode = .cw }
             if ulMode == .usb || ulMode == .lsb { ulMode = .cw }
+        }
+        // CW uplink only: the uplink leg sends CW, the downlink stays in its sideband. The
+        // carrier is offset by the CW pitch so it comes back as a tone, not at zero beat.
+        var cwUplinkOffset: Int64 = 0
+        if config.tuning.cwOnUplink(linear: tp.isLinear, digital: useDataModeForDigital), !config.tuning.linearCW {
+            if ulMode == .usb || ulMode == .lsb {
+                ulMode = .cw
+                cwUplinkOffset = config.tuning.cwUplinkOffsetHz(downlink: dlMode, invert: tp.invert)
+            }
         }
         let isFM = dlMode.isFM
         var deadband = Int64(isFM ? config.tuning.fmDeadbandHz : config.tuning.linearDeadbandHz)   // adapted near TCA (D2)
@@ -1016,6 +1113,9 @@ final class RigController: ObservableObject {
         // A data-mode request made before any transponder was known adopts this one.
         for (client, satTp) in dataModeClients where satTp.isEmpty { dataModeClients[client] = "\(sat.id)|\(tp.id)" }
         let key = "\(sat.id)|\(tp.id)|\(dlMode.rawValue)|\(ulMode.rawValue)|\(useDataModeForDigital)|\(tone.hz)"
+        // No mode, band or layout changes while the CW keyer is sending: they'd land
+        // mid-message. They go out on the first tick after it.
+        if key != lastEngageKey, cwSendingHold { return }
         if key != lastEngageKey {
             // A passband trim belongs to one bird/transponder: reset it when that changes
             // (e.g. automatic switching) so an RS-44 trim doesn't follow onto the next one.
@@ -1025,7 +1125,7 @@ final class RigController: ObservableObject {
                 lastEngageSatTp = satTp
             }
             lastEngageKey = key
-            lastSentRx = 0; lastSentTx = 0; uplinkDeferTicks = 0
+            lastSentRx = 0; lastSentTx = 0; uplinkDeferTicks = 0; isoParkedRxRig = 0
             rigctldCurrentVFO.removeAll()     // re-select the VFO once after an engage
             ODLog.shared.log("engage \(sat.name)/\(tp.id): dl=\(dlMode.rawValue) ul=\(ulMode.rawValue) \(isFM ? "FM" : "linear") tone=\(tone.hz > 0 ? String(format: "%.1f Hz", tone.hz) : "off") (\(tone.source.rawValue))", category: "cat")
             await reconcileLayout(tp: tp)
@@ -1046,27 +1146,47 @@ final class RigController: ObservableObject {
         // the operator's dial; Doppler resumes on it next tick. The other leg is always
         // re-commanded from the updated offset below, so following never starves tuning.
         // The live tune mode decides whether (and which leg) the rule follows.
-        let tuneMode = config.tuning.tuneMode
-        if config.tuning.followActive {
+        // Protections (DialFollowGuard): a read just after our own write, or a late echo
+        // of the pre-write frequency, is not mistaken for the operator; any move past the
+        // radio's read-back rounding (15 Hz SSB/CW, 250 Hz FM) is the operator's, so even a
+        // slow turn is never overwritten; and a missed read holds the leg (up to 3 ticks)
+        // instead of writing over a dial that may just have been turned.
+        var holdFollowedLeg = false
+        if config.tuning.followActive, !cwSendingHold {
             let followLeg = config.tuning.effectiveFollowLeg
             let last = (followLeg == .downlink) ? lastSentRx : lastSentTx
-            if last != 0, let fl = followLink(for: followLeg), !(fl.txHold && pttKeyed),
-               let obs = await readLegFreq(fl, leg: followLeg) {
-                let obsHz = Int64(obs)
-                let delta = obsHz - last
-                let thresh = max(Int64(30), deadband)
-                // Band-plausibility guard: only fold a read that's on the SAME band we last
-                // commanded for this leg (a wrong-VFO or garbled reply on a cross-band rig
-                // would otherwise corrupt the passband offset). Replaces the old 1 MHz cap.
-                if abs(delta) >= thresh, sameBand(obsHz, last) {
-                    let d = Double(delta)
-                    config.tuning.passbandOffsetHz += (followLeg == .downlink) ? d : (tp.invert ? -d : d)
-                    if followLeg == .downlink { lastSentRx = obsHz } else { lastSentTx = obsHz }
-                    // Pause Doppler on the followed leg for a short settle window so we don't
-                    // fight the operator while they're still turning (uplink gets a touch longer).
-                    let windowMs = followLeg == .uplink ? config.tuning.followUplinkResumeMs : config.tuning.followSettleMs
-                    followSettleUntil = Date().addingTimeInterval(Double(max(0, windowMs)) / 1000.0)
-                    if tp.isLinear, tp.bandwidth > 0 { clampPassband(tp) }
+            if last != 0, let fl = followLink(for: followLeg), !(fl.txHold && pttKeyed), fl.spec.canReadFreq {
+                let tolerance = DialFollowGuard.toleranceHz(fm: isFM, handheld: fl.spec.family == .kenwoodHandheld)
+                let read = await readLegFreq(fl, leg: followLeg).map { Int64($0) }
+                if let obsHz = read, sameBand(obsHz, last) {
+                    // Band-plausibility guard: only a read on the band we last commanded for
+                    // this leg counts (a wrong-VFO or garbled reply would corrupt the offset).
+                    followReadMisses = 0
+                    let verdict = DialFollowGuard.classify(
+                        observed: obsHz, lastSent: last, previousSent: legPreviousHz[followLeg] ?? 0,
+                        sinceWrite: Date().timeIntervalSince(legWrittenAt[followLeg] ?? .distantPast),
+                        tolerance: tolerance)
+                    switch verdict {
+                    case .still:
+                        break
+                    case .ignore:
+                        holdFollowedLeg = true
+                    case .moved(let delta):
+                        // Fold the operator's move into the passband offset. The followed leg
+                        // then LEADS: mark the observed dial as sent so it isn't re-commanded,
+                        // and pause Doppler on it until the settle window passes and a read
+                        // shows the dial still. The other leg follows from the new offset.
+                        let d = Double(delta)
+                        config.tuning.passbandOffsetHz += (followLeg == .downlink) ? d : (tp.invert ? -d : d)
+                        if followLeg == .downlink { lastSentRx = obsHz } else { lastSentTx = obsHz }
+                        holdFollowedLeg = true
+                        let windowMs = followLeg == .uplink ? config.tuning.followUplinkResumeMs : config.tuning.followSettleMs
+                        followSettleUntil = Date().addingTimeInterval(Double(max(0, windowMs)) / 1000.0)
+                        if tp.isLinear, tp.bandwidth > 0 { clampPassband(tp) }
+                    }
+                } else {
+                    followReadMisses += 1
+                    if followReadMisses <= DialFollowGuard.maxHeldMisses { holdFollowedLeg = true }
                 }
             }
         }
@@ -1092,75 +1212,121 @@ final class RigController: ObservableObject {
         if rrNow > 0 { leadSec *= 1.0 + 0.25 * min(1.0, rrNow / 1.5) }
         let when = Date().addingTimeInterval(leadSec)
         guard let look = try? OrbitPredictor.look(sat, observer: observer, at: when) else { return }
-        let offset = tp.isLinear ? Int64(config.tuning.passbandOffsetHz.rounded()) : 0
-        let downlink = tp.downlinkCenter + offset
-        let uplink: Int64 = {
-            let u = tp.uplinkCenter
-            guard tp.isLinear, u > 0 else { return u }
-            return tp.invert ? u - offset : u + offset
-        }()
         let cal = store.downlinkCalibrationHz(for: sat.id, transponder: tp.id, invert: tp.invert) + Double(config.tuning.calDownlinkHz)
-        let corrected = OrbitPredictor.dopplerFrequencies(downlinkHz: downlink, uplinkHz: uplink,
-                                                          rangeRateKmS: look.rangeRateKmS,
-                                                          downlinkCalibrationHz: cal,
-                                                          uplinkCalibrationHz: Double(config.tuning.calUplinkHz))
+        let hasUplink = tp.uplinkCenter > 0
+        // RX isofrequency: the receive dial is parked (read back each tick, so a dial move
+        // is honored) and the uplink is placed so your own signal returns on it.
+        var parkedRxReal: Int64?
+        if config.tuning.effectiveTuneMode == .isoRX,
+           IsoDoppler.eligible(tp, downlink: dlMode, uplink: ulMode, digital: useDataModeForDigital) {
+            parkedRxReal = await isoParkedRx(tp: tp, cal: cal, rangeRateKmS: rrNow, dlMode: dlMode)
+        }
+        let targets = DopplerPlanner.targets(tuning: config.tuning, tp: tp, downlinkMode: dlMode, uplinkMode: ulMode,
+                                             digital: useDataModeForDigital, uplinkExtraHz: cwUplinkOffset,
+                                             txRangeRateKmS: look.rangeRateKmS, rxRangeRateKmS: rrNow,
+                                             parkedRxHz: parkedRxReal, downlinkCalibrationHz: cal,
+                                             uplinkCalibrationHz: Double(config.tuning.calUplinkHz))
+        if targets.iso != isoActive { isoActive = targets.iso }
+        // ISO passband indicator: where the parked RX sits in the passband (heard at the
+        // RX range rate), so the Home slider and readouts show it. Moved in 10 Hz steps so
+        // the cards aren't re-rendered every tick.
+        if let heard = targets.heardOffsetHz, tp.isLinear, tp.bandwidth > 0 {
+            let half = Double(tp.bandwidth) / 2
+            let shown = min(half, max(-half, heard))
+            let current = config.tuning.passbandOffsetHz
+            if abs(shown - current) >= 10 || (abs(shown) >= half && shown != current) {
+                config.tuning.passbandOffsetHz = shown
+                clampPassband(tp)
+            }
+        }
         // Transverter LO: the rig tunes (real − LO).
-        let rxReal = corrected.rx, txReal = corrected.tx
+        let rxReal = targets.rx, txReal = targets.tx
         if downlinkDialHz != rxReal { downlinkDialHz = rxReal }
         if uplinkDialHz != txReal { uplinkDialHz = txReal }
         let rxRig = rxReal - config.tuning.xvtrDownlinkHz
         let txRig = txReal - config.tuning.xvtrUplinkHz
-        lastTargetTx = uplink > 0 ? txRig : 0
+        lastTargetTx = hasUplink ? txRig : 0
         lastTargetRx = rxRig
 
         // D2 — adaptive deadband: when the downlink Doppler is slewing fast (near TCA),
         // shrink the deadband so the dial updates more often exactly when it matters;
         // relax it back to the configured value away from TCA to spare the CI-V/BLE bus.
-        // Slew (Hz/s) = the per-tick change in the commanded downlink dial.
+        // Slew (Hz/s) = the per-tick change in the commanded downlink dial. With RX
+        // isofrequency the downlink is parked and the uplink carries both legs' Doppler
+        // (the parked RX's drift mapped through the transponder plus its own), so the
+        // commanded uplink's slew counts too.
         let nowTick = Date()
         let dt = max(0.02, nowTick.timeIntervalSince(lastTickTime))
-        let slewHzPerSec = lastTickRxReal == 0 ? 0 : abs(Double(rxReal - lastTickRxReal)) / dt
-        lastTickRxReal = rxReal; lastTickTime = nowTick
+        let rxSlew = lastTickRxReal == 0 ? 0 : abs(Double(rxReal - lastTickRxReal)) / dt
+        let txSlew = lastTickTxReal == 0 || txReal == 0 ? 0 : abs(Double(txReal - lastTickTxReal)) / dt
+        // The faster driven leg sets the slew (with ISO the parked RX barely moves and the
+        // uplink carries both legs' Doppler, so the uplink governs there too).
+        let slewHzPerSec = DopplerWriteGate.slew(rxHzPerSec: rxSlew, txHzPerSec: txSlew,
+                                                 mode: targets.mode, hasUplink: hasUplink)
+        lastTickRxReal = rxReal; lastTickTxReal = txReal; lastTickTime = nowTick
         // Ramp from the base deadband (slew ≤ 15 Hz/s) down to a floor (slew ≥ 35 Hz/s).
         // The floor is base/2 but never below 25 Hz and never ABOVE the base (so the tight
         // linear deadband is left alone; the coarse FM deadband is the one that benefits).
-        let baseDb = Double(deadband)
-        let floorDb = min(baseDb, max(25.0, baseDb / 2.0))
-        let ramp = min(1.0, max(0.0, (slewHzPerSec - 15.0) / 20.0))
-        deadband = Int64(baseDb - (baseDb - floorDb) * ramp)
+        deadband = DopplerWriteGate.adaptiveDeadband(base: deadband, slewHzPerSec: slewHzPerSec)
 
         // Throttled diagnostics (every ~5 s): confirms the loop is driving and shows the
         // target dials, so a "connected but nothing moves" report is answerable.
         if Date().timeIntervalSince(lastFreqLogAt) >= 5 {
             lastFreqLogAt = Date()
-            ODLog.shared.log("tune rx=\(rxRig) tx=\(txRig) dl=\(dlMode.rawValue) ul=\(ulMode.rawValue)", category: "cat")
+            ODLog.shared.log("tune rx=\(rxRig) tx=\(txRig) dl=\(dlMode.rawValue) ul=\(ulMode.rawValue)\(targets.iso ? " iso" : "")", category: "cat")
         }
 
-        // During the settle window, hold Doppler off the followed leg (see follow block).
+        // Live tune mode: legs it leaves to the operator get no Doppler writes at all. A
+        // saved ISO choice that can't run here (option off, ineligible transponder) runs
+        // as "Uplink only".
+        await driveLinks(rxRig: rxRig, txRig: txRig, hasUplink: hasUplink, dlMode: dlMode, ulMode: ulMode,
+                         deadband: deadband, mode: targets.mode, follow: config.tuning.followActive,
+                         holdFollowed: holdFollowedLeg)
+    }
+
+    /// Push one tick's dials (rig units) to the links, on the legs the tune mode drives.
+    private func driveLinks(rxRig: Int64, txRig: Int64, hasUplink: Bool, dlMode: RigMode, ulMode: RigMode,
+                            deadband: Int64, mode: CATTuneMode, follow: Bool, holdFollowed: Bool = false) async {
+        // During the settle window — or when this tick's dial read says to hold — keep
+        // Doppler off the followed leg (see the follow block in `tick`).
         let followLeg = config.tuning.effectiveFollowLeg
-        let settling = config.tuning.followActive && Date() < followSettleUntil
+        let settling = follow && (holdFollowed || Date() < followSettleUntil)
         let settleDown = settling && followLeg == .downlink
         let settleUp = settling && followLeg == .uplink
-        // Live tune mode: legs it leaves to the operator get no Doppler writes at all.
-        let driveDown = tuneMode.drivesDownlink, driveUp = tuneMode.drivesUplink
+        let driveDownMode = mode.drivesDownlink
+        let driveUp = mode.drivesUplink && !cwSendingHold
+        // Companion-leg rule: when one leg is due, the other goes out too once it has
+        // drifted `DopplerWriteGate.companionHz`, so the legs stay on the same Doppler point.
+        let swapSplit = links.contains { $0.leg == .both && !$0.txHold && $0.split && splitNeedsSwap($0) }
+        let uplinkOnlyAroundTX = links.contains { $0.txHold }
+        let gate = DopplerWriteGate.thresholds(
+            deadband: deadband,
+            uplinkDeadband: swapSplit ? max(deadband, Int64(config.tuning.splitUplinkDeadbandHz)) : nil,
+            rxDeltaHz: rxRig - lastSentRx, txDeltaHz: txRig - lastSentTx, drivesDownlink: driveDownMode,
+            drivesUplink: driveUp && hasUplink && !uplinkOnlyAroundTX, uplinkDeferred: uplinkDeferTicks > 0)
         for link in links {
+            // CW keyer sending: the uplink holds still; so does a downlink on the same VFO
+            // (split, the FT-847 hold, a single-VFO radio). A full-duplex satellite radio's
+            // receive band, or a separate downlink radio, keeps tracking.
+            let driveDown = driveDownMode && !(cwSendingHold && cwHoldsDownlink(link))
             switch link.leg {
             case .both where link.txHold:
                 // FT-847 same-band hold: the main VFO tracks the downlink; the uplink is
                 // written only around a transmission (keyUplink/unkeyUplink). Leave it alone while keyed.
-                if driveDown, !pttKeyed, !settleDown, abs(rxRig - lastSentRx) >= deadband {
+                if driveDown, !pttKeyed, !settleDown, abs(rxRig - lastSentRx) >= gate.rx {
                     await sendFreq(link, leg: .downlink, hz: rxRig, mode: dlMode); lastSentRx = rxRig
                 }
             case .both:
                 // Downlink first (CardSat driveDownlink), then uplink.
-                let followUplink = config.tuning.followActive && followLeg == .uplink
-                let dlMoved = driveDown && abs(rxRig - lastSentRx) >= deadband
+                let followUplink = follow && followLeg == .uplink
+                let dlMoved = driveDown && abs(rxRig - lastSentRx) >= gate.rx
                 if dlMoved, !settleDown { await sendFreq(link, leg: .downlink, hz: rxRig, mode: dlMode); lastSentRx = rxRig }
                 // Split rigs that swap VFOs to reach VFO B move the receiver on every uplink
-                // write, so give their uplink a wider deadband (never narrower than normal).
+                // write, so give their uplink a wider deadband (never narrower than normal)
+                // and no companion writes.
                 let ulDeadband = (link.split && splitNeedsSwap(link))
-                    ? max(deadband, Int64(config.tuning.splitUplinkDeadbandHz)) : deadband
-                if driveUp, uplink > 0, !settleUp, abs(txRig - lastSentTx) >= ulDeadband {
+                    ? max(deadband, Int64(config.tuning.splitUplinkDeadbandHz)) : gate.tx
+                if driveUp, hasUplink, !settleUp, abs(txRig - lastSentTx) >= ulDeadband {
                     if followUplink {
                         // OTR-uplink: write the uplink immediately (no defer) and LEAVE
                         // band access on the uplink, so the followed-uplink read stays
@@ -1182,17 +1348,50 @@ final class RigController: ObservableObject {
                     }
                 }
             case .downlink:
-                if driveDown, !settleDown, abs(rxRig - lastSentRx) >= deadband { await sendFreq(link, leg: .downlink, hz: rxRig, mode: dlMode); lastSentRx = rxRig }
+                if driveDown, !settleDown, abs(rxRig - lastSentRx) >= gate.rx { await sendFreq(link, leg: .downlink, hz: rxRig, mode: dlMode); lastSentRx = rxRig }
             case .uplink:
-                if driveUp, uplink > 0, !settleUp, abs(txRig - lastSentTx) >= deadband { await sendFreq(link, leg: .uplink, hz: txRig, mode: ulMode); lastSentTx = txRig }
+                if driveUp, hasUplink, !settleUp, abs(txRig - lastSentTx) >= gate.tx { await sendFreq(link, leg: .uplink, hz: txRig, mode: ulMode); lastSentTx = txRig }
             }
         }
         // Feed-forward the current downlink residual (commanded target vs last-sent dial)
         // to the SSTV decoder so it can correct a mid-image Doppler step continuously. Zero
         // unless a downlink is actually being tracked; cleared on disconnect. An operator
         // without CAT never sets this, so SSTV decoding is unaffected.
-        let hasDownlink = driveDown && links.contains { $0.leg == .both || $0.leg == .downlink }
+        let hasDownlink = driveDownMode && links.contains { $0.leg == .both || $0.leg == .downlink }
         SSTVDopplerFeed.set(hasDownlink ? Double(rxRig - lastSentRx) : 0)
+    }
+
+    /// RX isofrequency: the parked receive dial (real RF). Read back from the radio each
+    /// tick, so tuning the RX dial moves the operating point; the last value stands while a
+    /// read isn't safe (transmitting on a VFO the receiver shares) or the reply is off-band.
+    /// A radio that can't report its frequency keeps the last RX it was sent, or — never
+    /// tuned since the engage — is parked once where Doppler would put it now.
+    private func isoParkedRx(tp: TransponderRecord, cal: Double, rangeRateKmS: Double, dlMode: RigMode) async -> Int64? {
+        let xvtr = config.tuning.xvtrDownlinkHz
+        guard let link = followLink(for: .downlink) else { return nil }
+        let keyedOnRX = link.leg == .both && (link.split || link.txHold || !satRig(link)) && (pttKeyed || cwSendingHold)
+        if link.spec.canReadFreq {
+            if !keyedOnRX, let obs = await readLegFreq(link, leg: .downlink) {
+                let obsHz = Int64(obs)
+                if sameBand(obsHz, tp.downlinkCenter - xvtr) { isoParkedRxRig = obsHz }
+            }
+            if isoParkedRxRig == 0, lastSentRx != 0 { isoParkedRxRig = lastSentRx }
+            return isoParkedRxRig == 0 ? nil : isoParkedRxRig + xvtr
+        }
+        if isoParkedRxRig == 0 {
+            if lastSentRx != 0 {
+                isoParkedRxRig = lastSentRx
+            } else if !keyedOnRX {
+                let offset = tp.isLinear ? Int64(config.tuning.passbandOffsetHz.rounded()) : 0
+                let rx = OrbitPredictor.dopplerFrequencies(downlinkHz: tp.downlinkCenter + offset, uplinkHz: 0,
+                                                           rangeRateKmS: rangeRateKmS, downlinkCalibrationHz: cal).rx
+                if await sendFreq(link, leg: .downlink, hz: rx - xvtr, mode: dlMode) {
+                    isoParkedRxRig = rx - xvtr
+                    lastSentRx = isoParkedRxRig
+                }
+            }
+        }
+        return isoParkedRxRig == 0 ? nil : isoParkedRxRig + xvtr
     }
 
     /// Keep the passband trim inside the transponder and publish whether it's pinned at
@@ -1214,6 +1413,7 @@ final class RigController: ObservableObject {
     /// hold instead: satellite mode off, main VFO on the downlink, uplink only when keyed.
     private func reconcileLayout(tp: TransponderRecord) async {
         let sameBand = tp.uplinkCenter > 0 && abs(tp.uplinkCenter - tp.downlinkCenter) < 10_000_000
+        await flexReconcileDuplex(tp: tp)
         for i in links.indices where links[i].leg == .both && links[i].slot.transport != .rigctld {
             let spec = links[i].spec
             let forced = !config.twoRadios && links[i].slot.splitVFO && spec.supportsSplit
@@ -1373,6 +1573,9 @@ final class RigController: ObservableObject {
             await rigctldSend(link, "f", leg: leg)
             let data = await readReply(link, maxWait: 0.5)
             return CATCodec.rigctldParseFreq(data)
+        case .flex:
+            // Event-driven: the slice's frequency from its latest status (no radio traffic).
+            return flexSliceFrequency(link, leg: leg)
         }
     }
 
@@ -1474,6 +1677,7 @@ final class RigController: ObservableObject {
     /// Whether the radio is transmitting right now, where we can ask it (CI-V `1C 00`).
     /// Catches a hand-keyed PTT / TNC, which `pttKeyed` can't see. nil = can't tell.
     private func radioTransmitting(_ link: LiveLink) async -> Bool? {
+        if link.spec.family == .flex { return (link.transport as? FlexTransport)?.state.transmitting }
         guard link.spec.family == .civ, link.spec.civHasPTT else { return nil }
         let addr = civAddr(link)
         _ = await readReply(link, maxWait: 0.02)
@@ -1624,6 +1828,10 @@ final class RigController: ObservableObject {
     @discardableResult
     private func sendFreq(_ link: LiveLink, leg: RigRole, hz: Int64, mode: RigMode) async -> Bool {
         guard hz > 0 else { return true }
+        // Remembered for the dial-follow guard (post-write settle, late-echo rejection).
+        if legWrittenHz[leg] != hz { legPreviousHz[leg] = legWrittenHz[leg] ?? 0 }
+        legWrittenHz[leg] = hz
+        legWrittenAt[leg] = Date()
         if link.split { return await sendSplitFreq(link, leg: leg, hz: hz) }
         let u = UInt64(hz)
         switch link.spec.family {
@@ -1656,6 +1864,9 @@ final class RigController: ObservableObject {
             // Full-duplex single radio: VFOA/VFOB (VFO mode) or the split/TX VFO. A
             // standalone leg (two-radio station) uses the current VFO.
             await rigctldSend(link, "F", leg: leg, String(u))
+        case .flex:
+            guard let n = flexSlice(link, leg: leg) else { return true }
+            await sendRaw(link, Array(FlexProtocol.tune(slice: n, hz: hz).utf8))
         }
         return true
     }
@@ -1695,6 +1906,10 @@ final class RigController: ObservableObject {
             // Hamlib PKTUSB/PKTLSB/PKTFM when the data path is wanted (works on any
             // Hamlib-supported radio that has a data mode).
             await rigctldSend(link, "M", leg: leg, CATCodec.rigctldModeArgs(mode, data: wantData))
+        case .flex:
+            // No DAX audio path here, so always the plain (voice/CW) modes.
+            guard let n = flexSlice(link, leg: leg) else { return }
+            await sendRaw(link, Array(FlexProtocol.setMode(slice: n, mode).utf8))
         }
     }
 
@@ -1738,6 +1953,9 @@ final class RigController: ObservableObject {
             frames = []
         case .kenwoodBase:
             frames = CATCodec.kwTone(on: on, toneHz: toneHz, zeroBased: link.spec.kenwoodToneZeroBased)
+        case .flex:
+            // The uplink (transmit) slice carries the tone.
+            frames = flexSlice(link, leg: .uplink).map { [Array(FlexProtocol.tone(slice: $0, on: on, hz: toneHz).utf8)] } ?? []
         default:
             frames = []
         }
@@ -1830,6 +2048,7 @@ final class RigController: ObservableObject {
         case .yaesuBinary, .yaesuFT736: return CATCodec.yaesuPTT(on: on)
         case .kenwoodBase: return CATCodec.kwPTT(on: on)
         case .rigctld: return CATCodec.rigctldLine("T", vfo: rigctldInline.contains(link.index) ? "currVFO" : nil, on ? "1" : "0")
+        case .flex: return Array(FlexProtocol.xmit(on).utf8)
         default: return nil
         }
     }
@@ -1854,7 +2073,7 @@ final class RigController: ObservableObject {
         if links.contains(where: { $0.rxOnlyLayout }) {
             return "Transmit disabled: the radio is set up for a receive-only (beacon/telemetry) transponder."
         }
-        if let sat = trackedSatellite, let tp = transponder(for: sat), tp.uplinkCenter <= 0 {
+        if !moonTarget, let sat = trackedSatellite, let tp = transponder(for: sat), tp.uplinkCenter <= 0 {
             return "Transmit disabled: this \(sat.name) transponder has no uplink (receive only)."
         }
         return nil
@@ -2088,6 +2307,11 @@ final class RigController: ObservableObject {
             guard let mwLine = mwText.split(whereSeparator: \.isNewline).first,
                   let mw = Double(mwLine.trimmingCharacters(in: .whitespaces)), mw > 0 else { return nil }
             return mw / 1000
+        case .flex:
+            // `transmit rfpower=` is 0–100 % of the radio's maximum (100 W; Aurora 500 W).
+            guard let flex = link.transport as? FlexTransport,
+                  let pct = flex.state.transmit["rfpower"].flatMap(Double.init), (0...100).contains(pct) else { return nil }
+            return pct / 100 * (link.spec.id.hasPrefix("AU-") ? 500 : 100)
         default:
             return nil
         }
@@ -2168,9 +2392,18 @@ final class RigController: ObservableObject {
             case .bleicom: hint = "On the radio: Menu ▸ Set ▸ Bluetooth Set ▸ Pairing Reception, then run the test again. Since OrbitDeck 1.2 the radio lists this phone by its name (usually IPHONE); delete any old “ORBITDECK APP” entry first."
             case .network: hint = "Check the radio's IP address, control port (50001), Network Control and the User1 login."
             case .rigctld: hint = "Check the host and port and that rigctld is running and reachable on your network."
+            case .flex: hint = "Check the FlexRadio's IP address, that it's powered on and on the same network as this iPhone, and that Local Network access is allowed for OrbitDeck in iOS Settings."
             }
             add("Connect", false, error.localizedDescription, hint: hint)
             await transport.disconnect()
+            return
+        }
+
+        if spec.family == .flex {
+            await flexSelfTest(link) { add($0, $1, $2, hint: $3) }
+            await transport.disconnect()
+            let failed = selfTestSteps.contains { $0.passed == false }
+            ODLog.shared.log("self-test \(spec.name): \(failed ? "FAILED" : "passed")", category: "cat")
             return
         }
 
@@ -2206,6 +2439,8 @@ final class RigController: ObservableObject {
                 return "No reply. Check the B.B. Link pairing and that band B is in VFO mode."
             case .rigctld:
                 return "No frequency from rigctld. Check that rigctld can talk to the radio (try rigctl f on that computer)."
+            case .flex:
+                return "No slice status from the radio. Open SmartSDR or a Maestro so the radio has a slice."
             }
         }()
 
@@ -2312,6 +2547,185 @@ final class RigController: ObservableObject {
     }
 }
 
+// MARK: - FlexRadio (SmartSDR)
+
+/// The FlexRadio side of the controller: slice setup at engage, the cross-band full-duplex
+/// switch, read-back from slice status, the exit sequence and the self-test. A FlexRadio
+/// link carries the downlink on a receive slice and the uplink on the transmit slice; the
+/// tuning loop, deadbands, follow-the-dial and PTT are the same as for every other rig.
+extension RigController {
+    /// The slice a leg lives on for `link` (nil = not set up).
+    private func flexSlice(_ link: LiveLink, leg: RigRole) -> Int? {
+        switch link.leg {
+        case .both: return leg == .uplink ? link.flexTx : link.flexRx
+        case .downlink: return link.flexRx
+        case .uplink: return link.flexTx
+        }
+    }
+
+    /// A leg's frequency from its slice's latest status (rig units).
+    private func flexSliceFrequency(_ link: LiveLink, leg: RigRole) -> UInt64? {
+        guard let flex = link.transport as? FlexTransport, let n = flexSlice(link, leg: leg),
+              let s = flex.state.slices[n], s.inUse, s.frequencyHz > 0 else { return nil }
+        return UInt64(s.frequencyHz)
+    }
+
+    /// Send a command and wait for its reply, logging a refusal (and recording both in the
+    /// CAT monitor when it's on).
+    @discardableResult
+    private func flexCommand(_ link: LiveLink, _ command: String, timeout: TimeInterval = 2) async -> FlexTransport.Reply? {
+        guard let flex = link.transport as? FlexTransport else { return nil }
+        if CATMonitor.shared.enabled { CATMonitor.shared.record(monitorLabel(link), tx: true, Array(command.utf8), family: .flex) }
+        let reply = await flex.command(command, timeout: timeout)
+        if CATMonitor.shared.enabled {
+            let text = reply.map { "R|\(String(format: "%08X", $0.status))|\($0.message)" } ?? "(no reply)"
+            CATMonitor.shared.record(monitorLabel(link), tx: false, Array(text.utf8), family: .flex)
+        }
+        if let reply, !reply.ok {
+            ODLog.shared.log("FlexRadio refused \"\(command)\": \(String(format: "0x%08X", reply.status)) \(reply.message)", category: "cat")
+        } else if reply == nil {
+            ODLog.shared.log("FlexRadio: no reply to \"\(command)\"", category: "cat")
+        }
+        return reply
+    }
+
+    /// Where a slice OrbitDeck creates should start: the current transponder's leg center
+    /// (rig units), or the Moon frequency.
+    private func flexSeedHz(_ leg: RigRole) -> Int64? {
+        let xvtr = leg == .uplink ? config.tuning.xvtrUplinkHz : config.tuning.xvtrDownlinkHz
+        if moonTarget { return config.tuning.emeFrequencyHz > 0 ? config.tuning.emeFrequencyHz - xvtr : nil }
+        guard let sat = trackedSatellite, let tp = transponder(for: sat) else { return nil }
+        let real = leg == .uplink ? tp.uplinkCenter : tp.downlinkCenter
+        return real > 0 ? real - xvtr : nil
+    }
+
+    /// Engage a FlexRadio: subscribe to its state, bind to the SmartSDR/Maestro station,
+    /// pick (or create) the downlink and uplink slices, set their antennas and make the
+    /// uplink slice the transmitter. Returns the link with its slices, or why it failed.
+    private func flexEngage(_ link: LiveLink) async -> (LiveLink, String?) {
+        var link = link
+        guard let flex = link.transport as? FlexTransport else { return (link, nil) }
+        for s in FlexProtocol.subscriptions { await flexCommand(link, s) }
+        await pace(300)      // the initial status burst
+        // SmartSDR v2+: a non-GUI client works on a GUI client's slices once bound to it.
+        let guis = flex.state.guiClients
+        if guis.isEmpty {
+            ODLog.shared.log("FlexRadio: no SmartSDR/Maestro station connected — OrbitDeck manages its own slices", category: "cat")
+        } else {
+            let want = link.slot.flexStation.trimmingCharacters(in: .whitespaces)
+            let pick = guis.first { !want.isEmpty && $0.station.caseInsensitiveCompare(want) == .orderedSame } ?? guis[0]
+            let bound = await flexCommand(link, FlexProtocol.clientBind(pick.id))?.ok == true
+            ODLog.shared.log("FlexRadio: bind to \(pick.program) \(pick.station) — \(bound ? "bound" : "not accepted")", category: "cat")
+            await pace(200)
+        }
+        let listed = await flexCommand(link, FlexProtocol.sliceList).map { FlexProtocol.sliceIndices($0.message) } ?? []
+        let st = flex.state
+        let available = Array(Set(listed + st.activeSlices.map(\.index))).sorted()
+        let plan = FlexProtocol.planSlices(leg: link.leg, available: available, txSlice: st.txSlice?.index,
+                                           wantRx: link.slot.flexRxSlice, wantTx: link.slot.flexTxSlice)
+        var rx = plan.rx, tx = plan.tx
+        var created: [Int] = []
+        let rxAnt = link.slot.flexRxAntenna, txAnt = link.slot.flexTxAntenna
+        func create(_ leg: RigRole) async -> Int? {
+            let reply = await flexCommand(link, FlexProtocol.createSlice(hz: flexSeedHz(leg), antenna: rxAnt.isEmpty ? nil : rxAnt, mode: nil), timeout: 4)
+            guard let reply, reply.ok, let n = FlexProtocol.sliceIndices(reply.message).first else { return nil }
+            created.append(n)
+            return n
+        }
+        let failure = "The FlexRadio didn't open a slice for OrbitDeck. Open SmartSDR or a Maestro so the radio has a panadapter (or open two slices there and choose them here), then connect again."
+        if plan.createRx {
+            guard let n = await create(.downlink) else { flexCreatedSlices[link.index] = created; return (link, failure) }
+            rx = n
+        }
+        if plan.createTx {
+            guard let n = await create(.uplink) else { flexCreatedSlices[link.index] = created; return (link, failure) }
+            tx = n
+        }
+        flexCreatedSlices[link.index] = created
+        if let rx, !rxAnt.isEmpty { await flexCommand(link, FlexProtocol.setRxAntenna(slice: rx, rxAnt)) }
+        if let tx, !txAnt.isEmpty { await flexCommand(link, FlexProtocol.setTxAntenna(slice: tx, txAnt)) }
+        if let tx { await flexCommand(link, FlexProtocol.setTX(slice: tx)) }
+        link.flexRx = rx; link.flexTx = tx
+        await pace(150)
+        let after = flex.state
+        func describe(_ n: Int?, _ role: String, ant: (FlexSlice) -> String) -> String? {
+            guard let n else { return nil }
+            let antenna = after.slices[n].map(ant) ?? ""
+            let made = created.contains(n) ? ", opened by OrbitDeck" : ""
+            return "\(role) slice \(FlexProtocol.sliceLetter(n))\(antenna.isEmpty ? "" : " on \(antenna)")\(made)"
+        }
+        let parts = [describe(rx, "Downlink", ant: \.rxAnt), describe(tx, "uplink", ant: \.txAnt)].compactMap { $0 }
+        let summary = parts.joined(separator: " · ")
+        flexInfo[link.index] = FlexLinkInfo(summary: summary, rxAntennas: after.rxAntennas, txAntennas: after.txAntennas,
+                                            slices: after.activeSlices)
+        ODLog.shared.log("FlexRadio \(link.spec.name) (API \(after.version)): \(summary)", category: "cat")
+        return (link, nil)
+    }
+
+    /// Cross-band transponder on a FlexRadio carrying both legs: full duplex on, so the
+    /// downlink slice keeps receiving while the uplink slice transmits. Back off (only if
+    /// OrbitDeck turned it on) for a same-band or receive-only transponder.
+    private func flexReconcileDuplex(tp: TransponderRecord) async {
+        let want = tp.uplinkCenter > 0 && abs(tp.uplinkCenter - tp.downlinkCenter) >= 10_000_000
+        for link in links where link.spec.family == .flex && link.leg == .both {
+            guard let flex = link.transport as? FlexTransport else { continue }
+            let current = flex.state.fullDuplexEnabled
+            guard current != want else { continue }
+            if !want, flexDuplexRestore[link.index] == nil { continue }     // the operator's own setting
+            if flexDuplexRestore[link.index] == nil { flexDuplexRestore[link.index] = current ?? false }
+            let ok = await flexCommand(link, FlexProtocol.fullDuplex(want))?.ok == true
+            ODLog.shared.log("FlexRadio full duplex \(want ? "ON (cross-band)" : "OFF (same band)")\(ok ? "" : " — not accepted")", category: "cat")
+        }
+    }
+
+    /// Operator disconnect: restore the radio's full-duplex setting and close the slices
+    /// OrbitDeck opened (PTT is released before this, by the shutdown unkey).
+    private func sendFlexExit() async {
+        for link in links where link.spec.family == .flex {
+            if let restore = flexDuplexRestore[link.index] {
+                await flexCommand(link, FlexProtocol.fullDuplex(restore))
+            }
+            for n in flexCreatedSlices[link.index] ?? [] {
+                await flexCommand(link, FlexProtocol.removeSlice(n))
+                ODLog.shared.log("disconnect: FlexRadio slice \(FlexProtocol.sliceLetter(n)) closed", category: "cat")
+            }
+        }
+        flexDuplexRestore.removeAll(); flexCreatedSlices.removeAll()
+    }
+
+    /// The self-test on a FlexRadio: what the radio reports, read without changing anything.
+    private func flexSelfTest(_ link: LiveLink, add: (String, Bool?, String, String?) -> Void) async {
+        guard let flex = link.transport as? FlexTransport else { return }
+        for s in FlexProtocol.subscriptions { await flexCommand(link, s) }
+        await pace(500)
+        let st = flex.state
+        add("SmartSDR", true, "API \(st.version.isEmpty ? "version not reported" : st.version), client handle \(String(format: "0x%08X", st.handle ?? 0)).", nil)
+        let guis = st.guiClients
+        add("Station", nil, guis.isEmpty
+            ? "No SmartSDR or Maestro is connected; OrbitDeck opens its own slices if the radio lets it."
+            : "Connected: " + guis.map { "\($0.program) \($0.station)".trimmingCharacters(in: .whitespaces) }.joined(separator: ", "), nil)
+        let slices = st.activeSlices
+        if slices.isEmpty {
+            add("Slices", false, "The radio reported no open slices.",
+                "Open SmartSDR or a Maestro and open a slice, or let OrbitDeck open its slices when it connects.")
+        } else {
+            add("Slices", true, slices.map { s in
+                "\(FlexProtocol.sliceLetter(s.index)) \(ODFormat.frequency(s.frequencyHz)) \(s.mode)\(s.tx ? " (TX)" : "")"
+            }.joined(separator: " · "), nil)
+            let s = slices[0]
+            add("Read frequency", s.frequencyHz > 0, s.frequencyHz > 0 ? ODFormat.frequency(s.frequencyHz) : "Not reported.", nil)
+            add("Read mode", FlexProtocol.rigMode(s.mode) != nil ? true : nil, s.mode.isEmpty ? "Not reported." : s.mode, nil)
+        }
+        if !st.rxAntennas.isEmpty || !st.txAntennas.isEmpty {
+            add("Antennas", nil, "Receive: \(st.rxAntennas.joined(separator: ", ")). Transmit: \(st.txAntennas.joined(separator: ", ")).", nil)
+        }
+        let duplex = st.fullDuplexEnabled
+        add("Full duplex", nil, duplex.map { $0 ? "On." : "Off — OrbitDeck turns it on for cross-band satellites." } ?? "Not reported.", nil)
+        add("Audio", nil, "OrbitDeck controls the radio only: DAX audio isn't supported, so FT4, SSTV and packet need the radio's audio brought to this iPhone another way.", nil)
+        flexInfo[link.index] = FlexLinkInfo(summary: "", rxAntennas: st.rxAntennas, txAntennas: st.txAntennas, slices: slices)
+    }
+}
+
 // MARK: - CAT monitor
 
 /// Bounded live record of every CAT frame (TX and RX, per link) for the CAT monitor
@@ -2335,7 +2749,7 @@ final class CATMonitor: ObservableObject {
 
     func record(_ link: String, tx: Bool, _ bytes: [UInt8], family: RigFamily) {
         let decode = CATCodec.describe(bytes, family: family)
-        let ascii = family == .kenwoodBase || family == .kenwoodHandheld || family == .rigctld
+        let ascii = family == .kenwoodBase || family == .kenwoodHandheld || family == .rigctld || family == .flex
         // ASCII protocols read better as text; binary ones get the hex plus the decode.
         let body = ascii ? decode : (decode.isEmpty ? CATCodec.hex(bytes) : "\(CATCodec.hex(bytes))  | \(decode)")
         lines.append("\(stamp.string(from: Date())) \(tx ? "TX" : "RX") \(link)  \(body)")
@@ -2466,6 +2880,7 @@ extension RigController {
 
     /// The mode OrbitDeck would put on a leg for the current transponder, if known.
     func serverDerivedMode(leg: RigRole) -> RigMode? {
+        if moonTarget { return config.tuning.emeMode }
         // The satellite CAT is actually tuning (the engaged one during a locked pass).
         guard let sat = trackedSatellite, let tp = transponder(for: sat) else { return nil }
         var dl = RigMode.downlink(for: tp)
@@ -2474,6 +2889,7 @@ extension RigController {
             if dl == .usb || dl == .lsb { dl = .cw }
             if ul == .usb || ul == .lsb { ul = .cw }
         }
+        if config.tuning.cwOnUplink(linear: tp.isLinear, digital: useDataModeForDigital), ul == .usb || ul == .lsb { ul = .cw }
         return leg == .uplink ? ul : dl
     }
 
@@ -2530,6 +2946,168 @@ extension RigController {
         let result = await body()
         if took { isTicking = false }
         return result
+    }
+}
+
+// MARK: - Moon (EME) radio target
+
+extension RigController {
+    /// One tuning cycle on the Moon: own-echo Doppler f_rx = f_tx · (1 − 2ṙ/c) from the
+    /// topocentric Moon range rate, aimed (like the satellite loop) at the middle of the
+    /// next update interval. "Own echo" keeps TX on the entered frequency and moves RX;
+    /// "Fixed RX" keeps RX on it and pre-corrects TX. TX and RX share a band, so a single
+    /// radio gets the same-band layout (split VFO / the FT-847 hold).
+    fileprivate func moonTick(observer: ObserverSite) async {
+        let f = config.tuning.emeFrequencyHz
+        guard f > 0 else { return bailLog("no Moon (EME) frequency entered") }
+        bailLog("")
+        let mode: RigMode = config.tuning.emeMode == .usb ? .usb : .cw
+        let tp = MoonEME.transponder(frequencyHz: f, mode: mode)
+        let key = "moon|\(f)|\(mode.rawValue)"
+        // No mode, band or layout changes while the CW keyer is sending.
+        if key != lastEngageKey, cwSendingHold { return }
+        if key != lastEngageKey {
+            lastEngageKey = key
+            lastSentRx = 0; lastSentTx = 0; uplinkDeferTicks = 0; isoParkedRxRig = 0
+            rigctldCurrentVFO.removeAll()
+            if isoActive { isoActive = false }
+            ODLog.shared.log("engage Moon (EME) \(f) Hz \(mode.rawValue) \(config.tuning.emeDoppler.rawValue)", category: "cat")
+            await reconcileLayout(tp: tp)
+            await applyBandAssignment(tp: tp)
+            await alignSplitBand(tp: tp)
+            await applyModes(dlMode: mode, ulMode: mode, isFM: false, toneHz: 0)
+        }
+        let leadSec = (Double(config.tuning.leadMs) + Double(config.effectiveUpdateMs) * 0.5) / 1000.0
+        let rr = MoonEME.rangeRateKmS(site: observer, at: Date().addingTimeInterval(leadSec))
+        let dials = MoonEME.dials(frequencyHz: f, rangeRateKmS: rr, mode: config.tuning.emeDoppler)
+        // The global oscillator trims apply as on a satellite; transverter LOs too.
+        let rxReal = dials.rx + Int64(config.tuning.calDownlinkHz)
+        let txReal = dials.tx + Int64(config.tuning.calUplinkHz)
+        if downlinkDialHz != rxReal { downlinkDialHz = rxReal }
+        if uplinkDialHz != txReal { uplinkDialHz = txReal }
+        let rxRig = rxReal - config.tuning.xvtrDownlinkHz
+        let txRig = txReal - config.tuning.xvtrUplinkHz
+        lastTargetTx = txRig
+        lastTargetRx = rxRig
+        if Date().timeIntervalSince(lastFreqLogAt) >= 5 {
+            lastFreqLogAt = Date()
+            ODLog.shared.log(String(format: "tune Moon rx=%lld tx=%lld rr=%+.4f km/s", rxRig, txRig, rr), category: "cat")
+        }
+        await driveLinks(rxRig: rxRig, txRig: txRig, hasUplink: true, dlMode: mode, ulMode: mode,
+                         deadband: Int64(config.tuning.linearDeadbandHz), mode: .full, follow: false)
+    }
+}
+
+// MARK: - CW keyer over CAT
+
+/// The radio side of `CWKeyer`: text and speed frames for the uplink radio's built-in
+/// keyer (Icom CI-V 17 / 14 0C, Kenwood KY / KS), the Kenwood buffer check, an immediate
+/// stop, the transmitter claim and the Doppler hold. Text and speed writes wait for and
+/// hold the tick lock, so they never interleave with a tick's band-select + frequency pair.
+extension RigController {
+    /// The connected uplink radio's keyer dialect, or nil (`cwKeyerUnavailableReason`).
+    var cwKeyerDialect: CWKeyerDialect? {
+        guard connected, let link = keyableLink else { return nil }
+        return link.spec.cwKeyer
+    }
+
+    /// The radio configured to transmit (Radio 2 in a two-radio station, else Radio 1),
+    /// connected or not. nil when CAT isn't set up.
+    var configuredUplinkSpec: RadioSpec? {
+        guard config.isConfigured else { return nil }
+        if config.twoRadios, config.slots.count > 1, config.slots[1].enabled { return config.slots[1].spec }
+        return config.slots[0].spec
+    }
+
+    /// Why CW text can't be sent through the radio right now (nil = it can).
+    var cwKeyerUnavailableReason: String? {
+        guard config.isConfigured else { return "Set up a radio in Rig Control settings to send CW through its keyer." }
+        guard connected else { return "Connect the radio (CAT) to send CW." }
+        guard let link = keyableLink else { return "No transmitting radio is connected." }
+        if let why = link.spec.cwKeyerUnavailableReason { return why }
+        return pttBlockedReason
+    }
+
+    /// Whether `link`'s downlink writes would retune the VFO the keyer transmits on: the
+    /// single-radio split, the FT-847 same-band hold and a one-VFO radio carrying both legs.
+    /// A full-duplex satellite radio receives on its other band and a downlink-only radio
+    /// is a separate receiver, so those keep tracking.
+    private func cwHoldsDownlink(_ link: LiveLink) -> Bool {
+        guard link.leg == .both else { return false }
+        return link.split || link.txHold || !satRig(link)
+    }
+
+    /// Hold (or release) uplink Doppler for the CW keyer. Releasing re-arms the uplink so
+    /// the next tick brings it back on frequency straight away.
+    func setCWSendingHold(_ on: Bool) {
+        guard cwSendingHold != on else { return }
+        cwSendingHold = on
+        if !on { uplinkDeferTicks = 0 }
+        ODLog.shared.log("CW keyer: uplink Doppler \(on ? "held while sending" : "resumed")", category: "cat")
+    }
+
+    /// Claim the transmitter for the CW keyer without a PTT frame (the radio's keyer keys
+    /// it with break-in). nil when it can't send CW or another owner holds the transmitter.
+    func claimCWTransmitter() -> PTTLease? {
+        guard cwKeyerDialect != nil, pttBlockedReason == nil else { return nil }
+        return ptt.claim(.cw)
+    }
+
+    /// Send one chunk (≤ 30 characters Icom, ≤ 24 Kenwood) to the keyer. True when the
+    /// frames went out.
+    func cwSendText(_ text: String) async -> Bool {
+        guard connected, let link = keyableLink, let dialect = link.spec.cwKeyer else { return false }
+        let frames: [[UInt8]]
+        switch dialect {
+        case .civ: frames = CATCodec.civSendCW(addr: civAddr(link), text: text)
+        case .kenwood: frames = CATCodec.kwSendCW(text: text)
+        case .flex: frames = FlexProtocol.cwxSend(text).map { Array($0.utf8) }
+        }
+        guard !frames.isEmpty else { return true }
+        return await serverWithBus {
+            var ok = true
+            for f in frames where ok { ok = await sendRawChecked(link, f) }
+            return ok
+        }
+    }
+
+    /// Kenwood: whether the keyer buffer is full (`KY;` → `KY1;`). nil when unknown.
+    func cwBufferFull() async -> Bool? {
+        guard connected, let link = keyableLink, link.spec.cwKeyer == .kenwood else { return nil }
+        return await serverWithBus {
+            _ = await readReply(link, maxWait: 0.02)
+            await sendRaw(link, CATCodec.kwReadCWBuffer)
+            return CATCodec.kwParseCWBufferFull(await readReply(link, maxWait: 0.3))
+        }
+    }
+
+    /// Set the keyer speed (Icom 14 0C, 6–48 WPM; Kenwood KS). True when sent.
+    func cwSetSpeed(_ wpm: Int) async -> Bool {
+        guard connected, let link = keyableLink, let dialect = link.spec.cwKeyer else { return false }
+        let frame: [UInt8]
+        switch dialect {
+        case .civ: frame = CATCodec.civSetKeyerSpeed(addr: civAddr(link), wpm: wpm)
+        case .kenwood: frame = CATCodec.kwSetKeyerSpeed(wpm: wpm, range: link.spec.kenwoodKeyerWPMRange)
+        case .flex: frame = Array(FlexProtocol.cwxSpeed(wpm).utf8)
+        }
+        let ok = await serverWithBus { await sendRawChecked(link, frame) }
+        ODLog.shared.log("CW keyer speed \(wpm) WPM → \(link.spec.name)\(ok ? "" : " (not sent)")", category: "cat")
+        return ok
+    }
+
+    /// Stop the keyer now (Icom 17 FF; Kenwood KY0 then RX). Not behind the tick lock — a
+    /// stop must not wait for a tick — and not gated on `connected`, so a disconnect's
+    /// forced release still reaches the radio before the links close.
+    func cwStopNow() {
+        guard let link = keyableLink, let dialect = link.spec.cwKeyer else { return }
+        let frames: [[UInt8]]
+        switch dialect {
+        case .civ: frames = [CATCodec.civStopCW(addr: civAddr(link))]
+        case .kenwood: frames = [CATCodec.kwStopCW, CATCodec.kwPTT(on: false)]
+        case .flex: frames = [Array(FlexProtocol.cwxClear.utf8)]
+        }
+        ODLog.shared.log("CW keyer stop → \(link.spec.name)", category: "cat")
+        Task { for f in frames { await sendRaw(link, f) } }
     }
 }
 

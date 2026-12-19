@@ -28,22 +28,40 @@ struct LoTWResult: Sendable {
 /// non-identity cases; otherwise prefer a parenthetical that already fits 6 chars,
 /// else truncate. Keeps the .tq8 and the exported ADIF in agreement.
 enum LoTWSatName {
+    // Keys are uppercase catalog / common names; values are LoTW SAT_NAME codes as on
+    // LoTW's satellite list (lotw.arrl.org FAQ, checked December 2026).
     private static let map: [String: String] = [
-        "AO-07": "AO-7", "ISS": "ARISS", "LILACSAT-2": "CAS-3H",
-        "SONATE-2": "SONATE", "TAURUS 1": "TAURUS",
+        "AO-07": "AO-7", "OSCAR 7": "AO-7",
+        "ISS": "ARISS", "ZARYA": "ARISS",
+        "LILACSAT-2": "CAS-3H", "LILACSAT 2": "CAS-3H", "LILACSAT-1": "LO-90",
+        "SONATE-2": "SONATE", "TAURUS 1": "TAURUS", "TAURUS-1": "TAURUS",
         "TEVEL2-1": "TEV2-1", "TEVEL2-2": "TEV2-2", "TEVEL2-3": "TEV2-3",
         "TEVEL2-4": "TEV2-4", "TEVEL2-5": "TEV2-5", "TEVEL2-6": "TEV2-6",
-        "TEVEL2-7": "TEV2-7", "TEVEL2-8": "TEV2-8", "TEVEL2-9": "TEV2-9"
+        "TEVEL2-7": "TEV2-7", "TEVEL2-8": "TEV2-8", "TEVEL2-9": "TEV2-9",
+        "TEVEL-1": "TEVEL1", "TEVEL-2": "TEVEL2", "TEVEL-3": "TEVEL3", "TEVEL-4": "TEVEL4",
+        "TEVEL-5": "TEVEL5", "TEVEL-6": "TEVEL6", "TEVEL-7": "TEVEL7", "TEVEL-8": "TEVEL8",
+        // Kuwait's QMR-KWT-2 is listed by LoTW as RS95S.
+        "QMR-KWT-2": "RS95S", "QMR-KWT 2": "RS95S", "QMRKWT-2": "RS95S",
+        // AMSAT-EA HADES: LoTW lists HADES-D as SO-121, HADES-R as SO-124, HADES-ICM as SO-125.
+        "HADES-D": "SO-121", "HADES-R": "SO-124", "HADES-ICM": "SO-125",
+        "GREENCUBE": "IO-117", "RADFXSAT": "AO-91", "FOX-1B": "AO-91",
+        "FOX-1A": "AO-85", "FOX-1D": "AO-92", "DOSAAF-85": "RS-44", "SAUDISAT 1C": "SO-50",
+        "CAS-7B": "BO-102", "ES'HAIL-2": "QO-100", "ESHAIL-2": "QO-100", "ES'HAIL 2": "QO-100",
+        "NAYIF-1": "EO-88", "DIWATA-2": "PO-101", "DIWATA-2B": "PO-101", "JY1SAT": "JO-97",
+        "HUSKYSAT-1": "HO-107", "MESAT1": "MO-122", "MESAT-1": "MO-122",
+        "UVSQ-SAT": "UVSQ", "INSPIRE-SAT 7": "INSPR7", "INSPIRESAT-7": "INSPR7",
+        "AISAT-1": "AISAT1", "UKUBE-1": "UKUBE1", "ARISSAT-1": "KEDR"
     ]
 
     static func resolve(_ name: String) -> String {
-        let cands = candidates(name)
+        let cands = candidates(name.trimmingCharacters(in: .whitespaces))
         for c in cands { if let m = map[c.uppercased()] { return m } }
-        for c in cands.dropFirst() where c.count <= 6 { return c }   // parenthetical that fits beats truncation
-        return String(name.prefix(6))
+        for c in cands.dropFirst() where c.count <= 6 { return c }   // parenthetical / base that fits beats truncation
+        return String(name.trimmingCharacters(in: .whitespaces).prefix(6)).trimmingCharacters(in: .whitespaces)
     }
 
-    /// The name itself, then each parenthesised token.
+    /// The name itself, then each parenthesised token, then the part before the first
+    /// parenthesis ("ISS (ZARYA)" → "ISS", "RS-44 (DOSAAF-85)" → "RS-44").
     private static func candidates(_ name: String) -> [String] {
         var out = [name]
         var rest = Substring(name)
@@ -51,6 +69,10 @@ enum LoTWSatName {
             let inner = rest[rest.index(after: open)..<close].trimmingCharacters(in: .whitespaces)
             if !inner.isEmpty { out.append(inner) }
             rest = rest[rest.index(after: close)...]
+        }
+        if let open = name.firstIndex(of: "(") {
+            let base = name[..<open].trimmingCharacters(in: .whitespaces)
+            if !base.isEmpty { out.append(base) }
         }
         return out
     }

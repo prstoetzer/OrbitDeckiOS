@@ -108,6 +108,7 @@ enum RigFamily: String, Codable, Sendable {
     case kenwoodBase    // TS-711/811/790/2000 — ASCII FA/FB/MD ';'-terminated
     case kenwoodHandheld // TH-D74/D75 — ASCII "FQ b,hz" / "MD b,m" on band B
     case rigctld        // Hamlib NET rigctl over TCP; Hamlib abstracts the rig
+    case flex           // FlexRadio SmartSDR TCP/IP API (text commands over TCP 4992, slices)
 }
 
 /// A radio the app can drive. Fields mirror CardSat's RadioProfile / LegProfile.
@@ -243,8 +244,18 @@ enum RadioCatalog {
                   selMain: [], selSub: [], canAssignBand: false, wideFreq: false),
     ]
 
-    /// Every radio, full-duplex first.
-    static let all: [RadioSpec] = fullDuplex + mono
+    /// FlexRadio SmartSDR radios (FLEX-6000/8000 series, Aurora), driven over the LAN with
+    /// the SmartSDR TCP/IP API. Treated as full duplex: a receive slice carries the
+    /// downlink and a transmit slice the uplink (cross-band full duplex is switched on).
+    static let flexRadios: [RadioSpec] = [
+        flex("FLEX-6300"), flex("FLEX-6400"), flex("FLEX-6400M"), flex("FLEX-6500"),
+        flex("FLEX-6600"), flex("FLEX-6600M"), flex("FLEX-6700"),
+        flex("FLEX-8400"), flex("FLEX-8400M"), flex("FLEX-8600"), flex("FLEX-8600M"),
+        flex("AU-510", name: "Aurora AU-510"), flex("AU-520", name: "Aurora AU-520"),
+    ]
+
+    /// Every radio, full-duplex first, FlexRadio last.
+    static let all: [RadioSpec] = fullDuplex + mono + flexRadios
 
     /// Synthetic spec for a radio driven through a Hamlib `rigctld` server. Hamlib
     /// abstracts the actual rig, so there is no catalog entry — this stands in so
@@ -284,6 +295,12 @@ enum RadioCatalog {
         RadioSpec(id: id, name: name, family: .kenwoodBase, civAddr: 0, defaultBaud: baud,
                   fullDuplex: false, rxOnly: false, hasLan: false, hasBluetooth: false, canReadFreq: true, modeFilter: false,
                   hasSatMode: false, satModeCmd: 0, satModeSub: 0, hasTone: tone, toneEncSub: 0,
+                  selMain: [], selSub: [], canAssignBand: false, wideFreq: false)
+    }
+    private static func flex(_ id: String, name: String? = nil) -> RadioSpec {
+        RadioSpec(id: id, name: name ?? id, family: .flex, civAddr: 0, defaultBaud: 0,
+                  fullDuplex: true, rxOnly: false, hasLan: false, hasBluetooth: false, canReadFreq: true, modeFilter: false,
+                  hasSatMode: false, satModeCmd: 0, satModeSub: 0, hasTone: true, toneEncSub: 0,
                   selMain: [], selSub: [], canAssignBand: false, wideFreq: false)
     }
     private static func yaesuLeg(_ name: String, _ family: RigFamily, _ baud: Int,
@@ -350,9 +367,50 @@ extension RadioSpec {
     /// 1–5 (LSB/USB/CW/FM/AM) are the same in both forms.
     var kenwoodModeOM: Bool { id == "TS-990" || id == "TS-890" }
     var kenwoodModeMD: Bool { id != "TS-990" }
+    /// The radio's built-in keyer that sends text over CAT, or nil (`cwKeyerUnavailableReason`).
+    /// Icom CI-V `17` (send CW message) on the CI-V reference guides' models; Kenwood `KY`
+    /// on the TS-2000 and the TS-590S/SG/890S/990S. Older Icoms/Kenwoods, the Yaesu binary
+    /// protocols, the handhelds and rigctld have no text keyer here.
+    var cwKeyer: CWKeyerDialect? {
+        guard !rxOnly else { return nil }
+        switch family {
+        case .civ: return Self.civCWKeyerModels.contains(id) ? .civ : nil
+        case .kenwoodBase: return (id == "TS-2000" || isKenwoodHF) ? .kenwood : nil
+        case .flex: return .flex
+        default: return nil
+        }
+    }
+    static let civCWKeyerModels: Set<String> = ["IC-705", "IC-905", "IC-9700", "IC-9100", "IC-7100"]
+
+    /// Why this radio can't send CW text over CAT (nil when it can).
+    var cwKeyerUnavailableReason: String? {
+        if cwKeyer != nil { return nil }
+        if rxOnly { return "\(name) is a receiver." }
+        switch family {
+        case .civ: return "\(name) has no CI-V command for sending CW text (needs an IC-705, IC-905, IC-9700, IC-9100 or IC-7100)."
+        case .kenwoodBase: return "\(name) has no KY command for sending CW text (needs a TS-2000 or TS-590/890/990)."
+        case .rigctld: return "CW text sending over rigctld isn't supported."
+        default: return "\(name)'s CAT protocol has no command for sending CW text."
+        }
+    }
+
+    /// Kenwood `KS` keyer speed range (WPM): the TS-2000 takes 10–60, the HF rigs 4–60.
+    var kenwoodKeyerWPMRange: ClosedRange<Int> { id == "TS-2000" ? 10...60 : 4...60 }
+
     /// Kenwood `TN` numbering: the TS-590S/SG count from 00 = 67.0 Hz over a 42-tone
     /// list that includes 69.3 Hz; the TS-2000 counts from 01 over the 38 EIA tones.
     var kenwoodToneZeroBased: Bool { id == "TS-590" || id == "TS-590SG" }
+}
+
+/// How a radio's built-in keyer takes CW text over CAT.
+enum CWKeyerDialect: Sendable {
+    /// Icom CI-V `17` (≤ 30 characters per frame, `17 FF` stops), speed `14 0C`.
+    case civ
+    /// Kenwood `KY` (24 characters per command, `KY;` reports buffer full), speed `KS`.
+    case kenwood
+    /// FlexRadio SmartSDR CWX: `cwx send "<text>"` (30 characters per command here),
+    /// `cwx clear` stops, speed `cwx wpm`.
+    case flex
 }
 
 // MARK: - Roles / transport
@@ -374,6 +432,7 @@ enum CATTransportKind: String, Codable, Sendable, CaseIterable, Identifiable {
     case bleicom    // ICOM rigs with native BT
     case network    // Icom RS-BA1 over Wi-Fi
     case rigctld    // Hamlib rigctld server over TCP
+    case flex       // FlexRadio SmartSDR TCP/IP API over the LAN
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -381,6 +440,7 @@ enum CATTransportKind: String, Codable, Sendable, CaseIterable, Identifiable {
         case .bleicom: "Icom built-in BT"
         case .network: "Icom network (Wi-Fi)"
         case .rigctld: "Hamlib rigctld (network)"
+        case .flex: "FlexRadio SmartSDR (LAN)"
         }
     }
 }
@@ -403,6 +463,15 @@ struct RigSlot: Codable, Sendable, Equatable {
     /// birds (packet digipeaters, ISS APRS) and plain non-satellite transceivers.
     /// Half duplex: the radio can't hear the satellite while transmitting.
     var splitVFO = false
+    /// FlexRadio: the slice (0 = A) carrying the downlink / uplink; -1 = automatic (adopt
+    /// the radio's slices — the transmit slice for the uplink — and create any missing one).
+    var flexRxSlice = -1
+    var flexTxSlice = -1
+    /// FlexRadio receive / transmit antenna to set on those slices ("" = leave as set).
+    var flexRxAntenna = ""
+    var flexTxAntenna = ""
+    /// FlexRadio: the SmartSDR/Maestro station to bind to ("" = the first one found).
+    var flexStation = ""
 
     /// The driving radio spec. For a rigctld link there is no catalog radio —
     /// Hamlib abstracts it — so return the synthetic rigctld spec.
@@ -416,6 +485,10 @@ enum CATTuneMode: String, Codable, Sendable, CaseIterable, Identifiable {
     case fullUplink     // both legs; One True Rule follows the uplink dial
     case downlinkOnly   // Doppler on the downlink only — the uplink is left to the operator
     case uplinkOnly     // Doppler on the uplink only — the downlink is left to the operator
+    /// RX isofrequency (opt-in, `CATTuning.isoDoppler`): the downlink dial stays parked like
+    /// `uplinkOnly`, and the uplink is set so your own signal comes back on that parked
+    /// dial all pass (`IsoDoppler`). Ineligible transponders run as `uplinkOnly`.
+    case isoRX
     case hold           // no Doppler writes at all (radio left where it is)
     var id: String { rawValue }
     var label: String {
@@ -424,17 +497,18 @@ enum CATTuneMode: String, Codable, Sendable, CaseIterable, Identifiable {
         case .fullUplink: "Full (follow uplink)"
         case .downlinkOnly: "Downlink only"
         case .uplinkOnly: "Uplink only"
+        case .isoRX: "RX isofrequency"
         case .hold: "Hold"
         }
     }
     var shortLabel: String {
         switch self {
         case .full: "Full"; case .fullUplink: "Full ↑"; case .downlinkOnly: "DL only"
-        case .uplinkOnly: "UL only"; case .hold: "Hold"
+        case .uplinkOnly: "UL only"; case .isoRX: "ISO"; case .hold: "Hold"
         }
     }
     var drivesDownlink: Bool { self == .full || self == .fullUplink || self == .downlinkOnly }
-    var drivesUplink: Bool { self == .full || self == .fullUplink || self == .uplinkOnly }
+    var drivesUplink: Bool { self == .full || self == .fullUplink || self == .uplinkOnly || self == .isoRX }
 }
 
 /// Persisted CAT configuration. Slot 0 is the primary/downlink radio; slot 1 is
@@ -492,6 +566,14 @@ struct CATTuning: Codable, Sendable, Equatable {
     var linearDeadbandHz = 20        // SSB/CW write deadband (tight for FT4/CW tracking)
     var narrowFM = true              // command narrow FM (FM-N) on FM satellites (they're narrow-band)
     var linearCW = false             // operate linear transponders in CW (both legs) instead of SSB
+    /// CW on the uplink only: a linear transponder's uplink leg goes to CW while the
+    /// downlink stays in its sideband (USB/LSB), for sending CW and hearing it in SSB.
+    /// Off restores the uplink's sideband. Ignored while `linearCW` (both legs CW) is on.
+    var cwUplink = false
+    /// The CW pitch (Hz) the operator hears on an SSB downlink with `cwUplink`: the CW
+    /// carrier is offset this far through the transponder so the returned signal sits at
+    /// this tone instead of zero beat.
+    var cwPitchHz = 600
     var leadMs = 100                 // predictive-lead atop the auto interval-centering
     var calDownlinkHz = 0            // extra global downlink oscillator trim
     var calUplinkHz = 0              // extra global uplink oscillator trim
@@ -501,7 +583,8 @@ struct CATTuning: Codable, Sendable, Equatable {
     var passbandOffsetHz = 0.0       // linear-transponder passband offset
     // "One True Rule" read-back: follow the operator's dial on one leg and keep
     // the other leg mapped through the transponder. Downlink is the usual master.
-    var followRadio = false
+    /// On by default (1.2): with it off, every Doppler write overwrote a turned dial.
+    var followRadio = true
     var followLeg: RigRole = .downlink
     // After the operator moves the dial, pause CAT Doppler on the followed leg briefly so
     // reads settle before we resume tracking (a short window — much tighter than the
@@ -530,6 +613,40 @@ struct CATTuning: Codable, Sendable, Equatable {
     /// gpredict). Off = the older split method (`S 1 VFOB` + `I`/`X`). On for new configs;
     /// a saved config without the key decodes to off (see `init(from:)`).
     var rigctldVFOMode = true
+    /// Offer the RX isofrequency tune mode (`CATTuneMode.isoRX`). Off by default. Turning it
+    /// off doesn't clear a saved ISO choice: it runs as "Uplink only" until this is back on.
+    var isoDoppler = false
+    /// Moon (EME) radio target: the band frequency the operator works (Hz, real RF).
+    var emeFrequencyHz: Int64 = 144_120_000
+    /// Moon (EME) radio target: which leg stays on the entered frequency.
+    var emeDoppler: EMEDopplerMode = .ownEcho
+    /// Moon (EME) radio target: the mode on both legs (CW or USB).
+    var emeMode: RigMode = .cw
+
+    /// The tune mode the loop runs: a saved ISO choice runs as "Uplink only" (fixed
+    /// downlink) while the RX isofrequency option is off. `tuneMode` itself is untouched,
+    /// so the choice comes back when the option is turned on again.
+    var effectiveTuneMode: CATTuneMode {
+        tuneMode == .isoRX && !isoDoppler ? .uplinkOnly : tuneMode
+    }
+
+    /// The uplink leg's mode is CW on a linear transponder (both legs with `linearCW`, or
+    /// just the uplink with `cwUplink`). `digital` = a digital client holds the DATA
+    /// sub-mode on this transponder (FT4 keeps SSB).
+    func cwOnUplink(linear: Bool, digital: Bool) -> Bool {
+        linear && !digital && (linearCW || cwUplink)
+    }
+
+    /// The uplink offset (Hz, before Doppler) that puts a CW carrier sent with `cwUplink`
+    /// at `cwPitchHz` in the SSB downlink receiver: a USB receiver hears a carrier above
+    /// its dial, LSB below; an inverting transponder flips the uplink direction. 0 when
+    /// both legs are CW (the CW receiver supplies the pitch) or the downlink isn't SSB.
+    func cwUplinkOffsetHz(downlink: RigMode, invert: Bool) -> Int64 {
+        guard cwUplink, !linearCW, downlink == .usb || downlink == .lsb else { return 0 }
+        let pitch = Int64(max(0, min(2000, cwPitchHz)))
+        let towardTone: Int64 = downlink == .usb ? pitch : -pitch
+        return invert ? -towardTone : towardTone
+    }
 
     /// Whether the One True Rule read-back runs in the current tune mode.
     var followActive: Bool {
@@ -601,6 +718,7 @@ extension RigSlot {
     enum CK: String, CodingKey {
         case enabled, radioID, role, transport, bleIdentifier, bleName, host, port, username, civAddrOverride, baudOverride
         case splitVFO
+        case flexRxSlice, flexTxSlice, flexRxAntenna, flexTxAntenna, flexStation
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CK.self)
@@ -617,6 +735,11 @@ extension RigSlot {
         s.civAddrOverride = c.value(Int.self, .civAddrOverride, s.civAddrOverride)
         s.baudOverride = c.value(Int.self, .baudOverride, s.baudOverride)
         s.splitVFO = c.value(Bool.self, .splitVFO, s.splitVFO)
+        s.flexRxSlice = c.value(Int.self, .flexRxSlice, s.flexRxSlice)
+        s.flexTxSlice = c.value(Int.self, .flexTxSlice, s.flexTxSlice)
+        s.flexRxAntenna = c.value(String.self, .flexRxAntenna, s.flexRxAntenna)
+        s.flexTxAntenna = c.value(String.self, .flexTxAntenna, s.flexTxAntenna)
+        s.flexStation = c.value(String.self, .flexStation, s.flexStation)
         self = s
     }
     func encode(to encoder: Encoder) throws {
@@ -633,6 +756,11 @@ extension RigSlot {
         try c.encode(civAddrOverride, forKey: .civAddrOverride)
         try c.encode(baudOverride, forKey: .baudOverride)
         try c.encode(splitVFO, forKey: .splitVFO)
+        try c.encode(flexRxSlice, forKey: .flexRxSlice)
+        try c.encode(flexTxSlice, forKey: .flexTxSlice)
+        try c.encode(flexRxAntenna, forKey: .flexRxAntenna)
+        try c.encode(flexTxAntenna, forKey: .flexTxAntenna)
+        try c.encode(flexStation, forKey: .flexStation)
     }
 }
 
@@ -643,6 +771,9 @@ extension CATTuning {
         case xvtrDownlinkHz, xvtrUplinkHz, uplinkToneHz, passbandOffsetHz, followRadio, followLeg
         case followSettleMs, followUplinkResumeMs, rigctldUseSplit, splitUplinkDeadbandHz
         case satelliteToneHz, linearCW, tuneMode, followSelection, rigctldVFOMode
+        case cwUplink, cwPitchHz
+        case isoDoppler, emeFrequencyHz, emeDoppler, emeMode
+        case followDefaultOn
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CK.self)
@@ -664,6 +795,9 @@ extension CATTuning {
         t.uplinkToneHz = c.value(Double.self, .uplinkToneHz, t.uplinkToneHz)
         t.passbandOffsetHz = c.value(Double.self, .passbandOffsetHz, t.passbandOffsetHz)
         t.followRadio = c.value(Bool.self, .followRadio, t.followRadio)
+        // 1.2 turned dial following on by default. A config saved before that carries the
+        // old default (off), so it's switched on once; a later explicit "off" is kept.
+        if !c.value(Bool.self, .followDefaultOn, false) { t.followRadio = true }
         t.followLeg = c.value(RigRole.self, .followLeg, t.followLeg)
         t.followSettleMs = c.value(Int.self, .followSettleMs, t.followSettleMs)
         t.followUplinkResumeMs = c.value(Int.self, .followUplinkResumeMs, t.followUplinkResumeMs)
@@ -671,6 +805,12 @@ extension CATTuning {
         t.splitUplinkDeadbandHz = c.value(Int.self, .splitUplinkDeadbandHz, t.splitUplinkDeadbandHz)
         t.satelliteToneHz = c.value([String: Double].self, .satelliteToneHz, t.satelliteToneHz)
         t.linearCW = c.value(Bool.self, .linearCW, t.linearCW)
+        t.cwUplink = c.value(Bool.self, .cwUplink, t.cwUplink)
+        t.cwPitchHz = c.value(Int.self, .cwPitchHz, t.cwPitchHz)
+        t.isoDoppler = c.value(Bool.self, .isoDoppler, t.isoDoppler)
+        t.emeFrequencyHz = c.value(Int64.self, .emeFrequencyHz, t.emeFrequencyHz)
+        t.emeDoppler = c.value(EMEDopplerMode.self, .emeDoppler, t.emeDoppler)
+        t.emeMode = c.value(RigMode.self, .emeMode, t.emeMode)
         // A config saved before the tune mode existed keeps its follow-uplink choice.
         let legacyMode: CATTuneMode = (t.followRadio && t.followLeg == .uplink) ? .fullUplink : .full
         t.tuneMode = c.value(CATTuneMode.self, .tuneMode, legacyMode)
@@ -699,6 +839,7 @@ extension CATTuning {
         try c.encode(uplinkToneHz, forKey: .uplinkToneHz)
         try c.encode(passbandOffsetHz, forKey: .passbandOffsetHz)
         try c.encode(followRadio, forKey: .followRadio)
+        try c.encode(true, forKey: .followDefaultOn)
         try c.encode(followLeg, forKey: .followLeg)
         try c.encode(followSettleMs, forKey: .followSettleMs)
         try c.encode(followUplinkResumeMs, forKey: .followUplinkResumeMs)
@@ -706,6 +847,12 @@ extension CATTuning {
         try c.encode(splitUplinkDeadbandHz, forKey: .splitUplinkDeadbandHz)
         try c.encode(satelliteToneHz, forKey: .satelliteToneHz)
         try c.encode(linearCW, forKey: .linearCW)
+        try c.encode(cwUplink, forKey: .cwUplink)
+        try c.encode(cwPitchHz, forKey: .cwPitchHz)
+        try c.encode(isoDoppler, forKey: .isoDoppler)
+        try c.encode(emeFrequencyHz, forKey: .emeFrequencyHz)
+        try c.encode(emeDoppler, forKey: .emeDoppler)
+        try c.encode(emeMode, forKey: .emeMode)
         try c.encode(tuneMode, forKey: .tuneMode)
         try c.encode(followSelection, forKey: .followSelection)
         try c.encode(rigctldVFOMode, forKey: .rigctldVFOMode)
@@ -807,6 +954,10 @@ enum CTCSS {
 /// Who has the transmitter keyed (or is keying it). One owner holds the lease at a time.
 enum PTTOwner: String, CaseIterable, Sendable {
     case ft4, tune, packet, voice, network
+    /// The radio's own CW keyer sending text over CAT (`CWKeyer`). It never sends a PTT
+    /// frame: the keyer keys the radio itself (break-in), so the lease is a claim only
+    /// (`PTTAuthority.claim`) that keeps FT4, packet and voice off the transmitter.
+    case cw
 
     var label: String {
         switch self {
@@ -815,6 +966,7 @@ enum PTTOwner: String, CaseIterable, Sendable {
         case .packet: "packet"
         case .voice: "remote voice"
         case .network: "a network (rigctld) client"
+        case .cw: "the CW keyer"
         }
     }
 
@@ -827,6 +979,9 @@ enum PTTOwner: String, CaseIterable, Sendable {
         case .tune: 20
         case .packet: 65
         case .voice, .network: 190
+        // A long macro at slow speed or a live-keyboard session (the lease is renewed
+        // between messages, so this caps one continuous run of sending).
+        case .cw: 180
         }
     }
 
@@ -882,6 +1037,8 @@ final class PTTAuthority {
         let lease: PTTLease
         var keyed: Bool
         let maxKey: TimeInterval
+        /// False for a claim (`claim`): no PTT frame was sent, so its own release sends none.
+        var keysRadio = true
     }
     private enum Op {
         case key(generation: Int, CheckedContinuation<PTTLease?, Never>)
@@ -945,6 +1102,26 @@ final class PTTAuthority {
         return confirmed(granted)
     }
 
+    /// Take the transmitter without keying it: for an owner whose radio keys itself (the
+    /// CW keyer over CAT, with break-in). Granted at once when nobody holds it (nil
+    /// otherwise). It counts as keyed (other owners are refused, the max-key timer runs, a
+    /// forced release tells the owner), but releasing it sends no unkey frame of its own
+    /// unless an earlier key frame is still unanswered.
+    func claim(_ owner: PTTOwner, maxKeySeconds: TimeInterval? = nil) -> PTTLease? {
+        if let held = grant {
+            port.log("PTT: \(owner.label) refused — the transmitter is in use by \(held.lease.owner.label)")
+            return nil
+        }
+        generation += 1
+        let lease = PTTLease(owner: owner, generation: generation)
+        let g = Grant(lease: lease, keyed: true,
+                      maxKey: min(maxKeySeconds ?? owner.maxKeySeconds, Self.globalMaxKeySeconds), keysRadio: false)
+        grant = g
+        armMaxKeyTimer(g)
+        port.log("PTT: \(owner.label) claimed the transmitter (no PTT frame)")
+        return lease
+    }
+
     /// `lease` if it's still the current grant, else nil. Owners pass every lease they get
     /// through this (after any await) before storing it or starting audio.
     func confirmed(_ lease: PTTLease?) -> PTTLease? { holds(lease) ? lease : nil }
@@ -954,9 +1131,11 @@ final class PTTAuthority {
     /// someone else's key. Returns the unkey's operation id (see `waitFor`).
     @discardableResult
     func release(_ lease: PTTLease?) -> Int? {
-        guard let lease, grant?.lease == lease else { return nil }
+        guard let lease, let held = grant, held.lease == lease else { return nil }
         grant = nil
         port.log("PTT: \(lease.owner.label) released")
+        // A claim keyed nothing: only chase an earlier key frame that's still unanswered.
+        if !held.keysRadio, !keyFrameOut { return nil }
         return enqueue(.unkey)
     }
 
@@ -1118,4 +1297,275 @@ final class PTTAuthority {
         _ = enqueue(.unkey)
         port.schedule(Self.unkeyRetrySeconds) { [weak self] in self?.retryUnkey(attempt: attempt + 1) }
     }
+}
+
+// MARK: - RX isofrequency Doppler
+
+/// RX isofrequency (`CATTuneMode.isoRX`): the downlink dial stays parked — no Doppler on
+/// receive, exactly like "Uplink only" — and the uplink is placed so your own signal
+/// returns on that parked dial all pass. The parked dial implies a satellite-frame
+/// downlink (the dial corrected by the range rate); that maps through the transponder
+/// (same direction, or opposite on an inverting one) to the satellite-frame uplink, which
+/// is then pre-corrected for the uplink Doppler.
+///
+/// Both halves of the uplink computation use the TX range rate — the rate at the instant
+/// the TX write takes effect, CAT lead included — so the prediction is self-consistent.
+/// The RX rate (now) answers only "what satellite frequency am I hearing" (the passband
+/// indicator).
+enum IsoDoppler {
+    /// Mode words that mark a data or machine mode (or a one-way transmitter): never
+    /// isofrequency, even when the database lists a sideband for the row (an FT4/FT8
+    /// segment is "USB" in SatNOGS).
+    private static let dataTokens = ["FT4", "FT8", "WSJT", "JT65", "Q65", "PSK", "MFSK", "FSK", "MSK", "RTTY",
+                                     "DATA", "DIGI", "LORA", "OFDM", "SSTV", "SSDV", "APRS", "AFSK", "PACKET",
+                                     "AX.25", "AX25", "G3RUH", "DUV", "BEACON", "TELEMETRY", "TLM"]
+
+    /// Whether a transponder can run isofrequency: a linear transponder with an uplink,
+    /// both legs USB/LSB/CW, no data mode (and no digital client holding the DATA sub-mode),
+    /// and separate uplink and downlink passbands (never a same-frequency digipeater).
+    /// Anything else runs as "Uplink only".
+    static func eligible(_ tp: TransponderRecord, downlink: RigMode, uplink: RigMode, digital: Bool) -> Bool {
+        guard !digital, tp.isLinear, tp.downlinkCenter > 0, tp.uplinkCenter > 0 else { return false }
+        let voice: Set<RigMode> = [.usb, .lsb, .cw]
+        guard voice.contains(downlink), voice.contains(uplink) else { return false }
+        // Same frequency or overlapping passbands (a digipeater, a same-band repeater).
+        let dlLo = tp.downlinkLow, dlHi = max(tp.downlinkLow, tp.downlinkHigh)
+        let ulLo = tp.uplinkLow, ulHi = max(tp.uplinkLow, tp.uplinkHigh)
+        guard tp.uplinkCenter != tp.downlinkCenter, ulHi < dlLo || ulLo > dlHi else { return false }
+        let text = "\(tp.mode) \(tp.uplinkMode ?? "") \(tp.description) \(tp.type)".uppercased()
+        return !dataTokens.contains { text.contains($0) }
+    }
+
+    private static func beta(_ rangeRateKmS: Double) -> Double {
+        rangeRateKmS * 1000 / OrbitPredictor.speedOfLightMS
+    }
+
+    /// The satellite-frame downlink heard on a (real, calibrated) receive dial at a range
+    /// rate: inverts `OrbitPredictor.dopplerFrequencies`' rx = f·(1 − β) + cal.
+    static func heardDownlinkHz(dialHz: Double, rangeRateKmS: Double, downlinkCalibrationHz: Double = 0) -> Double {
+        (dialHz - downlinkCalibrationHz) / (1 - beta(rangeRateKmS))
+    }
+
+    /// The satellite-frame uplink that comes out at a satellite-frame downlink.
+    static func satelliteUplinkHz(forDownlinkHz dl: Double, _ tp: TransponderRecord) -> Double {
+        let d = dl - Double(tp.downlinkCenter)
+        return Double(tp.uplinkCenter) + (tp.invert ? -d : d)
+    }
+
+    /// The uplink dial (real RF) that returns your signal on `parkedRxHz`. `uplinkExtraHz`
+    /// is added in the satellite frame (the CW uplink pitch offset), so a CW carrier comes
+    /// back that far from the parked SSB dial — the tone you hear.
+    static func uplinkDialHz(parkedRxHz: Int64, _ tp: TransponderRecord, txRangeRateKmS: Double,
+                             downlinkCalibrationHz: Double = 0, uplinkCalibrationHz: Double = 0,
+                             uplinkExtraHz: Int64 = 0) -> Int64 {
+        let dlSat = heardDownlinkHz(dialHz: Double(parkedRxHz), rangeRateKmS: txRangeRateKmS,
+                                    downlinkCalibrationHz: downlinkCalibrationHz)
+        let ulSat = satelliteUplinkHz(forDownlinkHz: dlSat, tp) + Double(uplinkExtraHz)
+        return Int64((ulSat / (1 - beta(txRangeRateKmS)) + uplinkCalibrationHz).rounded())
+    }
+}
+
+/// One tick's Doppler targets (real RF, before any transverter LO).
+struct DopplerTargets: Equatable, Sendable {
+    var rx: Int64
+    var tx: Int64
+    /// The tune mode the loop runs this tick (ISO falls back to "Uplink only").
+    var mode: CATTuneMode
+    /// True when RX isofrequency is in effect (the uplink follows the parked RX).
+    var iso: Bool
+    /// ISO only: where the parked RX sits in the passband (heard satellite downlink −
+    /// downlink center, at the RX range rate) — the passband indicator.
+    var heardOffsetHz: Double? = nil
+}
+
+/// Protections for tuning the passband on the radio's own dial (One True Rule), kept
+/// apart from the radio I/O so they can be tested. Each Doppler tick reads the followed
+/// leg's dial and compares it with what OrbitDeck last wrote there.
+enum DialFollowGuard {
+    /// A read within this long of our own write may still show the frequency the radio
+    /// had before it (slow CAT, BLE buffering): don't read anything into it.
+    static let postWriteSettle: TimeInterval = 0.35
+    /// For this long after a write, a read that matches the frequency *before* the write
+    /// is a late echo of it, not the operator turning the dial back.
+    static let lateEchoWindow: TimeInterval = 1.0
+    /// Missed or implausible reads in a row during which the followed leg is held rather
+    /// than written (a failed poll mustn't overwrite a dial the operator just turned).
+    static let maxHeldMisses = 3
+
+    /// The smallest dial move treated as the operator tuning: just above the radios'
+    /// read-back rounding (10 Hz on Yaesu/Kenwood CAT; 5 kHz FM channel steps on the
+    /// Kenwood TH-D7x handhelds), far below any real knob turn. Any smaller difference
+    /// is rounding, and Doppler keeps writing.
+    static func toleranceHz(fm: Bool, handheld: Bool) -> Int64 {
+        if handheld { return fm ? 2_600 : 30 }
+        return fm ? 250 : 15
+    }
+
+    enum Verdict: Equatable {
+        /// The dial is where we left it: keep tracking.
+        case still
+        /// The operator moved the dial by this many Hz: fold it into the passband
+        /// offset and leave the dial alone this tick.
+        case moved(Int64)
+        /// Can't tell (too soon after our write, or a late echo): hold this leg this tick.
+        case ignore
+    }
+
+    static func classify(observed: Int64, lastSent: Int64, previousSent: Int64, sinceWrite: TimeInterval,
+                         tolerance: Int64) -> Verdict {
+        guard lastSent != 0 else { return .ignore }
+        if sinceWrite < postWriteSettle { return .ignore }
+        let delta = observed - lastSent
+        if abs(delta) < tolerance { return .still }
+        if previousSent != 0, sinceWrite < lateEchoWindow, abs(observed - previousSent) < tolerance { return .ignore }
+        return .moved(delta)
+    }
+}
+
+/// Doppler write thresholds per tick, kept apart from the radio I/O so they can be tested.
+enum DopplerWriteGate {
+    /// When one leg is written, the other goes out too once it has drifted this far, so
+    /// both legs sit on the same point of the Doppler curve (matches OscarWatch-Tracker's
+    /// companion-leg rule) instead of each waiting for its own, coarser deadband.
+    static let companionHz: Int64 = 10
+
+    /// The slew (Hz/s) the adaptive deadband reacts to: the faster of the legs this tick
+    /// actually drives. On a U/v bird the 435 MHz uplink slews ~3× faster than the
+    /// 145 MHz downlink, so watching the downlink alone left the uplink on the coarse
+    /// deadband near TCA.
+    static func slew(rxHzPerSec: Double, txHzPerSec: Double, mode: CATTuneMode, hasUplink: Bool) -> Double {
+        max(mode.drivesDownlink ? rxHzPerSec : 0, mode.drivesUplink && hasUplink ? txHzPerSec : 0)
+    }
+
+    /// The adaptive deadband: the base value at slew ≤ 15 Hz/s, ramping down to
+    /// max(25 Hz, base/2) — never above the base — at slew ≥ 35 Hz/s.
+    static func adaptiveDeadband(base: Int64, slewHzPerSec: Double) -> Int64 {
+        let baseDb = Double(base)
+        let floorDb = min(baseDb, max(25.0, baseDb / 2.0))
+        let ramp = min(1.0, max(0.0, (slewHzPerSec - 15.0) / 20.0))
+        return Int64(baseDb - (baseDb - floorDb) * ramp)
+    }
+
+    /// Per-leg thresholds for this tick: each leg uses the deadband, dropping to
+    /// `companionHz` when the other leg is due (or a deferred uplink write is pending).
+    /// `uplinkDeadband` is what actually triggers an uplink write (wider on split rigs
+    /// that swap VFOs); pass `drivesUplink: false` when the uplink is only written around
+    /// transmissions (FT-847 hold), so a never-written uplink can't keep the downlink busy.
+    static func thresholds(deadband: Int64, uplinkDeadband: Int64? = nil, rxDeltaHz: Int64, txDeltaHz: Int64,
+                           drivesDownlink: Bool, drivesUplink: Bool, uplinkDeferred: Bool) -> (rx: Int64, tx: Int64) {
+        let rxDue = drivesDownlink && abs(rxDeltaHz) >= deadband
+        let txDue = drivesUplink && abs(txDeltaHz) >= max(deadband, uplinkDeadband ?? deadband)
+        let companion = min(deadband, companionHz)
+        return (rx: txDue ? companion : deadband,
+                tx: rxDue || uplinkDeferred ? companion : deadband)
+    }
+}
+
+/// The Doppler loop's target computation, kept apart from the radio I/O so the
+/// strategies can be checked without a radio.
+enum DopplerPlanner {
+    /// - Parameters:
+    ///   - uplinkExtraHz: the CW uplink pitch offset (satellite frame).
+    ///   - txRangeRateKmS: range rate at the (lead-corrected) write instant; the normal
+    ///     strategies use it for both legs.
+    ///   - rxRangeRateKmS: range rate now — ISO's heard-frequency indicator only.
+    ///   - parkedRxHz: ISO only, the receive dial (real RF) as read back from the radio
+    ///     (or last known). nil = unknown: the normal downlink target stands in for it.
+    static func targets(tuning: CATTuning, tp: TransponderRecord, downlinkMode: RigMode, uplinkMode: RigMode,
+                        digital: Bool, uplinkExtraHz: Int64 = 0, txRangeRateKmS: Double, rxRangeRateKmS: Double,
+                        parkedRxHz: Int64?, downlinkCalibrationHz: Double, uplinkCalibrationHz: Double) -> DopplerTargets {
+        let offset = tp.isLinear ? Int64(tuning.passbandOffsetHz.rounded()) : 0
+        let downlink = tp.downlinkCenter + offset
+        let uplink: Int64 = {
+            let u = tp.uplinkCenter
+            guard tp.isLinear, u > 0 else { return u }
+            return (tp.invert ? u - offset : u + offset) + uplinkExtraHz
+        }()
+        let corrected = OrbitPredictor.dopplerFrequencies(downlinkHz: downlink, uplinkHz: uplink,
+                                                          rangeRateKmS: txRangeRateKmS,
+                                                          downlinkCalibrationHz: downlinkCalibrationHz,
+                                                          uplinkCalibrationHz: uplinkCalibrationHz)
+        let mode = tuning.effectiveTuneMode
+        guard mode == .isoRX else { return DopplerTargets(rx: corrected.rx, tx: corrected.tx, mode: mode, iso: false) }
+        guard IsoDoppler.eligible(tp, downlink: downlinkMode, uplink: uplinkMode, digital: digital) else {
+            return DopplerTargets(rx: corrected.rx, tx: corrected.tx, mode: .uplinkOnly, iso: false)
+        }
+        let parked = parkedRxHz ?? corrected.rx
+        let tx = IsoDoppler.uplinkDialHz(parkedRxHz: parked, tp, txRangeRateKmS: txRangeRateKmS,
+                                         downlinkCalibrationHz: downlinkCalibrationHz,
+                                         uplinkCalibrationHz: uplinkCalibrationHz, uplinkExtraHz: uplinkExtraHz)
+        let heard = IsoDoppler.heardDownlinkHz(dialHz: Double(parked), rangeRateKmS: rxRangeRateKmS,
+                                               downlinkCalibrationHz: downlinkCalibrationHz)
+        return DopplerTargets(rx: parked, tx: tx, mode: .isoRX, iso: true,
+                              heardOffsetHz: heard - Double(tp.downlinkCenter))
+    }
+}
+
+// MARK: - Moon (EME) radio target
+
+/// Which leg stays on the entered frequency when the radio tracks the Moon.
+enum EMEDopplerMode: String, Codable, Sendable, CaseIterable, Identifiable {
+    /// TX on the entered frequency; RX follows your own echo (two-way Doppler).
+    case ownEcho
+    /// RX on the entered frequency; TX pre-corrected so your echo lands on it.
+    case fixedRX
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .ownEcho: "Own echo"
+        case .fixedRX: "Fixed RX"
+        }
+    }
+}
+
+/// EME (Moon bounce) Doppler for own echoes. The echo comes back at
+/// f_rx = f_tx · (1 − 2ṙ/c), with ṙ the topocentric Moon range rate (+ = receding), so a
+/// rising Moon (approaching) shifts the echo up and a setting Moon shifts it down.
+enum MoonEME {
+    /// Topocentric Moon range rate (km/s, + = receding): a central difference of the
+    /// topocentric range (with parallax) over `span` seconds.
+    static func rangeRateKmS(site: ObserverSite, at date: Date, span: TimeInterval = 1) -> Double {
+        let h = max(0.1, span) / 2
+        let r0 = FeatureEngine.moonTopocentricRangeKm(site: site, at: date.addingTimeInterval(-h))
+        let r1 = FeatureEngine.moonTopocentricRangeKm(site: site, at: date.addingTimeInterval(h))
+        return (r1 - r0) / (2 * h)
+    }
+
+    private static func factor(_ rangeRateKmS: Double) -> Double {
+        1 - 2 * rangeRateKmS * 1000 / OrbitPredictor.speedOfLightMS
+    }
+
+    /// The echo frequency of a signal sent at `txHz`.
+    static func echoHz(txHz: Double, rangeRateKmS: Double) -> Double {
+        txHz * factor(rangeRateKmS)
+    }
+
+    /// The two-way echo shift (Hz) at `frequencyHz`: echo − sent.
+    static func echoDopplerHz(frequencyHz: Double, rangeRateKmS: Double) -> Double {
+        echoHz(txHz: frequencyHz, rangeRateKmS: rangeRateKmS) - frequencyHz
+    }
+
+    /// RX and TX dials (real RF) for the band frequency entered by the operator.
+    static func dials(frequencyHz: Int64, rangeRateKmS: Double, mode: EMEDopplerMode) -> (rx: Int64, tx: Int64) {
+        let f = Double(frequencyHz)
+        switch mode {
+        case .ownEcho:
+            return (Int64(echoHz(txHz: f, rangeRateKmS: rangeRateKmS).rounded()), frequencyHz)
+        case .fixedRX:
+            return (frequencyHz, Int64((f / factor(rangeRateKmS)).rounded()))
+        }
+    }
+
+    /// A stand-in transponder for the radio layout: TX and RX on one frequency, so a
+    /// single radio runs split VFO (or the FT-847 transmit hold), as for a same-band bird.
+    static func transponder(frequencyHz: Int64, mode: RigMode) -> TransponderRecord {
+        TransponderRecord(id: "moon-eme", description: "Moon (EME)", downlinkLow: frequencyHz, downlinkHigh: frequencyHz,
+                          uplinkLow: frequencyHz, uplinkHigh: frequencyHz, mode: mode.label, invert: false,
+                          type: "EME", baud: 0, service: "Amateur")
+    }
+
+    /// Common EME working frequencies (Hz) for the band presets.
+    static let bandPresets: [(label: String, hz: Int64)] = [
+        ("144.120", 144_120_000), ("432.050", 432_050_000), ("1296.050", 1_296_050_000)
+    ]
 }

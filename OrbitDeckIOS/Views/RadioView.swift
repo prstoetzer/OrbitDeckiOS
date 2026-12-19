@@ -19,6 +19,8 @@ struct RadioView: View {
     }
 
     @EnvironmentObject private var store: OrbitStore
+    @EnvironmentObject private var rig: RigController
+    @EnvironmentObject private var cw: CWDecoder
     @State private var selectedTransponderID: String?
     @State private var passes: [PredictedPass] = []
     @State private var selectedPassID: Date?
@@ -53,6 +55,7 @@ struct RadioView: View {
             if let satellite = store.selectedSatellite {
                 ScrollView {
                     VStack(spacing: 14) {
+                        SatelliteNoticeBanner(satellite: satellite)
                         SectionCard("Operating setup") {
                             if isLoading {
                                 HStack { ProgressView(); Text("Loading pass/transponder data…") }
@@ -94,6 +97,14 @@ struct RadioView: View {
                             }
                             .pickerStyle(.segmented)
                         }
+
+                        // Operating CW from the Radio screen while the radio is connected.
+                        if cw.settings.keyerEnabled, rig.connected {
+                            SectionCard("CW keyer") { CWKeyerPanel(satellite: satellite) }
+                        }
+
+                        // EME: the radio (and optionally the rotator) on the Moon.
+                        if rig.config.isConfigured { MoonRadioCard() }
 
                         if let tx = selectedTransponder(satellite) {
                             switch tab {

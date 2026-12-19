@@ -135,6 +135,20 @@ final class FT4Engine: ObservableObject {
     @Published var subtraction = FT4Settings.bool(FT4Settings.subtractionKey, default: true) {
         didSet { UserDefaults.standard.set(subtraction, forKey: FT4Settings.subtractionKey); subtractionShared = subtraction }
     }
+    /// TX audio start delay (ms): after CAT PTT keys, wait this long before the burst's
+    /// audio plays, for radios/amplifiers/sequencers that need time to switch to TX.
+    /// 0 = start right away (the default). A satellite can override it (see
+    /// `satelliteTxAudioDelayOverride`).
+    @Published var txAudioDelayMs = FT4Settings.int(FT4Settings.txAudioDelayKey, default: 0, in: SatelliteTxDelayOverride.ft4Range) {
+        didSet { UserDefaults.standard.set(txAudioDelayMs, forKey: FT4Settings.txAudioDelayKey) }
+    }
+    /// The selected satellite's TX audio delay override, if any (set up by the app).
+    var satelliteTxAudioDelayOverride: (@MainActor () -> Int?)?
+    /// The TX audio start delay in force: the satellite's override, else the global.
+    var effectiveTxAudioDelayMs: Int {
+        SatelliteTxDelayOverride.resolve(override: satelliteTxAudioDelayOverride?(), global: txAudioDelayMs,
+                                         range: SatelliteTxDelayOverride.ft4Range)
+    }
 
     /// A deep re-decode of the previous slot is running.
     @Published private(set) var deepDecoding = false
@@ -298,6 +312,7 @@ final class FT4Engine: ObservableObject {
         didSet { if armedLease != nil { sessionKeyed = true } }
     }
     private var armedSlotIndex = -1         // starting-slot index we've armed for
+    private var armedKeyedAt: Date?         // when the pre-arm keyed (TX audio start delay)
     private var dialSteppedForSlot = -1     // guard against double-stepping the dial
     private var dialStepTask: Task<Void, Never>?   // the boundary's in-flight dial step
 
@@ -572,6 +587,7 @@ final class FT4Engine: ObservableObject {
                 return
             }
             self.armedLease = lease
+            self.armedKeyedAt = Date()
         }
     }
 
@@ -895,7 +911,9 @@ final class FT4Engine: ObservableObject {
         advanceCalibration(found)
         guard !found.isEmpty else { return }
         // Anything addressed to us from another station feeds the TX watchdog.
-        if found.contains(where: { isToMe($0.text) && !isFromMe($0.text) }) { resetWatchdog() }
+        let callers = found.filter { isToMe($0.text) && !isFromMe($0.text) }
+        if !callers.isEmpty { resetWatchdog() }
+        callAlertIfNeeded(callers, endedSlot: endedSlotIndex)
         // Persist the full activity log (reviewable later on the Log screen).
         let when = Date(timeIntervalSince1970: Double(endedSlotIndex) * kFT4SlotSeconds)
         qso?.addFT4Traffic(found.map {
@@ -1224,6 +1242,28 @@ final class FT4Engine: ObservableObject {
         return f.de == myCallSeq
     }
 
+    // MARK: Call alert
+
+    /// Whether the phone's own audio output can't reach the radio (set by the card at
+    /// start; nil = never play). See `callAlertIfNeeded`.
+    var callAlertSoundIsSafe: (() -> Bool)?
+    private var callAlertLimiter = FT4CallAlertLimiter()
+
+    /// Optional (Settings key `callAlertKey`, off by default): a haptic and a short system
+    /// sound when another station calls us, rate-limited by `FT4CallAlertLimiter`. Same
+    /// approach as packet's message alert: System Sound Services mixes with the running
+    /// capture session and follows the ring/silent switch (the haptic still fires on
+    /// silent). Foreground only, never while transmitting, and the sound only when the
+    /// phone's output isn't the TX audio path.
+    private func callAlertIfNeeded(_ callers: [FT4DSP.Decode], endedSlot: Int) {
+        guard !callers.isEmpty, FT4Settings.bool(FT4Settings.callAlertKey, default: false) else { return }
+        let calls = callers.compactMap { FT4Engine.parse($0.text)?.de }.filter { !$0.isEmpty }
+        guard callAlertLimiter.shouldAlert(callers: calls, slot: endedSlot, now: Date()) else { return }
+        guard UIApplication.shared.applicationState == .active else { return }
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        if !isTransmitting, callAlertSoundIsSafe?() == true { AudioServicesPlaySystemSound(1007) }
+    }
+
     /// Automatic transponder calibration. On a properly-netted linear transponder your OWN
     /// signal returns at ~the audio frequency you transmit — inverting or not, because
     /// OrbitDeck sets the uplink sideband to match. So when we decode our own callsign via
@@ -1435,6 +1475,8 @@ final class FT4Engine: ObservableObject {
         let burst = burstID
         let generation = sessionGeneration
         let pttAlreadyKeyed = preArmed != nil
+        let keyedEarlyAt = pttAlreadyKeyed ? armedKeyedAt : nil
+        let audioDelay = Double(effectiveTxAudioDelayMs) / 1000
         txSlotIndex = txSlot
         txOnAirMessage = txMessage
         status = "Transmitting: \(txMessage)"
@@ -1464,6 +1506,16 @@ final class FT4Engine: ObservableObject {
                     return
                 }
                 self.txLease = lease
+            }
+            // TX audio start delay: give the radio (amplifier, sequencer) time to switch
+            // to transmit after CAT keys it. A pre-armed key already had part of it.
+            // Only when we keyed over CAT; with VOX the audio itself keys the radio.
+            if audioDelay > 0, self.txLease != nil {
+                let wait = audioDelay - Date().timeIntervalSince(keyedEarlyAt ?? Date())
+                if wait > 0 {
+                    try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+                    guard self.sessionIsCurrent(generation), self.isTransmitting, self.burstID == burst else { return }
+                }
             }
             // Diagnostic: how late the burst starts relative to the slot boundary. WSJT-X
             // stations see this as the decode's dT; aim for well under a few hundred ms.
@@ -2364,6 +2416,29 @@ enum PSKReporterSettings {
     static let enabledKey = "orbitdeck.pskreporter.enabled"
 }
 
+/// Rate limit for the FT4 call alert: at most one alert per slot (the main decode and the
+/// subtraction pass report the same slot twice), and the same caller at most once every
+/// `partnerCooldown` seconds, so a running exchange (report, RR73, 73) doesn't chime on
+/// every reply. Pure and unit-tested.
+struct FT4CallAlertLimiter: Sendable {
+    static let partnerCooldown: TimeInterval = 120
+    private var lastSlot = Int.min
+    private var lastByCaller: [String: Date] = [:]
+
+    /// Whether to alert for `callers` heard in `slot` (records the alert when true).
+    mutating func shouldAlert(callers: [String], slot: Int, now: Date) -> Bool {
+        guard slot != lastSlot else { return false }
+        let fresh = Set(callers.map { $0.uppercased() }).filter { call in
+            lastByCaller[call].map { now.timeIntervalSince($0) >= Self.partnerCooldown } ?? true
+        }
+        guard !fresh.isEmpty else { return false }
+        lastSlot = slot
+        for call in fresh { lastByCaller[call] = now }
+        lastByCaller = lastByCaller.filter { now.timeIntervalSince($0.value) < Self.partnerCooldown }
+        return true
+    }
+}
+
 /// FT4 settings.
 enum FT4Settings {
     /// Command the rig's DATA sub-mode (USB-D/LSB-D) while FT4 runs so audio uses the
@@ -2392,6 +2467,12 @@ enum FT4Settings {
     static let subtractionKey = "orbitdeck.ft4.subtraction"
     /// Band Activity filter (String: "all" / "me").
     static let decodeFilterKey = "orbitdeck.ft4.decodeFilter"
+    /// Mark stations already in the log (String: `WorkedIndex.Scope` raw value, default "off").
+    static let workedBeforeKey = "orbitdeck.ft4.workedBefore"
+    /// Play a short sound when a decode calls my callsign (Bool, default off).
+    static let callAlertKey = "orbitdeck.ft4.callAlert"
+    /// Wait after CAT PTT keys before the TX audio starts (Int ms 0–1000, default 0).
+    static let txAudioDelayKey = "orbitdeck.ft4.txAudioDelayMs"
 
     /// A stored Bool, or `default` when the key was never written.
     static func bool(_ key: String, default def: Bool) -> Bool {
@@ -3765,22 +3846,40 @@ enum G3RUHModulator {
 ///
 /// Rates below 38.4 kHz (Icom network audio is 16 kHz, under 2 samples per bit)
 /// are first interpolated by an integer factor with a windowed-sinc FIR, so the
-/// clock recovery has ≥ 4 samples per bit. Then a 2-pole low-pass at 6.5 kHz
-/// trims out-of-band noise, and the slicer bank:
+/// clock recovery has ≥ 4 samples per bit (48 kHz gives 5, 44.1 kHz a non-integer
+/// 4.59 — the DPLL doesn't care). The audio then goes to several receive
+/// branches, one per `Equalizer`: flat, a high-frequency lift for a data port with
+/// a soft top end (or leftover de-emphasis), and a low-frequency restore for an
+/// AC-coupled input that sags on long runs. Each branch has a 4-pole low-pass at
+/// 6.5 kHz and a slicer bank:
 ///  • two exponential DC trackers (≈ 8 and ≈ 32 bits), for a slowly drifting offset;
 ///  • a peak/valley midpoint, which follows a DC step (a CAT Doppler retune) in a
 ///    few bits, plus the midpoint ± 15% of the eye height for asymmetric eyes.
 /// Each slicer's DPLL locates zero crossings by linear interpolation between
 /// samples and nudges its phase so crossings fall on bit boundaries; it samples
 /// at mid-bit (interpolated), then descrambles and feeds its HDLC decoder.
+/// Polarity needs no search: an inverted discriminator inverts the descrambler
+/// output, which NRZI decoding ignores. Duplicate frames from the bank are dropped.
 final class G3RUHDemodulator: PacketDemodulator {
+    /// A receive branch's equalizer.
+    enum Equalizer: Equatable, Sendable {
+        case flat
+        /// Undoes a one-pole low-pass at `hz`: a data port that rolls off early,
+        /// or the residual tilt of audio taken after (partial) de-emphasis.
+        case lift(hz: Double)
+        /// Puts back the low frequencies a one-pole high-pass at `hz` removed (an
+        /// AC-coupled input), leaky so a DC offset can't run away.
+        case lowRestore(hz: Double)
+    }
+
+    static let defaultEqualizers: [Equalizer] = [.flat, .lift(hz: 3000), .lift(hz: 1500), .lowRestore(hz: 150)]
+
     let inputRate: Double
     private let rate: Double                  // after interpolation
     private let factor: Int
     private let interpTaps: [Double]          // polyphase: tap p + j·factor for phase p
     private var interpHistory: [Double]
     private var interpIndex = 0
-    private var lp1: Biquad, lp2: Biquad
 
     private enum Threshold { case fastMean, slowMean, envelope(Double) }
 
@@ -3792,16 +3891,61 @@ final class G3RUHDemodulator: PacketDemodulator {
         var hdlc = HDLC.Decoder()
     }
 
-    private var slicers: [Slicer]
+    private final class Branch {
+        let equalizer: Equalizer
+        // Equalizer coefficients/state.
+        let liftPole: Double                  // lift: z-plane pole of the low-pass being undone
+        let restoreAlpha: Double, restoreLeak: Double
+        var lastInput = 0.0, restoreState = 0.0
+        var lp1: Biquad, lp2: Biquad
+        var meanFast = 0.0, meanSlow = 0.0
+        var hi = 0.0, lo = 0.0
+        var slicers: [Slicer]
+
+        init(_ eq: Equalizer, rate: Double) {
+            equalizer = eq
+            switch eq {
+            case .flat:
+                liftPole = 0; restoreAlpha = 0; restoreLeak = 0
+            case .lift(let hz):
+                liftPole = exp(-2 * Double.pi * hz / rate); restoreAlpha = 0; restoreLeak = 0
+            case .lowRestore(let hz):
+                liftPole = 0
+                restoreAlpha = 1 - exp(-2 * Double.pi * hz / rate)
+                restoreLeak = restoreAlpha / 8              // DC gain ≈ 9, settles in ~80 bits at 150 Hz
+            }
+            lp1 = Biquad.lowPass(fc: 6500, fs: rate)
+            lp2 = Biquad.lowPass(fc: 6500, fs: rate, q: 0.54)
+            slicers = [Threshold.fastMean, .slowMean, .envelope(0), .envelope(0.15), .envelope(-0.15)]
+                .map { Slicer(threshold: $0) }
+        }
+
+        func equalize(_ x: Double) -> Double {
+            switch equalizer {
+            case .flat:
+                return x
+            case .lift:
+                // Inverse of y[n] = (1 − p)·x[n] + p·y[n−1].
+                let y = (x - liftPole * lastInput) / (1 - liftPole)
+                lastInput = x
+                return y
+            case .lowRestore:
+                // Inverse of a one-pole high-pass y = (1 − a)(x − L[n−1]), L tracking x.
+                let y = x / (1 - restoreAlpha) + restoreState
+                restoreState += (y - restoreState) * restoreAlpha - restoreState * restoreLeak
+                return y
+            }
+        }
+    }
+
+    private let branches: [Branch]
     private let step: Double                  // bits per (interpolated) sample
     private let fastDC: Double, slowDC: Double, release: Double
-    private var meanFast = 0.0, meanSlow = 0.0
-    private var hi = 0.0, lo = 0.0
     private var recent: [(fcs: UInt16, at: Int)] = []
     private var sampleCount = 0
     private var lastInFrameSample = -1_000_000
 
-    init(sampleRate: Double) {
+    init(sampleRate: Double, equalizers: [Equalizer] = G3RUHDemodulator.defaultEqualizers) {
         inputRate = sampleRate
         let f = sampleRate < 38_400 ? Int((38_400 / sampleRate).rounded(.up)) : 1
         factor = f
@@ -3819,15 +3963,13 @@ final class G3RUHDemodulator: PacketDemodulator {
             return sinc * w * Double(f)
         }
         interpHistory = Array(repeating: 0, count: 16)
-        lp1 = Biquad.lowPass(fc: 6500, fs: rate)
-        lp2 = Biquad.lowPass(fc: 6500, fs: rate, q: 0.54)
         step = G3RUHModulator.baud / rate
         let samplesPerBit = rate / G3RUHModulator.baud
         fastDC = 1 / (8 * samplesPerBit)
         slowDC = 1 / (32 * samplesPerBit)
         release = 1 / (24 * samplesPerBit)
-        slicers = [Threshold.fastMean, .slowMean, .envelope(0), .envelope(0.15), .envelope(-0.15)]
-            .map { Slicer(threshold: $0) }
+        let r = rate
+        branches = (equalizers.isEmpty ? [.flat] : equalizers).map { Branch($0, rate: r) }
     }
 
     var channelBusy: Bool { sampleCount - lastInFrameSample < Int(rate * 0.25) }
@@ -3854,41 +3996,50 @@ final class G3RUHDemodulator: PacketDemodulator {
     }
 
     private func demodulate(_ input: Double, into frames: inout [AX25Frame]) {
-        let x = lp2.process(lp1.process(input))
         sampleCount += 1
-        meanFast += (x - meanFast) * fastDC
-        meanSlow += (x - meanSlow) * slowDC
+        var anyInFrame = false
+        for branch in branches {
+            if run(branch, input, into: &frames) { anyInFrame = true }
+        }
+        if anyInFrame { lastInFrameSample = sampleCount }
+    }
+
+    /// One sample through one branch; true if any of its slicers is inside a frame.
+    private func run(_ b: Branch, _ input: Double, into frames: inout [AX25Frame]) -> Bool {
+        let x = b.lp2.process(b.lp1.process(b.equalize(input)))
+        b.meanFast += (x - b.meanFast) * fastDC
+        b.meanSlow += (x - b.meanSlow) * slowDC
         // Peak/valley: jump out to new extremes, relax toward the signal otherwise.
-        hi += (x - hi) * (x > hi ? 0.5 : release)
-        lo += (x - lo) * (x < lo ? 0.5 : release)
-        let mid = (hi + lo) / 2, eye = hi - lo
+        b.hi += (x - b.hi) * (x > b.hi ? 0.5 : release)
+        b.lo += (x - b.lo) * (x < b.lo ? 0.5 : release)
+        let mid = (b.hi + b.lo) / 2, eye = b.hi - b.lo
 
         var anyInFrame = false
-        for k in slicers.indices {
+        for k in b.slicers.indices {
             let thr: Double
-            switch slicers[k].threshold {
-            case .fastMean: thr = meanFast
-            case .slowMean: thr = meanSlow
+            switch b.slicers[k].threshold {
+            case .fastMean: thr = b.meanFast
+            case .slowMean: thr = b.meanSlow
             case .envelope(let bias): thr = mid + bias * eye
             }
-            let d = x - thr, prev = slicers[k].prev
-            let prevPhase = slicers[k].phase
-            slicers[k].phase += step
+            let d = x - thr, prev = b.slicers[k].prev
+            let prevPhase = b.slicers[k].phase
+            b.slicers[k].phase += step
             if (d >= 0) != (prev >= 0), prev != d {
                 // Crossing between the previous and this sample, at fraction f.
                 let f = prev / (prev - d)
                 var cross = prevPhase + f * step
                 cross -= cross.rounded(.down)
-                let gain = slicers[k].hdlc.inFrame ? 0.12 : 0.3
-                slicers[k].phase = max(0, slicers[k].phase - (cross - 0.5) * gain)
+                let gain = b.slicers[k].hdlc.inFrame ? 0.12 : 0.3
+                b.slicers[k].phase = max(0, b.slicers[k].phase - (cross - 0.5) * gain)
             }
-            if slicers[k].phase >= 1 {
-                slicers[k].phase -= 1
+            if b.slicers[k].phase >= 1 {
+                b.slicers[k].phase -= 1
                 // Mid-bit fell (phase / step) samples ago: interpolate the decision.
-                let back = min(1, max(0, slicers[k].phase / step))
+                let back = min(1, max(0, b.slicers[k].phase / step))
                 let v = d + (prev - d) * back
-                let level = slicers[k].scrambler.descramble(v >= 0)
-                if let bytes = slicers[k].hdlc.push(level: level), let frame = AX25Frame.decode(bytes) {
+                let level = b.slicers[k].scrambler.descramble(v >= 0)
+                if let bytes = b.slicers[k].hdlc.push(level: level), let frame = AX25Frame.decode(bytes) {
                     let fcs = AX25FCS.compute(bytes)
                     recent.removeAll { sampleCount - $0.at > Int(rate) }
                     if !recent.contains(where: { $0.fcs == fcs }) {
@@ -3897,10 +4048,10 @@ final class G3RUHDemodulator: PacketDemodulator {
                     }
                 }
             }
-            slicers[k].prev = d
-            if slicers[k].hdlc.inFrame { anyInFrame = true }
+            b.slicers[k].prev = d
+            if b.slicers[k].hdlc.inFrame { anyInFrame = true }
         }
-        if anyInFrame { lastInFrameSample = sampleCount }
+        return anyInFrame
     }
 }
 
@@ -4325,6 +4476,11 @@ final class PacketEngine: ObservableObject {
         profile(for: norad).minElevationDeg ?? settings.minElevationDeg
     }
 
+    /// The TXD in force: the selected satellite's override, else the global setting.
+    var effectiveTxDelayMs: Int {
+        store?.packetTxDelayMs(global: settings.txDelayMs) ?? settings.txDelayMs
+    }
+
     /// A transponder suited to packet on this satellite (AFSK/APRS/packet digipeater),
     /// else whatever CAT is tracking. 1200-baud transponders come first unless the
     /// satellite's profile asks for 9600.
@@ -4340,10 +4496,20 @@ final class PacketEngine: ObservableObject {
         return ordered.first { $0.isTwoWay } ?? ordered.first ?? rig?.transponder(for: sat)
     }
 
-    /// A 9600-baud (G3RUH-family) packet transponder.
-    private static func is9600(_ tp: TransponderRecord) -> Bool {
+    /// A 9600-baud (G3RUH-family) packet transponder: named G3RUH/9600/9k6, or listed
+    /// at 9600 baud. Other rates (4800, 19200 GMSK, …) aren't the built-in modem's.
+    nonisolated static func is9600(_ tp: TransponderRecord) -> Bool {
         let h = "\(tp.mode) \(tp.description)".uppercased()
-        return tp.baud >= 4800 || h.contains("G3RUH") || h.contains("9600") || h.contains("9K6")
+        if h.contains("G3RUH") { return true }
+        if tp.baud > 0 { return tp.baud == 9600 }
+        return h.contains("9600") || h.contains("9K6")
+    }
+
+    /// GMSK/GFSK listed without "G3RUH": the built-in modem decodes it only if the
+    /// satellite scrambles G3RUH-style (most 9600 AX.25 birds do; not all).
+    nonisolated static func g3ruhUncertain(_ tp: TransponderRecord) -> Bool {
+        let h = "\(tp.mode) \(tp.description)".uppercased()
+        return is9600(tp) && !h.contains("G3RUH") && (h.contains("GMSK") || h.contains("GFSK"))
     }
 
     /// The built-in modem for this satellite: the profile's choice, or Auto from its
@@ -4485,6 +4651,9 @@ final class PacketEngine: ObservableObject {
         let offsets = settings.offsetDecoders
         let chosen = modem(for: satellite)
         runningModem = chosen
+        if chosen == .g3ruh9600, !audio.audioAvailable {
+            errorText = "9600 baud needs the radio's 9600/data port through a USB audio interface or Icom network audio. The phone's mic and Bluetooth audio are too filtered to carry it."
+        }
         demodQueue.sync {
             demod = chosen == .g3ruh9600 ? G3RUHDemodulator(sampleRate: rate)
                 : AFSKDemodulator(sampleRate: rate, offsetDecoders: offsets)
@@ -4603,7 +4772,7 @@ final class PacketEngine: ObservableObject {
             kissRetry = 0
             status = settings.transport == .tcpKISS ? "Connected — KISS TCP \(name)" : "Connected — radio TNC (KISS)"
             // KISS parameters: TXDELAY (10 ms units), persistence, slot time.
-            try? await link.send(KISS.encode([UInt8(clamping: settings.txDelayMs / 10)], command: 0x01))
+            try? await link.send(KISS.encode([UInt8(clamping: effectiveTxDelayMs / 10)], command: 0x01))
             try? await link.send(KISS.encode([UInt8(clamping: settings.persistence)], command: 0x02))
             try? await link.send(KISS.encode([UInt8(clamping: settings.slotTimeMs / 10)], command: 0x03))
             if settings.transport == .bleKISS { await tuneBBLink(for: satellite) }
@@ -4664,10 +4833,17 @@ final class PacketEngine: ObservableObject {
 
     // MARK: Receive
 
+    /// Other receivers of every decoded frame, from any modem or the KISS TNC (the
+    /// SSDV picture receiver).
+    private var frameObservers: [(AX25Frame) -> Void] = []
+
+    func addFrameObserver(_ observer: @escaping (AX25Frame) -> Void) { frameObservers.append(observer) }
+
     private func received(_ frame: AX25Frame) {
         // Half duplex: ignore what the receiver picks up while we transmit (a phone
         // mic or a monitoring radio hears our own audio) and during turnaround.
         if Date() < rxBlankedUntil, !isFullDuplex(for: store?.selectedSatellite) { return }
+        for observer in frameObservers { observer(frame) }
         let aprs = APRS.parse(frame.infoText, destination: frame.destination.call)
         var entry = PacketLogEntry(date: Date(), direction: .received, frame: frame, aprs: aprs,
                                    text: Self.displayText(frame: frame, aprs: aprs))
@@ -5195,9 +5371,9 @@ final class PacketEngine: ObservableObject {
         }
         let audioOut = runningModem == .g3ruh9600
             ? G3RUHModulator.transmission(frame, sampleRate: source.sampleRate,
-                                          txDelayMs: settings.txDelayMs, amplitude: settings.outputLevel)
+                                          txDelayMs: effectiveTxDelayMs, amplitude: settings.outputLevel)
             : AFSKModulator.transmission(frame, sampleRate: source.sampleRate,
-                                         txDelayMs: settings.txDelayMs, amplitude: settings.outputLevel)
+                                         txDelayMs: effectiveTxDelayMs, amplitude: settings.outputLevel)
         await transmit(audioOut, label: "Transmitting…")
     }
 
@@ -6152,6 +6328,22 @@ enum CWMorse {
     }
 }
 
+/// How the CW keyer sends.
+enum CWKeyerMethod: String, Codable, CaseIterable, Identifiable, Sendable {
+    /// The radio's own keyer over CAT when the radio has one, otherwise MCW audio.
+    case auto
+    /// Always MCW: a keyed tone through the audio interface (SSB or FM uplink).
+    case mcw
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .auto: "Radio keyer"
+        case .mcw: "MCW audio"
+        }
+    }
+}
+
 /// Which decoder turns the CW audio into text.
 enum CWDecoderEngine: String, Codable, CaseIterable, Identifiable, Sendable {
     /// The DeepCW neural network (bundled Core ML model).
@@ -6190,6 +6382,18 @@ struct CWSettings: Codable, Equatable, Sendable {
     var afc = true
     /// Show a UTC time at the start of each transcript line.
     var timestamps = false
+    /// CW sending (`CWKeyer`): through the radio's own keyer over CAT, or as MCW audio.
+    var keyerEnabled = false
+    /// Keyer speed, pushed to the radio on connect and when it changes (and the MCW speed).
+    var keyerWPM: Double = 20
+    /// The F1…F12 macro slots.
+    var macros: [CWMacro] = CWMacro.defaults
+    /// How CW is sent: the radio's keyer when it has one over CAT (else MCW), or always MCW.
+    var keyerMethod: CWKeyerMethod = .auto
+    /// MCW: the keyed audio tone (Hz) played into the radio's audio input.
+    var mcwToneHz: Double = 700
+    /// MCW: tone amplitude (0…1, before the audio interface's TX gain).
+    var mcwLevel: Double = 0.5
 
     static let key = "orbitdeck.cw.settings"
     static let bandwidths: [Double] = [50, 100, 200]
@@ -6210,6 +6414,12 @@ struct CWSettings: Codable, Equatable, Sendable {
         afc = (try? c.decodeIfPresent(Bool.self, forKey: .afc)) ?? d.afc
         timestamps = (try? c.decodeIfPresent(Bool.self, forKey: .timestamps)) ?? d.timestamps
         engine = (try? c.decodeIfPresent(CWDecoderEngine.self, forKey: .engine)) ?? d.engine
+        keyerEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .keyerEnabled)) ?? d.keyerEnabled
+        keyerWPM = (try? c.decodeIfPresent(Double.self, forKey: .keyerWPM)) ?? d.keyerWPM
+        macros = (try? c.decodeIfPresent([CWMacro].self, forKey: .macros)) ?? d.macros
+        keyerMethod = (try? c.decodeIfPresent(CWKeyerMethod.self, forKey: .keyerMethod)) ?? d.keyerMethod
+        mcwToneHz = (try? c.decodeIfPresent(Double.self, forKey: .mcwToneHz)) ?? d.mcwToneHz
+        mcwLevel = (try? c.decodeIfPresent(Double.self, forKey: .mcwLevel)) ?? d.mcwLevel
     }
 
     static func load() -> CWSettings {
@@ -6233,6 +6443,12 @@ struct CWSettings: Codable, Equatable, Sendable {
         s.minWPM = min(max(5, s.minWPM), 45)
         s.maxWPM = min(max(s.minWPM + 5, s.maxWPM), 60)
         s.fixedWPM = min(max(5, s.fixedWPM), 60)
+        s.keyerWPM = min(max(5, s.keyerWPM.rounded()), 60)
+        s.mcwToneHz = min(max(300, s.mcwToneHz.rounded()), 1500)
+        s.mcwLevel = min(max(0.02, s.mcwLevel), 1)
+        // Always twelve slots: pad a short list with the defaults, drop extras.
+        if s.macros.count < CWMacro.defaults.count { s.macros += CWMacro.defaults.dropFirst(s.macros.count) }
+        if s.macros.count > CWMacro.defaults.count { s.macros = Array(s.macros.prefix(CWMacro.defaults.count)) }
         return s
     }
 }
@@ -7546,5 +7762,630 @@ final class CWDecoder: ObservableObject {
             }
         }
         return FT4Engine.imageFromRGBA(rgba, width: w, height: h)
+    }
+}
+
+// ###########################################################################
+//  CW KEYER — sending CW text through the radio's own keyer over CAT
+//
+//  No audio path: the text goes to the radio (Icom CI-V 17, Kenwood KY) and its
+//  built-in keyer sends it, keying the transmitter itself with break-in. The keyer
+//  claims the transmitter from the PTT authority while it sends (so FT4, packet and
+//  remote voice are refused), and holds the uplink's Doppler retuning for as long as
+//  the text is estimated to be on the air.
+// ###########################################################################
+
+/// One macro slot (F1…F12): a short button label and the text it sends.
+struct CWMacro: Codable, Equatable, Sendable, Identifiable {
+    var id = UUID()
+    var label: String
+    var text: String
+
+    init(label: String, text: String) { self.label = label; self.text = text }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = (try? c.decodeIfPresent(UUID.self, forKey: .id)) ?? UUID()
+        label = (try? c.decodeIfPresent(String.self, forKey: .label)) ?? ""
+        text = (try? c.decodeIfPresent(String.self, forKey: .text)) ?? ""
+    }
+
+    static let defaults: [CWMacro] = [
+        CWMacro(label: "CQ", text: "CQ SAT {MYCALL} {MYCALL} K"),
+        CWMacro(label: "Call + RST", text: "{CALL} {RST} {MYGRID}"),
+        CWMacro(label: "TU 73", text: "{CALL} TU 73 {SAVEQSO}"),
+        CWMacro(label: "My call", text: "{MYCALL}"),
+        CWMacro(label: "Grid", text: "{MYGRID} {MYGRID}"),
+        CWMacro(label: "RST", text: "{RST} {RST}"),
+        CWMacro(label: "AGN?", text: "AGN?"),
+        CWMacro(label: "Call?", text: "{CALL}?"),
+        CWMacro(label: "QRZ?", text: "QRZ? {MYCALL}"),
+        CWMacro(label: "R R", text: "R R"),
+        CWMacro(label: "QRL?", text: "QRL?"),
+        CWMacro(label: "SK", text: "73 {MYCALL} SK"),
+    ]
+}
+
+/// Values a macro's `{…}` tokens stand for.
+struct CWMacroContext: Equatable, Sendable {
+    var myCall = ""
+    var call = ""
+    /// The station's 4-character grid ({GRID} and {MYGRID}).
+    var myGrid = ""
+    var rst = "5NN"
+    var satellite = ""
+}
+
+/// Expands a macro's tokens: {MYCALL}, {CALL}, {GRID}/{MYGRID} (your grid), {RST}, {SAT},
+/// and {SAVEQSO}, which sends nothing but logs the QSO once the message has been sent.
+/// Tokens are case-insensitive; an unknown `{…}` is dropped rather than sent as letters.
+enum CWMacroExpander {
+    struct Result: Equatable, Sendable {
+        var text: String
+        var saveQSO: Bool
+    }
+
+    static func expand(_ template: String, _ ctx: CWMacroContext) -> Result {
+        var out = ""
+        var save = false
+        var i = template.startIndex
+        while i < template.endIndex {
+            let ch = template[i]
+            if ch == "{", let close = template[i...].firstIndex(of: "}") {
+                let token = template[template.index(after: i)..<close].uppercased().trimmingCharacters(in: .whitespaces)
+                switch token {
+                case "MYCALL": out += ctx.myCall.uppercased()
+                case "CALL": out += ctx.call.uppercased()
+                case "GRID", "MYGRID": out += ctx.myGrid.uppercased()
+                case "RST": out += ctx.rst.uppercased()
+                case "SAT": out += ctx.satellite.uppercased()
+                case "SAVEQSO": save = true
+                default: break
+                }
+                i = template.index(after: close)
+                continue
+            }
+            out.append(ch)
+            i = template.index(after: i)
+        }
+        // An empty substitution (no call yet) or a removed token leaves extra spaces.
+        let words = out.split(whereSeparator: { $0 == " " || $0.isNewline })
+        return Result(text: words.joined(separator: " "), saveQSO: save)
+    }
+
+    /// Whether a template logs the QSO.
+    static func savesQSO(_ template: String) -> Bool {
+        template.uppercased().contains("{SAVEQSO}")
+    }
+}
+
+/// Morse timing (PARIS: a dit is 1.2 / WPM seconds; dah 3, element gap 1, character
+/// gap 3, word gap 7 units). Used to estimate how long the radio's keyer is busy.
+enum CWTiming {
+    static func units(_ ch: Character) -> Int {
+        if ch == " " { return 4 }          // a word gap is 7; the preceding character gap gave 3
+        guard let code = CWMorse.codes[ch] else { return 0 }
+        let marks = code.reduce(0) { $0 + ($1 == "-" ? 3 : 1) }
+        return marks + (code.count - 1) + 3
+    }
+
+    static func seconds(_ text: String, wpm: Double) -> TimeInterval {
+        let unit = 1.2 / max(5, wpm)
+        return Double(text.reduce(0) { $0 + units($1) }) * unit
+    }
+}
+
+/// MCW audio: keyed sine tone with raised-cosine edges (no key clicks), in PARIS timing.
+enum CWAudio {
+    /// Characters MCW can send (the Morse table, plus the word space).
+    static let characters: Set<Character> = Set(CWMorse.codes.keys).union([" "])
+    /// Edge (rise/fall) time of each element.
+    static let rampSeconds = 0.005
+
+    /// `text` folded to what MCW can send (uppercased, line breaks as spaces, the rest dropped).
+    static func sendable(_ text: String) -> String {
+        var out = ""
+        for ch in text.uppercased() {
+            let c: Character = (ch.isNewline || ch == "\t") ? " " : ch
+            if characters.contains(c) { out.append(c) }
+        }
+        return out
+    }
+
+    /// Samples for `text` at `wpm`: each character's elements and gaps as `CWTiming`
+    /// counts them, so the audio lasts exactly `CWTiming.seconds(text, wpm:)`.
+    static func synthesize(_ text: String, wpm: Double, toneHz: Double, rate: Double, amplitude: Double,
+                           phase: inout Double) -> [Float] {
+        let unit = Int((1.2 / max(5, wpm) * rate).rounded())
+        let ramp = max(1, min(unit / 2, Int(rampSeconds * rate)))
+        let step = 2 * Double.pi * toneHz / rate
+        var out: [Float] = []
+        out.reserveCapacity(Int(CWTiming.seconds(text, wpm: wpm) * rate) + 16)
+        func silence(_ units: Int) {
+            out.append(contentsOf: repeatElement(0, count: units * unit))
+            phase += step * Double(units * unit)
+        }
+        func mark(_ units: Int) {
+            let n = units * unit
+            for i in 0..<n {
+                var g = 1.0
+                if i < ramp { g = 0.5 - 0.5 * cos(Double.pi * Double(i) / Double(ramp)) }
+                else if i >= n - ramp { g = 0.5 - 0.5 * cos(Double.pi * Double(n - i) / Double(ramp)) }
+                out.append(Float(sin(phase) * amplitude * g))
+                phase += step
+            }
+        }
+        for ch in text {
+            if ch == " " { silence(4); continue }
+            guard let code = CWMorse.codes[ch] else { continue }
+            for (k, e) in code.enumerated() {
+                if k > 0 { silence(1) }
+                mark(e == "-" ? 3 : 1)
+            }
+            silence(3)
+        }
+        phase = phase.truncatingRemainder(dividingBy: 2 * Double.pi)
+        return out
+    }
+}
+
+/// Sends CW: through the radio's keyer over CAT (Icom CI-V 17, Kenwood KY), or as MCW
+/// audio (a keyed tone through the audio interface, keyed by CAT PTT or VOX) for radios
+/// that can't take CW over CAT. Macros, a live keyboard with type-ahead, and an
+/// immediate Stop. See the section comment above.
+@MainActor
+final class CWKeyer: ObservableObject {
+    /// How a run of text goes out.
+    enum Method: Equatable, Sendable {
+        /// The radio's built-in keyer, over CAT.
+        case radioKeyer(CWKeyerDialect)
+        /// MCW tone through the audio interface. `catPTT`: keyed over CAT, else by VOX.
+        case mcw(catPTT: Bool)
+    }
+
+    /// The transmitter is claimed and text is (estimated to be) on the air.
+    @Published private(set) var sending = false
+    /// Text waiting to go to the radio (already filtered to what the method can send).
+    @Published private(set) var queued = ""
+    /// Recently handed to the radio (newest last), for the "Sent" line.
+    @Published private(set) var sentText = ""
+    @Published var errorText = ""
+    /// The other station, for {CALL} and the logged QSO.
+    @Published var theirCall = ""
+    @Published var rstSent = "5NN"
+    @Published var theirGrid = ""
+    /// Shown briefly after {SAVEQSO} logs a QSO.
+    @Published private(set) var loggedNote: String?
+    /// The method of the run on the air (nil when idle).
+    @Published private(set) var activeRun: Method?
+
+    private weak var rig: RigController?
+    private weak var qso: QSOStore?
+    private weak var store: OrbitStore?
+    private weak var decoder: CWDecoder?
+    private weak var audio: AudioHub?
+    private var cancellables: Set<AnyCancellable> = []
+
+    private var lease: PTTLease?
+    private var running = false
+    private var generation = 0
+    /// When the radio's keyer (or the MCW audio) is estimated to finish what it has been given.
+    private var busyUntil = Date.distantPast
+    /// When text was last queued (the keyboard's batching window).
+    private var lastQueuedAt = Date.distantPast
+    /// Characters queued so far (a running position) and handed to the radio so far.
+    private var queuedCount = 0
+    private var handedCount = 0
+    /// {SAVEQSO} markers: log `snapshot` once the text up to `position` has been sent.
+    private struct SaveMarker { let position: Int; let snapshot: QSOSnapshot; var fireAt: Date? }
+    private var saveMarkers: [SaveMarker] = []
+    private var lastSpeedSent: Int?
+    private var speedTask: Task<Void, Never>?
+
+    // MCW playback (the pull runs on the audio thread).
+    private var mcwSource: AudioSource?
+    private var mcwPhase = 0.0
+    private let txLock = NSLock()
+    private nonisolated(unsafe) var txBuffer: [Float] = []
+    private nonisolated(unsafe) var txIndex = 0
+
+    /// What {SAVEQSO} logs, captured when the macro was queued.
+    struct QSOSnapshot: Sendable {
+        let call: String
+        let rstSent: String
+        let grid: String
+    }
+
+    /// Send the next chunk once the radio has at most this much left to send, so the
+    /// keyer never runs dry between chunks but Stop never has much to cut.
+    static let leadSeconds: TimeInterval = 0.8
+    /// Keep the transmitter claimed (and the uplink held) this long after the estimated end.
+    static let tailSeconds: TimeInterval = 0.4
+    /// The keyboard's batching window: characters typed this close together go in one frame.
+    static let gatherSeconds: TimeInterval = 0.15
+    /// MCW with CAT PTT: silence after the key before the first tone (TX turnaround).
+    static let mcwLeadInSeconds: TimeInterval = 0.15
+    /// Characters per MCW chunk (small, so the live keyboard stays responsive).
+    static let mcwChunk = 12
+
+    var settings: CWSettings { decoder?.settings ?? CWSettings() }
+    var wpm: Int { Int(settings.keyerWPM.rounded()) }
+
+    func attach(rig: RigController, qso: QSOStore, store: OrbitStore, decoder: CWDecoder, audio: AudioHub) {
+        self.rig = rig; self.qso = qso; self.store = store; self.decoder = decoder; self.audio = audio
+        rig.onPTTForcedRelease(.cw) { [weak self] lease, reason in
+            guard let self, lease == self.lease else { return }
+            self.lease = nil
+            self.abort(reason: "CW stopped: \(reason).", sendStop: true)
+        }
+        // Push the keyer speed on connect, and when the operator changes it (debounced, so
+        // a run of stepper taps is one command) — never from the Doppler loop.
+        rig.$connected.removeDuplicates().sink { [weak self] on in
+            guard let self else { return }
+            if on {
+                Task { @MainActor in self.lastSpeedSent = nil; self.pushSpeed() }
+            } else {
+                self.lastSpeedSent = nil
+                if case .radioKeyer = self.activeRun { self.abort(reason: "", sendStop: false) }
+            }
+        }.store(in: &cancellables)
+        decoder.$settings.map { ($0.keyerEnabled, Int($0.keyerWPM.rounded()), $0.keyerMethod) }
+            .removeDuplicates { $0 == $1 }
+            .debounce(for: .milliseconds(400), scheduler: DispatchQueue.main)
+            .sink { [weak self] _ in self?.pushSpeed() }
+            .store(in: &cancellables)
+    }
+
+    /// The method the next run would use: the radio's keyer when the uplink radio has one
+    /// (and the operator hasn't chosen MCW), otherwise MCW — keyed over CAT when the radio
+    /// is connected with CAT PTT, else by VOX. nil = the radio's keyer is wanted but the
+    /// radio isn't connected.
+    var plannedMethod: Method? {
+        guard let rig else { return .mcw(catPTT: false) }
+        if settings.keyerMethod == .auto, let spec = rig.configuredUplinkSpec, let dialect = spec.cwKeyer {
+            return rig.cwKeyerDialect == dialect ? .radioKeyer(dialect) : nil
+        }
+        return .mcw(catPTT: rig.pttSupported)
+    }
+
+    /// Short description of how CW goes out, for the panel.
+    var methodDescription: String {
+        switch activeRun ?? plannedMethod {
+        case .radioKeyer?: "Radio keyer over CAT"
+        case .mcw(let cat)?: cat ? "MCW audio · CAT PTT" : "MCW audio · VOX"
+        case nil: "Radio keyer over CAT"
+        }
+    }
+
+    /// Why CW can't be sent right now (nil = ready).
+    var unavailableReason: String? {
+        guard let rig else { return "Rig control isn't available." }
+        if !settings.keyerEnabled { return "Turn on CW sending in the keyer setup below." }
+        if let other = rig.ptt.holder, other != .cw { return "Transmitter in use by \(other.label)." }
+        switch plannedMethod {
+        case nil:
+            return rig.cwKeyerUnavailableReason ?? "Connect the radio (CAT) to send CW."
+        case .radioKeyer?:
+            return rig.cwKeyerUnavailableReason
+        case .mcw?:
+            if let audio, !audio.audioAvailable {
+                return "MCW needs an audio interface to the radio's audio input (USB audio, or Icom network audio)."
+            }
+            return rig.connected ? rig.pttBlockedReason : nil
+        }
+    }
+
+    /// The macro context from the operator's station and the keyer's QSO fields.
+    var context: CWMacroContext {
+        let grid = store.map { String($0.operatorGrid6.prefix(4)) } ?? ""
+        return CWMacroContext(myCall: qso?.config.myCall ?? "", call: theirCall.trimmingCharacters(in: .whitespaces),
+                              myGrid: grid, rst: rstSent.trimmingCharacters(in: .whitespaces),
+                              satellite: rig?.trackedSatellite?.name ?? store?.selectedSatellite?.name ?? "")
+    }
+
+    /// Expand and queue macro slot `index`.
+    func sendMacro(_ index: Int) {
+        guard settings.macros.indices.contains(index) else { return }
+        if let why = unavailableReason { errorText = why; return }
+        let r = CWMacroExpander.expand(settings.macros[index].text, context)
+        if r.saveQSO, theirCall.trimmingCharacters(in: .whitespaces).isEmpty {
+            errorText = "No call to log: enter the other station's call."
+            return
+        }
+        if r.text.contains(where: { $0.isLetter || $0.isNumber }) {
+            enqueue(r.text, separate: true)
+        }
+        if r.saveQSO {
+            // Logged once everything queued so far (this macro included) is on the air.
+            saveMarkers.append(SaveMarker(position: queuedCount, snapshot: snapshot(), fireAt: nil))
+            if !running { startLoop() }
+        }
+    }
+
+    /// Queue typed (or macro) text. `separate` puts a word space before it when the
+    /// queue doesn't already end with one.
+    func enqueue(_ raw: String, separate: Bool = false) {
+        if let why = unavailableReason { errorText = why; return }
+        guard let method = activeRun ?? plannedMethod else { return }
+        var text = Self.sendable(raw, method: method)
+        guard !text.isEmpty else { return }
+        let tail = queued.last ?? (sending ? sentText.last : nil)
+        if separate, let tail, tail != " " { text = " " + text }
+        errorText = ""
+        queued += text
+        queuedCount += text.count
+        lastQueuedAt = Date()
+        if !running { startLoop() }
+    }
+
+    /// `text` folded to what `method` can send.
+    nonisolated static func sendable(_ text: String, method: Method) -> String {
+        switch method {
+        case .radioKeyer(let dialect): CATCodec.cwSendable(text, dialect: dialect)
+        case .mcw: CWAudio.sendable(text)
+        }
+    }
+
+    /// Drop the last `count` characters if they haven't gone to the radio yet (a
+    /// backspace in the live keyboard). Returns how many were removed.
+    @discardableResult
+    func unqueue(_ count: Int) -> Int {
+        let n = min(count, queued.count)
+        guard n > 0 else { return 0 }
+        queued.removeLast(n)
+        queuedCount -= n
+        saveMarkers.removeAll { $0.position > queuedCount && $0.fireAt == nil }
+        return n
+    }
+
+    /// Stop at once: tell the radio to stop sending (or cut the MCW audio), drop the
+    /// queue and release the transmitter.
+    func stop() {
+        abort(reason: "", sendStop: true)
+    }
+
+    // MARK: Internals
+
+    private func snapshot() -> QSOSnapshot {
+        QSOSnapshot(call: theirCall.trimmingCharacters(in: .whitespaces).uppercased(),
+                    rstSent: rstSent.trimmingCharacters(in: .whitespaces).uppercased(),
+                    grid: theirGrid.trimmingCharacters(in: .whitespaces).uppercased())
+    }
+
+    private func abort(reason: String, sendStop: Bool) {
+        generation += 1
+        let wasOnAir = sending || busyUntil > Date()
+        queued = ""; queuedCount = handedCount
+        saveMarkers.removeAll()
+        busyUntil = .distantPast
+        if sendStop, wasOnAir || running, case .radioKeyer? = activeRun { rig?.cwStopNow() }
+        finishSending()
+        if !reason.isEmpty { errorText = reason }
+    }
+
+    private func finishSending() {
+        stopMCW()
+        if let lease { rig?.releasePTT(lease) }
+        lease = nil
+        rig?.setCWSendingHold(false)
+        if sending { sending = false }
+        if activeRun != nil { activeRun = nil }
+        running = false
+    }
+
+    private func startLoop() {
+        running = true
+        let gen = generation
+        Task { await self.run(gen) }
+    }
+
+    private func pause(_ seconds: TimeInterval) async {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { c.resume() }
+        }
+    }
+
+    /// Claim the transmitter for a run: the radio keyer claims it without a PTT frame;
+    /// MCW opens the audio playback and keys over CAT (or relies on VOX). True on success.
+    private func begin(_ method: Method, gen: Int) async -> Bool {
+        guard let rig else { return false }
+        if rig.connected, let why = rig.pttBlockedReason { abort(reason: why, sendStop: false); return false }
+        switch method {
+        case .radioKeyer:
+            guard let l = rig.claimCWTransmitter() else {
+                abort(reason: rig.pttRefusalReason(for: .cw) ?? "The transmitter is busy — CW not sent.", sendStop: false)
+                return false
+            }
+            lease = l
+        case .mcw(let catPTT):
+            if let other = rig.ptt.holder, other != .cw {
+                abort(reason: "Transmitter in use by \(other.label) — CW not sent.", sendStop: false); return false
+            }
+            guard let src = audio?.makeSource() else {
+                abort(reason: "No audio interface for MCW.", sendStop: false); return false
+            }
+            do {
+                try src.start(onFrames: { _ in })
+                txLock.withLock { txBuffer = []; txIndex = 0 }
+                try src.startPlayback(pull: { [weak self] n in self?.pullTX(n) ?? [] })
+            } catch {
+                src.stop()
+                abort(reason: "MCW audio: \(error.localizedDescription)", sendStop: false); return false
+            }
+            mcwSource = src
+            mcwPhase = 0
+            if catPTT {
+                let l = rig.confirmedPTT(await rig.acquirePTT(.cw))
+                guard gen == generation else { rig.releasePTT(l); return false }
+                guard let l else {
+                    abort(reason: rig.pttRefusalReason(for: .cw) ?? "CAT PTT failed — CW not sent.", sendStop: false)
+                    return false
+                }
+                lease = l
+                appendAudio([Float](repeating: 0, count: Int(Self.mcwLeadInSeconds * src.sampleRate)))
+                busyUntil = Date().addingTimeInterval(Self.mcwLeadInSeconds)
+            } else if rig.connected {
+                // VOX keys the radio, but the claim still keeps FT4, packet and voice off it.
+                guard let l = rig.ptt.claim(.cw) else {
+                    abort(reason: rig.pttRefusalReason(for: .cw) ?? "The transmitter is busy — CW not sent.", sendStop: false)
+                    return false
+                }
+                lease = l
+            }
+        }
+        if rig.connected { rig.setCWSendingHold(true) }
+        activeRun = method
+        sending = true
+        return true
+    }
+
+    /// The send loop: claim the transmitter, hand the queue to the radio (or the MCW
+    /// audio) in chunks as it drains, log {SAVEQSO} QSOs when their text has gone out,
+    /// and release once everything is estimated to have been sent.
+    private func run(_ gen: Int) async {
+        while gen == generation {
+            fireDueSaves()
+            if queued.isEmpty {
+                if !saveMarkers.isEmpty || Date() < busyUntil.addingTimeInterval(Self.tailSeconds) {
+                    await pause(0.05); continue
+                }
+                break
+            }
+            if activeRun == nil {
+                guard let method = plannedMethod else {
+                    abort(reason: rig?.cwKeyerUnavailableReason ?? "Connect the radio (CAT) to send CW.", sendStop: false)
+                    return
+                }
+                guard await begin(method, gen: gen), gen == generation else { return }
+            }
+            guard let method = activeRun else { return }
+            let now = Date()
+            // Wait until the radio has little left to send.
+            if busyUntil.timeIntervalSince(now) > Self.leadSeconds { await pause(0.05); continue }
+            // Idle keyer: give the keyboard a moment so a burst of typing goes in one frame.
+            if busyUntil < now, now.timeIntervalSince(lastQueuedAt) < Self.gatherSeconds { await pause(0.05); continue }
+            let size: Int
+            switch method {
+            case .radioKeyer(let dialect):
+                guard rig?.cwKeyerDialect == dialect else {
+                    abort(reason: "CW stopped: the radio disconnected.", sendStop: false); return
+                }
+                if dialect == .kenwood, busyUntil > now {
+                    // The radio says when its buffer is full; it then has more than enough.
+                    let full = await rig?.cwBufferFull()
+                    guard gen == generation else { return }
+                    if full == true { await pause(0.2); continue }
+                }
+                switch dialect {
+                case .civ: size = CATCodec.civCWChunk
+                case .kenwood: size = CATCodec.kwCWChunk
+                case .flex: size = FlexProtocol.cwChunk
+                }
+            case .mcw:
+                size = Self.mcwChunk
+            }
+            let chunk = String(queued.prefix(size))
+            switch method {
+            case .radioKeyer:
+                let ok = await rig?.cwSendText(chunk) ?? false
+                guard gen == generation else { return }
+                guard ok else { abort(reason: "CW not sent: the radio didn't take the text.", sendStop: true); return }
+            case .mcw:
+                guard let src = mcwSource else { return }
+                appendAudio(CWAudio.synthesize(chunk, wpm: Double(wpm), toneHz: settings.mcwToneHz, rate: src.sampleRate,
+                                               amplitude: settings.mcwLevel, phase: &mcwPhase))
+            }
+            queued.removeFirst(min(chunk.count, queued.count))
+            handedCount += chunk.count
+            sentText = String((sentText + chunk).suffix(80))
+            let start = max(Date(), busyUntil)
+            busyUntil = start.addingTimeInterval(CWTiming.seconds(chunk, wpm: Double(wpm)))
+            for i in saveMarkers.indices where saveMarkers[i].fireAt == nil && saveMarkers[i].position <= handedCount {
+                saveMarkers[i].fireAt = busyUntil
+            }
+        }
+        guard gen == generation else { return }
+        finishSending()
+    }
+
+    // MARK: MCW audio
+
+    private func appendAudio(_ samples: [Float]) {
+        txLock.withLock {
+            if txIndex > 0 { txBuffer.removeFirst(min(txIndex, txBuffer.count)); txIndex = 0 }
+            txBuffer += samples
+        }
+    }
+
+    private nonisolated func pullTX(_ n: Int) -> [Float] {
+        txLock.lock(); defer { txLock.unlock() }
+        let remaining = txBuffer.count - txIndex
+        guard remaining > 0 else { return [] }
+        let k = min(n, remaining)
+        let out = Array(txBuffer[txIndex..<(txIndex + k)])
+        txIndex += k
+        return out
+    }
+
+    private func stopMCW() {
+        guard let src = mcwSource else { return }
+        txLock.withLock { txBuffer = []; txIndex = 0 }
+        src.stopPlayback()
+        src.stop()
+        mcwSource = nil
+    }
+
+    // MARK: Logging
+
+    private func fireDueSaves() {
+        let now = Date()
+        // A {SAVEQSO} with nothing left in front of it (e.g. a macro that only logs).
+        for i in saveMarkers.indices where saveMarkers[i].fireAt == nil && saveMarkers[i].position <= handedCount {
+            saveMarkers[i].fireAt = max(now, busyUntil)
+        }
+        let due = saveMarkers.filter { ($0.fireAt ?? .distantFuture) <= now }
+        guard !due.isEmpty else { return }
+        saveMarkers.removeAll { ($0.fireAt ?? .distantFuture) <= now }
+        for m in due { logQSO(m.snapshot) }
+    }
+
+    /// Log a QSO through the same path as the Home quick-log card (mode CW).
+    private func logQSO(_ s: QSOSnapshot) {
+        guard let qso, let store else { return }
+        guard qso.config.enabled else { errorText = "Logging is off (Log settings), so the QSO wasn't saved."; return }
+        let sat = rig?.trackedSatellite ?? store.selectedSatellite
+        var q = QSORecord.prefilled(satellite: sat, transponder: sat.flatMap { rig?.transponder(for: $0) },
+                                    myGrid: store.operatorGrid6, myCall: qso.config.myCall,
+                                    defaultRst: qso.config.defaultRst)
+        q.call = s.call
+        q.mode = "CW"; q.uplinkMode = nil; q.downlinkMode = nil
+        let sent = Self.logRST(s.rstSent)
+        q.rstSent = sent.isEmpty ? qso.config.rst(for: "CW") : sent
+        q.rstRcvd = qso.config.rst(for: "CW")
+        q.grid = s.grid
+        qso.add(q)
+        let note = "Logged \(s.call) (CW)."
+        loggedNote = note
+        if theirCall.trimmingCharacters(in: .whitespaces).uppercased() == s.call { theirCall = ""; theirGrid = "" }
+        Task { @MainActor in
+            await self.pause(4)
+            if self.loggedNote == note { self.loggedNote = nil }
+        }
+    }
+
+    /// A report as sent in CW ("5NN", cut numbers) as the log wants it ("599").
+    nonisolated static func logRST(_ sent: String) -> String {
+        String(sent.uppercased().map { $0 == "N" ? "9" : ($0 == "T" ? "0" : ($0 == "A" ? "1" : $0)) })
+            .filter(\.isNumber)
+    }
+
+    private func pushSpeed() {
+        speedTask?.cancel()
+        guard let rig, settings.keyerEnabled, case .radioKeyer? = plannedMethod else { return }
+        let w = wpm
+        guard w != lastSpeedSent else { return }
+        speedTask = Task { @MainActor in
+            if await rig.cwSetSpeed(w) { self.lastSpeedSent = w }
+        }
     }
 }

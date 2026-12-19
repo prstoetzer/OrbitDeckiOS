@@ -176,10 +176,9 @@ struct HomeFT4Card: View {
     @FocusState private var messageFocused: Bool
     /// Band Activity filter: "all", or "me" (calling me, my transmissions and my echoes).
     @AppStorage(FT4Settings.decodeFilterKey) private var decodeFilter = "all"
-    /// Calls and 4-character grids already in the log (for the "new" shading), rebuilt
-    /// only when the log changes — not on every waterfall refresh.
-    @State private var workedCalls: Set<String> = []
-    @State private var workedGrids: Set<String> = []
+    /// Mark stations already in the log: off, worked on any satellite, or on this one.
+    @AppStorage(FT4Settings.workedBeforeKey) private var workedBefore = WorkedIndex.Scope.off.rawValue
+    @AppStorage(FT4Settings.callAlertKey) private var callAlert = false
     let satellite: SatelliteRecord
 
     /// Why FT4 can't start on the current transponder (FM-only), or nil.
@@ -259,23 +258,8 @@ struct HomeFT4Card: View {
                 }
                 .font(.subheadline).tint(ODTheme.accent)
             }
-            .onAppear { setupLogging(); rebuildWorked() }
-            .onChange(of: qso.qsos.count) { _, _ in rebuildWorked() }
+            .onAppear { setupLogging() }
         }
-    }
-
-    /// Calls and VUCC grids (first 4 characters) already in the log. Read-only.
-    private func rebuildWorked() {
-        var calls = Set<String>(), grids = Set<String>()
-        for q in qso.qsos {
-            let c = q.call.uppercased().trimmingCharacters(in: .whitespaces)
-            if !c.isEmpty { calls.insert(c) }
-            for g in q.grid.uppercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }) {
-                let g4 = String(g.prefix(4))
-                if FT4Engine.isGrid(g4) { grids.insert(g4) }
-            }
-        }
-        workedCalls = calls; workedGrids = grids
     }
 
     private func noticeBanner(_ text: String, systemImage: String) -> some View {
@@ -530,12 +514,14 @@ struct HomeFT4Card: View {
                         decodeFilterPicker.fixedSize()
                         legendSwatch(Self.newCallShade, "new")
                         legendSwatch(Self.newGridShade, "grid")
+                        workedLegend
                     }
                     VStack(alignment: .leading, spacing: 4) {
                         decodeFilterPicker
                         HStack(spacing: 8) {
                             legendSwatch(Self.newCallShade, "new")
                             legendSwatch(Self.newGridShade, "grid")
+                            workedLegend
                         }
                     }
                 }
@@ -547,8 +533,14 @@ struct HomeFT4Card: View {
 
             // Its own Equatable view: re-rendered only when the rows or their shading
             // inputs change, not on every publish from the card's other observed objects.
-            FT4DecodeList(items: Array(filteredDecodes.suffix(60)), workedCalls: workedCalls,
-                          workedGrids: workedGrids, ownCall: ft4.ownCall, pounceTargets: ft4.pounceTargets,
+            // The log's worked index is cached in QSOStore and rebuilt only when the log
+            // changes, so this is set lookups, not a pass over the log per refresh.
+            let worked = qso.workedIndex
+            let scope = WorkedIndex.Scope(rawValue: workedBefore) ?? .off
+            FT4DecodeList(items: Array(filteredDecodes.suffix(60)), workedCalls: worked.calls,
+                          workedGrids: worked.grids,
+                          workedBefore: worked.calls(in: scope, satellite: satellite.name),
+                          ownCall: ft4.ownCall, pounceTargets: ft4.pounceTargets,
                           blockList: ft4.cqBlockList, ft4: ft4)
                 .equatable()
 
@@ -592,6 +584,17 @@ struct HomeFT4Card: View {
             Text(label).font(.system(size: 9)).foregroundStyle(ODTheme.muted)
         }
         .fixedSize()
+    }
+
+    /// The "worked before" key, shown only while that marking is on.
+    @ViewBuilder private var workedLegend: some View {
+        if (WorkedIndex.Scope(rawValue: workedBefore) ?? .off) != .off {
+            HStack(spacing: 2) {
+                Image(systemName: "checkmark").font(.system(size: 8, weight: .bold)).foregroundStyle(ODTheme.muted)
+                Text("worked").font(.system(size: 9)).foregroundStyle(ODTheme.muted)
+            }
+            .fixedSize()
+        }
     }
 
     private func legendDot(_ c: Color, _ label: String) -> some View {
@@ -751,6 +754,17 @@ struct HomeFT4Card: View {
         return FT4Engine.isGrid(grid4) ? "CQ \(myCall) \(grid4)" : "CQ \(myCall)"
     }
 
+    /// TX audio start delay, global or (with "Use for <satellite> only") per satellite.
+    private var ft4AudioDelayControl: some View {
+        let satellite = store.selectedSatellite
+        return PerSatelliteDelayControl(
+            title: "TX audio delay", global: $ft4.txAudioDelayMs,
+            override: satellite.flatMap { store.txDelayOverride(for: $0.id).ft4AudioDelayMs },
+            setOverride: { ms in if let id = satellite?.id { store.setFT4AudioDelayOverride(ms, for: id) } },
+            satelliteName: satellite?.name,
+            range: SatelliteTxDelayOverride.ft4Range, step: 50)
+    }
+
     /// Watchdog, waterfall and decoder options.
     private var decoderSetup: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -760,6 +774,9 @@ struct HomeFT4Card: View {
                         value: $ft4.watchdogMinutes, in: 2...15).font(.caption)
             }
             Text("Stops transmitting (CQ, auto-sequence or a repeated message) when nothing addressed to you has been decoded for that long.")
+                .font(.caption2).foregroundStyle(ODTheme.muted)
+            ft4AudioDelayControl.font(.caption)
+            Text("Waits this long after CAT keys the radio before the TX audio starts, for an amplifier or sequencer that needs time to switch. Not used with VOX.")
                 .font(.caption2).foregroundStyle(ODTheme.muted)
             HStack {
                 Text("Waterfall").font(.caption)
@@ -772,6 +789,17 @@ struct HomeFT4Card: View {
             Toggle("Slot lines with UTC time", isOn: $ft4.waterfallSlotLines).font(.caption)
             Toggle("Subtract decoded signals (find weaker ones)", isOn: $ft4.subtraction).font(.caption)
             Toggle("Hide decodes with |DT| over 1.5 s", isOn: $ft4.dtFilter).font(.caption)
+            HStack {
+                Text("Mark worked stations").font(.caption)
+                Spacer()
+                Picker("Mark worked stations", selection: $workedBefore) {
+                    ForEach(WorkedIndex.Scope.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
+                }
+                .pickerStyle(.menu).font(.caption).fixedSize()
+            }
+            Toggle("Sound when someone calls me", isOn: $callAlert).font(.caption)
+            Text("Worked stations get a check mark and dimmed text (from the log, on any satellite or only this one). The call sound plays at most once a slot and once per caller every two minutes, follows the ring/silent switch, and is skipped whenever the phone's audio could reach the radio (a USB interface or the built-in microphone), so it needs Icom network audio.")
+                .font(.caption2).foregroundStyle(ODTheme.muted)
             if ft4.isRunning, !ft4.decoderDiagnostics.isEmpty {
                 Text(ft4.decoderDiagnostics).font(.caption2.monospacedDigit()).foregroundStyle(ODTheme.muted)
             }
@@ -891,6 +919,13 @@ struct HomeFT4Card: View {
             // DATA on outside an active FT4 session.
             ODLog.shared.log("FT4 start: data-mode pref=\(ft4DataMode) rigConnected=\(rig.connected)", category: "ft4")
             rig.setDigitalDataMode(rig.connected && ft4DataMode)
+            // The call-alert sound may play only when the phone's output isn't the radio's
+            // TX audio: Icom network audio with no USB interface (a USB interface or the
+            // phone-mic fallback carries the phone's sound to the radio, and VOX would key).
+            ft4.callAlertSoundIsSafe = { [weak audio, weak rig] in
+                guard let audio, let rig else { return false }
+                return !audio.usbConnected && rig.icomAudioTransport != nil
+            }
             ft4.start(source: source, myCall: myCall, myGrid: store.operatorGrid6, satellite: satellite.name)
         } else {
             ft4.errorText = "No audio interface available."
@@ -954,7 +989,7 @@ struct HomePacketCard: View {
             if packet.isRunning { return true }
             let hasPacket = satellite.transponders.contains { tp in
                 let h = "\(tp.mode) \(tp.description)".uppercased()
-                return ["APRS", "AFSK", "PACKET", "DIGI", "G3RUH"].contains { h.contains($0) }
+                return ["APRS", "AFSK", "PACKET", "DIGI", "G3RUH", "SSDV"].contains { h.contains($0) }
             }
             let reachable = audio.audioAvailable
                 || (packet.settings.transport == .bleKISS && !packet.settings.bleIdentifier.isEmpty)
@@ -990,6 +1025,7 @@ struct HomePacketCard: View {
                         .font(.caption2).foregroundStyle(ODTheme.muted)
                 }
                 profileRow
+                SSDVReceiveSection(satellite: satellite)
 
                 if packet.isRunning {
                     if packet.settings.transport == .builtInModem {
@@ -1117,8 +1153,12 @@ struct HomePacketCard: View {
                     .disabled(packet.isRunning)
                 }
                 if packet.modem(for: satellite) == .g3ruh9600 {
-                    Text("9600 baud needs the radio's 9600 data port (flat, wide discriminator audio and direct modulator input), with the receiver on the wide FM filter. Speaker and mic audio are too filtered to decode or send it.")
+                    Text("9600 baud needs the radio's 9600 data port (flat, wide discriminator audio and direct modulator input), with the receiver on the wide FM filter, through a USB audio interface or Icom network audio. Speaker, mic and Bluetooth audio are too filtered to decode or send it.")
                         .font(.caption2).foregroundStyle(ODTheme.warning)
+                    if packet.packetTransponder(for: satellite).map(PacketEngine.g3ruhUncertain) == true {
+                        Text("This satellite lists GMSK/GFSK: the built-in modem decodes it only if the satellite uses G3RUH scrambling.")
+                            .font(.caption2).foregroundStyle(ODTheme.muted)
+                    }
                 }
             }
             AdaptiveMenuRow {
@@ -1311,6 +1351,17 @@ struct HomePacketCard: View {
         return (km, brg)
     }
 
+    /// TXD, global or (with "Use for <satellite> only") for the selected satellite.
+    private var packetTxDelayControl: some View {
+        let satellite = store.selectedSatellite
+        return PerSatelliteDelayControl(
+            title: "TX delay", global: $packet.settings.txDelayMs,
+            override: satellite.flatMap { store.txDelayOverride(for: $0.id).packetTxDelayMs },
+            setOverride: { ms in if let id = satellite?.id { store.setPacketTxDelayOverride(ms, for: id) } },
+            satelliteName: satellite?.name,
+            range: SatelliteTxDelayOverride.packetRange, step: 50)
+    }
+
     @ViewBuilder private var setup: some View {
         VStack(alignment: .leading, spacing: 10) {
             // A menu rather than a segmented control: "Built-in modem · BLE KISS · KISS TCP"
@@ -1349,7 +1400,7 @@ struct HomePacketCard: View {
                 Text("KISS over TCP to Direwolf (port 8001), UZ7HO soundmodem (8100) or a network TNC on your LAN. That software runs the modem and keys the radio; OrbitDeck sends and receives frames as with the BLE TNC, and reconnects if the link drops.")
                     .font(.caption).foregroundStyle(ODTheme.muted)
             } else {
-                Stepper("TX delay: \(packet.settings.txDelayMs) ms", value: $packet.settings.txDelayMs, in: 50...1000, step: 50)
+                packetTxDelayControl
                 VStack(alignment: .leading, spacing: 3) {
                     HStack {
                         Text("TX audio level").font(.caption2.weight(.semibold)).foregroundStyle(ODTheme.muted)
@@ -1366,7 +1417,7 @@ struct HomePacketCard: View {
                     .disabled(packet.isRunning)
                 Toggle("Put the radio in data mode (CAT)", isOn: $packet.settings.useDataMode)
                     .disabled(packet.isRunning)
-                Text("1200-baud AFSK or 9600-baud G3RUH (chosen per satellite above) through your audio interface. OrbitDeck keys the radio over CAT when it can, otherwise use VOX. With CAT connected it also selects the radio's data mode (e.g. FM-D) while packet runs, so audio uses the data port; turn that off if you feed the mic jack. Set about 3 kHz deviation: send the test signal into a dummy load, start low and raise the level until the digipeated copy decodes. 9600 needs the 9600 data port and a receive path flat down to about 50 Hz. Off-frequency decoders catch 1200-baud stations slightly off frequency (residual Doppler); the 9600 decoder tracks the offset itself.")
+                Text("1200-baud AFSK or 9600-baud G3RUH (chosen per satellite above) through your audio interface. OrbitDeck keys the radio over CAT when it can, otherwise use VOX. With CAT connected it also selects the radio's data mode (e.g. FM-D) while packet runs, so audio uses the data port; turn that off if you feed the mic jack. Set about 3 kHz deviation: send the test signal into a dummy load, start low and raise the level until the digipeated copy decodes. 9600 needs the 9600 data port and a receive path flat down to about 50 Hz. Off-frequency decoders catch 1200-baud stations slightly off frequency (residual Doppler); the 9600 decoder tracks the offset itself and also tries equalized copies of the audio for a data port with a soft top end or an AC-coupled input.")
                     .font(.caption).foregroundStyle(ODTheme.muted)
             }
             Group {
@@ -2037,10 +2088,13 @@ struct APRSSymbol {
 struct HomeCWCard: View {
     @EnvironmentObject private var audio: AudioHub
     @EnvironmentObject private var cw: CWDecoder
+    @EnvironmentObject private var keyer: CWKeyer
     @EnvironmentObject private var rig: RigController
     @EnvironmentObject private var qso: QSOStore
     @AppStorage(FeatureVisibility.cwKey) private var visibility = FeatureVisibility.auto
     @State private var showSetup = false
+    /// nil = follow the keyer's on/off setting.
+    @State private var showKeyer: Bool?
     @State private var handOff: String?
     @State private var copied = false
     let satellite: SatelliteRecord
@@ -2081,10 +2135,27 @@ struct HomeCWCard: View {
                 SetupDisclosure("Setup", isExpanded: $showSetup) { setup.padding(.top, 4) }
                     .font(.subheadline).tint(ODTheme.accent)
 
+                Divider().padding(.vertical, 2)
+                SetupDisclosure("Send CW", isExpanded: keyerExpanded) {
+                    CWKeyerPanel(satellite: satellite).padding(.top, 4)
+                }
+                .font(.subheadline).tint(ODTheme.accent)
+
                 Text("Decodes Morse from \(audio.inputDescription(allowMicFallback: visibility == .always)): CW beacons and CW on linear transponders. Runs alongside pass recording and keeps decoding with the screen locked.")
                     .font(.caption2).foregroundStyle(ODTheme.muted)
             }
+        } else if visibility != .off, cw.settings.keyerEnabled, rig.connected || audio.audioAvailable {
+            // The decoder card is hidden (no audio input) but CW sending is on: the keyer
+            // only needs the radio's CAT link (or an audio interface for MCW).
+            SectionCard("CW keyer") {
+                CWKeyerPanel(satellite: satellite)
+            }
         }
+    }
+
+    /// The send panel opens on its own while CW sending is on; it can still be folded away.
+    private var keyerExpanded: Binding<Bool> {
+        Binding(get: { showKeyer ?? cw.settings.keyerEnabled }, set: { showKeyer = $0 })
     }
 
     private var headline: String {
@@ -2282,7 +2353,9 @@ struct HomeCWCard: View {
 
     private func takeCall(_ call: String) {
         qso.prefillQuickLog(call: call, mode: "CW")
-        handOff = "\(call) is in the Log QSO card (mode CW)."
+        if cw.settings.keyerEnabled { keyer.theirCall = call }
+        handOff = cw.settings.keyerEnabled ? "\(call) is in the Log QSO card and the CW keyer's call."
+                                           : "\(call) is in the Log QSO card (mode CW)."
         Task { try? await Task.sleep(nanoseconds: 3_000_000_000); handOff = nil }
     }
 
@@ -2406,6 +2479,382 @@ struct HomeCWCard: View {
     }
 }
 
+// ###########################################################################
+//  CW KEYER (send panel)
+//
+//  Shown inside the Home CW card (and on its own when the decoder card is hidden),
+//  and on the Radio screen while a radio is connected. The engine is `CWKeyer`
+//  (FT4Engine.swift).
+// ###########################################################################
+
+struct CWKeyerPanel: View {
+    @EnvironmentObject private var keyer: CWKeyer
+    @EnvironmentObject private var cw: CWDecoder
+    @EnvironmentObject private var rig: RigController
+    @EnvironmentObject private var qso: QSOStore
+    let satellite: SatelliteRecord?
+    @State private var live = ""
+    /// Set before the keyboard field is cleared, so the clear isn't taken as backspaces.
+    @State private var ignoreNextLiveChange = false
+    @State private var showSetup = false
+    @State private var editingMacro: MacroSlot?
+
+    private struct MacroSlot: Identifiable { let id: Int }
+
+    private var transponder: TransponderRecord? { satellite.flatMap { rig.transponder(for: $0) } }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            header
+            if let why = keyer.unavailableReason {
+                Text(why).font(.caption).foregroundStyle(ODTheme.warning)
+            }
+            uplinkModeHint
+            if !keyer.errorText.isEmpty {
+                Text(keyer.errorText).font(.caption).foregroundStyle(ODTheme.warning)
+            }
+            if let note = keyer.loggedNote {
+                Label(note, systemImage: "book.closed").font(.caption).foregroundStyle(ODTheme.good)
+            }
+            if cw.settings.keyerEnabled {
+                qsoFields
+                macroGrid
+                liveKeyboard
+                queueLine
+            }
+            SetupDisclosure("Keyer setup", isExpanded: $showSetup) { setup.padding(.top, 4) }
+                .font(.subheadline).tint(ODTheme.accent)
+        }
+        .sheet(item: $editingMacro) { slot in
+            NavigationStack { CWMacroEditor(index: slot.id) }
+        }
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            Circle().fill(keyer.sending ? ODTheme.warning : (keyer.unavailableReason == nil ? ODTheme.good : ODTheme.muted))
+                .frame(width: 10, height: 10)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(keyer.sending ? "Sending" : (keyer.unavailableReason == nil ? "Ready" : "Not ready"))
+                    .font(.subheadline.weight(.semibold))
+                Text(verbatim: "\(keyer.wpm) WPM · \(keyer.methodDescription)")
+                    .font(.caption.monospacedDigit()).foregroundStyle(ODTheme.muted)
+                    .lineLimit(1).minimumScaleFactor(0.75)
+            }
+            Spacer(minLength: 4)
+            Button(role: .destructive) {
+                keyer.stop()
+            } label: {
+                Label("Stop", systemImage: "stop.fill")
+            }
+            .buttonStyle(.borderedProminent).tint(.red)
+            .disabled(!keyer.sending && keyer.queued.isEmpty)
+            .accessibilityLabel("Stop sending CW")
+        }
+    }
+
+    /// The uplink must be in CW for the radio's keyer, and must NOT be for MCW (audio).
+    @ViewBuilder private var uplinkModeHint: some View {
+        if cw.settings.keyerEnabled, rig.connected, let tp = transponder {
+            let cwUp = rig.config.tuning.cwOnUplink(linear: tp.isLinear, digital: false)
+            switch keyer.plannedMethod {
+            case .radioKeyer?:
+                if !tp.isLinear {
+                    Text("The radio's keyer sends only in CW mode, which OrbitDeck selects on linear transponders. On this \(tp.mode.isEmpty ? "transponder" : tp.mode + " transponder"), use MCW audio instead.")
+                        .font(.caption2).foregroundStyle(ODTheme.warning)
+                } else if !cwUp {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("The uplink is in SSB; the radio's keyer only sends in CW.")
+                            .font(.caption2).foregroundStyle(ODTheme.warning)
+                        Spacer(minLength: 4)
+                        Button("CW uplink") { setCWUplink(true) }
+                            .font(.caption).buttonStyle(.bordered).controlSize(.small)
+                    }
+                } else {
+                    Text("Set break-in (semi or full BK-IN) on the radio: its keyer keys the transmitter itself.")
+                        .font(.caption2).foregroundStyle(ODTheme.muted)
+                }
+            case .mcw?:
+                if cwUp {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("MCW is a tone through the audio input: the uplink must be in SSB or FM, not CW.")
+                            .font(.caption2).foregroundStyle(ODTheme.warning)
+                        Spacer(minLength: 4)
+                        Button("SSB uplink") {
+                            rig.config.tuning.linearCW = false
+                            setCWUplink(false)
+                        }
+                        .font(.caption).buttonStyle(.bordered).controlSize(.small)
+                    }
+                }
+            case nil:
+                EmptyView()
+            }
+        }
+    }
+
+    private func setCWUplink(_ on: Bool) {
+        rig.config.tuning.cwUplink = on
+        rig.persist()
+    }
+
+    // MARK: QSO fields
+
+    private var qsoFields: some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Their call").font(.caption).foregroundStyle(ODTheme.muted).accessibilityHidden(true)
+                TextField("Their call", text: $keyer.theirCall)
+                    .textInputAutocapitalization(.characters).autocorrectionDisabled().textFieldStyle(.odField)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text("RST sent").font(.caption).foregroundStyle(ODTheme.muted).accessibilityHidden(true)
+                TextField("RST sent", text: $keyer.rstSent)
+                    .textInputAutocapitalization(.characters).autocorrectionDisabled().textFieldStyle(.odField)
+            }
+            .frame(width: 84)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Their grid").font(.caption).foregroundStyle(ODTheme.muted).accessibilityHidden(true)
+                TextField("Grid", text: $keyer.theirGrid)
+                    .textInputAutocapitalization(.characters).autocorrectionDisabled().textFieldStyle(.odField)
+            }
+            .frame(width: 84)
+        }
+    }
+
+    // MARK: Macros
+
+    private var macroGrid: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 88), spacing: 6)], spacing: 6) {
+                ForEach(Array(cw.settings.macros.enumerated()), id: \.element.id) { i, macro in
+                    Button {
+                        keyer.sendMacro(i)
+                    } label: {
+                        VStack(spacing: 1) {
+                            Text(verbatim: "F\(i + 1)").font(.caption2.monospacedDigit()).foregroundStyle(ODTheme.muted)
+                            Text(macro.label.isEmpty ? "—" : macro.label)
+                                .font(.caption.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(keyer.unavailableReason != nil || macro.text.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .contextMenu {
+                        Button { editingMacro = MacroSlot(id: i) } label: { Label("Edit", systemImage: "pencil") }
+                    }
+                    .accessibilityLabel("F\(i + 1), \(macro.label)")
+                    .accessibilityHint(CWMacroExpander.expand(macro.text, keyer.context).text)
+                }
+            }
+            Text("Touch and hold a macro to edit it.").font(.caption2).foregroundStyle(ODTheme.muted)
+        }
+    }
+
+    // MARK: Live keyboard
+
+    private var liveKeyboard: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Keyboard").font(.caption).foregroundStyle(ODTheme.muted).accessibilityHidden(true)
+            TextField("Type to send…", text: $live)
+                .textInputAutocapitalization(.characters).autocorrectionDisabled()
+                .font(.body.monospaced())
+                .textFieldStyle(.odField)
+                .submitLabel(.send)
+                .disabled(keyer.unavailableReason != nil)
+                .onChange(of: live) { old, new in typed(old: old, new: new) }
+                .onSubmit {
+                    keyer.enqueue(" ")
+                    clearLive()
+                }
+                .accessibilityLabel("CW keyboard")
+                .accessibilityHint("Characters are sent as you type")
+        }
+    }
+
+    /// Queue what was typed; a backspace takes back characters not yet sent.
+    private func typed(old: String, new: String) {
+        if ignoreNextLiveChange { ignoreNextLiveChange = false; return }
+        let common = zip(old, new).prefix { $0 == $1 }.count
+        let removed = old.count - common
+        if removed > 0 { keyer.unqueue(removed) }
+        let added = String(new.dropFirst(common))
+        if !added.isEmpty { keyer.enqueue(added) }
+        // Keep the field short: what's been sent is on the Sent line.
+        if new.count > 60, keyer.queued.isEmpty { clearLive() }
+    }
+
+    private func clearLive() {
+        guard !live.isEmpty else { return }
+        ignoreNextLiveChange = true
+        live = ""
+    }
+
+    @ViewBuilder private var queueLine: some View {
+        if keyer.sending || !keyer.queued.isEmpty || !keyer.sentText.isEmpty {
+            VStack(alignment: .leading, spacing: 2) {
+                if !keyer.sentText.isEmpty {
+                    (Text("Sent ").foregroundStyle(ODTheme.muted) + Text(verbatim: String(keyer.sentText.suffix(48))))
+                        .lineLimit(1).truncationMode(.head)
+                }
+                if !keyer.queued.isEmpty {
+                    (Text("Queued ").foregroundStyle(ODTheme.muted) + Text(verbatim: keyer.queued).foregroundStyle(ODTheme.accent))
+                        .lineLimit(2)
+                }
+            }
+            .font(.caption.monospaced())
+        }
+    }
+
+    // MARK: Setup
+
+    private var setup: some View {
+        let s = $cw.settings
+        return VStack(alignment: .leading, spacing: 10) {
+            Toggle(isOn: s.keyerEnabled) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Send CW").font(.subheadline)
+                    Text("Macros and a live keyboard, sent by the radio's own keyer over CAT, or as MCW audio for radios that can't take CW over CAT.")
+                        .font(.caption2).foregroundStyle(ODTheme.muted)
+                }
+            }
+            .toggleStyle(.switch)
+
+            Stepper(value: s.keyerWPM, in: 5...60, step: 1) {
+                Text("Speed \(Int(s.wrappedValue.keyerWPM)) WPM").font(.subheadline.monospacedDigit())
+            }
+            Text("Sent to the radio's keyer when it connects and when you change it (Icom keyers run 6–48 WPM).")
+                .font(.caption2).foregroundStyle(ODTheme.muted)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Send with").font(.caption2.weight(.semibold)).foregroundStyle(ODTheme.muted)
+                Picker("Send with", selection: s.keyerMethod) {
+                    ForEach(CWKeyerMethod.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                Text(methodNote).font(.caption2).foregroundStyle(ODTheme.muted)
+            }
+
+            if keyer.plannedMethod != nil, case .mcw? = keyer.plannedMethod {
+                mcwSettings(s)
+            } else {
+                Stepper(value: Binding(get: { rig.config.tuning.cwPitchHz },
+                                       set: { rig.config.tuning.cwPitchHz = $0; rig.persist() }),
+                        in: 300...1200, step: 10) {
+                    Text("CW pitch \(rig.config.tuning.cwPitchHz) Hz").font(.subheadline.monospacedDigit())
+                }
+                Text("With CW uplink (SSB downlink), the carrier is offset by this much so your signal comes back as this tone, not at zero beat. Match it to the radio's CW pitch.")
+                    .font(.caption2).foregroundStyle(ODTheme.muted)
+            }
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Macros").font(.caption2.weight(.semibold)).foregroundStyle(ODTheme.muted)
+                ForEach(Array(cw.settings.macros.enumerated()), id: \.element.id) { i, macro in
+                    Button { editingMacro = MacroSlot(id: i) } label: {
+                        HStack(spacing: 8) {
+                            Text(verbatim: "F\(i + 1)").font(.caption.monospacedDigit()).foregroundStyle(ODTheme.muted)
+                                .frame(width: 28, alignment: .leading)
+                            Text(macro.label).font(.caption.weight(.semibold)).lineLimit(1)
+                            Text(macro.text).font(.caption.monospaced()).foregroundStyle(ODTheme.muted).lineLimit(1)
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right").font(.caption2).foregroundStyle(ODTheme.muted)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+                Text("Tokens: {MYCALL}, {CALL}, {GRID} or {MYGRID} (your grid), {RST}, {SAT}, and {SAVEQSO} to log the QSO once the message has been sent.")
+                    .font(.caption2).foregroundStyle(ODTheme.muted)
+                Button("Restore default macros") { cw.settings.macros = CWMacro.defaults }
+                    .font(.caption).buttonStyle(.borderless)
+            }
+        }
+    }
+
+    private var methodNote: String {
+        if cw.settings.keyerMethod == .mcw {
+            return "Plays a keyed tone into the radio's audio input (USB audio or Icom network audio), keyed by CAT PTT, or by VOX without CAT. Works on SSB and FM uplinks."
+        }
+        if let spec = rig.configuredUplinkSpec, let why = spec.cwKeyerUnavailableReason {
+            return "\(why) CW goes out as MCW audio instead."
+        }
+        if rig.configuredUplinkSpec == nil {
+            return "No CAT radio is set up, so CW goes out as MCW audio (keyed by VOX)."
+        }
+        return "The radio's keyer sends the text (Icom CI-V, Kenwood KY): no audio path needed. The uplink goes to CW and its Doppler holds still while the radio sends."
+    }
+
+    @ViewBuilder private func mcwSettings(_ s: Binding<CWSettings>) -> some View {
+        Stepper(value: s.mcwToneHz, in: 300...1500, step: 10) {
+            Text("MCW tone \(Int(s.wrappedValue.mcwToneHz)) Hz").font(.subheadline.monospacedDigit())
+        }
+        VStack(alignment: .leading, spacing: 3) {
+            HStack {
+                Text("MCW level").font(.caption2.weight(.semibold)).foregroundStyle(ODTheme.muted)
+                Spacer()
+                Text(verbatim: "\(Int((s.wrappedValue.mcwLevel * 100).rounded())) %").font(.caption2.monospacedDigit())
+            }
+            FineSlider(value: s.mcwLevel, range: 0.02...1, step: 0.01,
+                       label: "MCW level", valueText: "\(Int((s.wrappedValue.mcwLevel * 100).rounded())) %")
+            Text("Set it like a digital mode: just enough drive for full power with no ALC action. On SSB the tone is your carrier offset; on FM it's sent as modulated CW.")
+                .font(.caption2).foregroundStyle(ODTheme.muted)
+        }
+    }
+}
+
+/// Edits one macro slot (label and text) in the CW settings.
+private struct CWMacroEditor: View {
+    @EnvironmentObject private var cw: CWDecoder
+    @EnvironmentObject private var keyer: CWKeyer
+    @Environment(\.dismiss) private var dismiss
+    let index: Int
+
+    private var macro: Binding<CWMacro> {
+        Binding(get: { cw.settings.macros.indices.contains(index) ? cw.settings.macros[index] : CWMacro(label: "", text: "") },
+                set: { if cw.settings.macros.indices.contains(index) { cw.settings.macros[index] = $0 } })
+    }
+
+    var body: some View {
+        Form {
+            Section("Button") {
+                TextField("Label", text: macro.label).autocorrectionDisabled()
+            }
+            Section {
+                TextField("Text", text: macro.text, axis: .vertical)
+                    .textInputAutocapitalization(.characters).autocorrectionDisabled()
+                    .font(.body.monospaced())
+                    .lineLimit(2...6)
+            } header: {
+                Text("Sends")
+            } footer: {
+                Text("Tokens: {MYCALL}, {CALL}, {GRID} or {MYGRID} (your grid), {RST}, {SAT}. {SAVEQSO} sends nothing; it logs the QSO (mode CW) once the message has been sent.")
+            }
+            Section("Preview") {
+                let r = CWMacroExpander.expand(macro.wrappedValue.text, keyer.context)
+                Text(verbatim: r.text.isEmpty ? "—" : r.text).font(.body.monospaced())
+                if r.saveQSO {
+                    Label("Logs the QSO after sending", systemImage: "book.closed").font(.caption).foregroundStyle(ODTheme.good)
+                }
+            }
+            if CWMacro.defaults.indices.contains(index) {
+                Section {
+                    Button("Restore F\(index + 1) default") {
+                        let d = CWMacro.defaults[index]
+                        macro.wrappedValue.label = d.label
+                        macro.wrappedValue.text = d.text
+                    }
+                }
+            }
+        }
+        .navigationTitle("F\(index + 1) macro")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+        }
+    }
+}
+
 /// Observes a `LiveMeters` so only its content re-renders on each meter/waterfall update.
 struct LiveMetersReader<Content: View>: View {
     @ObservedObject var meters: LiveMeters
@@ -2419,6 +2868,8 @@ private struct FT4DecodeList: View, @MainActor Equatable {
     let items: [FT4DecodedMessage]
     let workedCalls: Set<String>
     let workedGrids: Set<String>
+    /// Calls to mark "worked before" (empty when that marking is off).
+    let workedBefore: Set<String>
     let ownCall: String
     let pounceTargets: String
     let blockList: [String]
@@ -2427,6 +2878,7 @@ private struct FT4DecodeList: View, @MainActor Equatable {
     static func == (a: Self, b: Self) -> Bool {
         a.items.map(\.id) == b.items.map(\.id) && a.ownCall == b.ownCall && a.pounceTargets == b.pounceTargets
             && a.blockList == b.blockList && a.workedCalls == b.workedCalls && a.workedGrids == b.workedGrids
+            && a.workedBefore == b.workedBefore
     }
 
     var body: some View {
@@ -2473,6 +2925,9 @@ private struct FT4DecodeList: View, @MainActor Equatable {
         // "New" shading for received stations not yet in the log: a new grid (VUCC) wins
         // over a new call. Our own messages and echoes are never shaded.
         var shade: Color = .clear
+        // "Worked before" (when on): the sender is already in the log for the chosen
+        // scope — a check badge and slightly dimmed text, never over a call to me.
+        var workedB4 = false
         if d.kind == .received, let f, !ft4.isFromMe(d.text) {
             let sender = f.de.isEmpty || f.de == "<...>" ? "" : f.de.uppercased()
             if FT4Engine.isGrid(f.extra), !workedGrids.contains(String(f.extra.uppercased().prefix(4))) {
@@ -2481,7 +2936,9 @@ private struct FT4DecodeList: View, @MainActor Equatable {
                       !sender.split(separator: "/").contains(where: { workedCalls.contains(String($0)) }) {
                 shade = HomeFT4Card.newCallShade
             }
+            workedB4 = !sender.isEmpty && WorkedIndex.contains(workedBefore, call: sender)
         }
+        let dim = workedB4 && !toMe ? 0.6 : 1.0
         let target = d.kind == .received && isTarget(f)
         // WSJT-X row: time · dB · DT · freq · message, monospaced and aligned.
         let db = d.kind == .sent ? " TX" : String(format: "%3d", d.snr)
@@ -2494,10 +2951,15 @@ private struct FT4DecodeList: View, @MainActor Equatable {
                 Text(String(format: "%4d", Int(d.freqHz))).foregroundStyle(color.opacity(0.7))
                 Text(d.text).foregroundStyle(color).lineLimit(1).minimumScaleFactor(0.6)
                 Spacer(minLength: 0)
+                if workedB4 {
+                    Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(ODTheme.muted)
+                        .accessibilityLabel("Worked before")
+                }
                 if target { rowTag("Target", .orange) }
                 if d.deep { rowTag("deep", .cyan) } else if d.subtracted { rowTag("sub", .gray) }
             }
             .font(.system(size: 12, weight: (toMe || isCQ) ? .semibold : .regular).monospaced())
+            .opacity(dim)
             .padding(.vertical, 3)
             .background(shade)
             .contentShape(Rectangle())

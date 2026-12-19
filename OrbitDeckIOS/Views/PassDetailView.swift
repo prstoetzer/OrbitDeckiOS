@@ -19,6 +19,9 @@ struct PassDetailView: View {
                         .padding(40)
                 } else if let pass {
                     VStack(spacing: 14) {
+                        if let satellite = store.selectedSatellite {
+                            SatelliteNoticeBanner(satellite: satellite)
+                        }
                         PolarSkyPlot(
                             points: path,
                             minimumElevation: store.preferences.minElevation

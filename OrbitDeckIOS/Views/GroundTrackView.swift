@@ -16,6 +16,7 @@ struct GroundTrackView: View {
     @State private var errorMessage: String?
     @State private var orbitsAhead = 3
     @AppStorage("groundTrack.allFavoriteFootprints") private var showFavoriteFootprints = false
+    @AppStorage("groundTrack.showMoon") private var showMoon = false
 
     private let orbitOptions = [1, 3, 5, 8]
 
@@ -51,7 +52,26 @@ struct GroundTrackView: View {
                     let satColor = store.selectedSatellite.map { store.satellitePalette.color($0.id) } ?? ODTheme.accent
                     let minElevation = store.preferences.minElevation
                     let others = showFavoriteFootprints ? favoriteFootprints(at: context.date) : []
+                    let moon = showMoon ? FeatureEngine.subLunarPoint(at: context.date) : nil
                     Map(position: $cameraPosition) {
+                        if let moon {
+                            // Where the Moon is above the operator's mask: the dashed
+                            // ring at its sub-lunar point (a near-hemisphere, so drawn
+                            // as split polylines rather than a filled polygon).
+                            ForEach(Array(moonVisibilitySegments(moon, elevation: minElevation).enumerated()), id: \.offset) { _, segment in
+                                MapPolyline(coordinates: segment)
+                                    .stroke(Color.cyan.opacity(0.7), style: StrokeStyle(lineWidth: 1.2, dash: [4, 4]))
+                            }
+                            Annotation("Moon", coordinate: CLLocationCoordinate2D(latitude: moon.latitude, longitude: moon.longitude)) {
+                                Image(systemName: "moon.fill")
+                                    .font(.callout)
+                                    .foregroundStyle(.cyan)
+                                    .padding(6)
+                                    .background(.thinMaterial, in: Circle())
+                                    .accessibilityLabel(String(format: "Sub-lunar point %.1f°, %.1f°", moon.latitude, moon.longitude))
+                            }
+                        }
+
                         // Thin outlines for the other favorites, each in its palette color.
                         ForEach(others, id: \.id) { fp in
                             MapPolygon(coordinates: fp.ring)
@@ -124,6 +144,17 @@ struct GroundTrackView: View {
                             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
                             .padding()
                         }
+                    }
+                    .overlay(alignment: .topLeading) {
+                        Toggle(isOn: $showMoon) {
+                            Label("Moon", systemImage: showMoon ? "moon.fill" : "moon")
+                        }
+                        .toggleStyle(.button)
+                        .font(.caption)
+                        .tint(.cyan)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .padding()
+                        .accessibilityLabel("Show Moon on map")
                     }
                 }
             } else {
@@ -205,16 +236,31 @@ struct GroundTrackView: View {
     }
 
     private var trackSegments: [[CLLocationCoordinate2D]] {
-        guard !points.isEmpty else { return [] }
+        Self.splitAtAntimeridian(points.map(\.coordinate))
+    }
+
+    /// The ring of ground points that see the Moon at `elevation` (its visibility
+    /// footprint), split where it crosses the antimeridian.
+    private func moonVisibilitySegments(_ moon: (latitude: Double, longitude: Double, distanceKm: Double),
+                                        elevation: Double) -> [[CLLocationCoordinate2D]] {
+        let angle = FootprintGeometry.centralAngle(altitudeKm: moon.distanceKm - OrbitPredictor.earthRadiusKm,
+                                                   elevation: max(0, elevation))
+        let ring = FootprintGeometry.ring(latitude: moon.latitude, longitude: moon.longitude, angleDeg: angle)
+            .map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
+        return Self.splitAtAntimeridian(ring)
+    }
+
+    private static func splitAtAntimeridian(_ coordinates: [CLLocationCoordinate2D]) -> [[CLLocationCoordinate2D]] {
+        guard !coordinates.isEmpty else { return [] }
         var result: [[CLLocationCoordinate2D]] = [[]]
         var previous: CLLocationCoordinate2D?
 
-        for point in points {
-            if let previous, abs(point.coordinate.longitude - previous.longitude) > 180 {
+        for coordinate in coordinates {
+            if let previous, abs(coordinate.longitude - previous.longitude) > 180 {
                 result.append([])
             }
-            result[result.count - 1].append(point.coordinate)
-            previous = point.coordinate
+            result[result.count - 1].append(coordinate)
+            previous = coordinate
         }
         return result.filter { $0.count >= 2 }
     }

@@ -33,8 +33,10 @@
                 <a href="#audio">Audio &amp; the Home cards</a>
                 <a href="#recording">Pass recording</a>
                 <a href="#cw">CW decoder</a>
+                <a href="cwkeyer.html">Sending CW</a>
                 <a href="#ft4">Full-duplex FT4</a>
                 <a href="#packet">Packet &amp; APRS</a>
+                <a href="#ssdv">SSDV pictures</a>
                 <a href="#sstv">SSTV</a>
                 <a href="#remote">Remote voice</a>
                 <a href="#safety">Transmit safety</a>
@@ -109,6 +111,7 @@
                 <div class="note">
                     <strong>On a linear transponder</strong>, set the mode to <strong>CW</strong> on the Live Doppler card so the radio uses CW mode and its CW filter. Then tune so the CW note falls inside the band the decoder copies: 400–1200&nbsp;Hz for DeepCW (about 600–800&nbsp;Hz is typical), or the search range for Classic. The card reminds you of this. With CAT Doppler tuning the pitch barely moves. Without it, keep AFC on, and with Classic use the 100 or 200&nbsp;Hz filter so the tone stays in the passband as the leftover Doppler moves it.
                 </div>
+                <p><strong>Sending CW.</strong> The card's <strong>Send CW</strong> panel sends macros and typed text through your radio's own keyer or as MCW audio; see <a href="cwkeyer.html">Sending CW</a>.</p>
                 <p><strong>Credit:</strong> DeepCW is by <a href="https://github.com/e04/deepcw-engine" rel="noopener">e04 (deepcw-engine)</a>, MIT License. OrbitDeck bundles the model converted to Core ML, with its own Swift version of the engine's reference pipeline. It's also credited in the app's Acknowledgments.</p>
 
                 <h2 id="ft4">Full-duplex FT4</h2>
@@ -143,6 +146,15 @@
 
                 <h3>Waterfall</h3>
                 <p>The waterfall spans 0–3&nbsp;kHz with an orange <strong>TX</strong> marker at your transmit frequency. It tracks the noise floor quickly and averages 2–4 FFT frames per line. In Setup you can choose <strong>12 / 24 / 48 s</strong> of history (12&nbsp;s by default, the smoothest) and turn on <strong>Slot lines with UTC time</strong>. Set your <strong>TX freq</strong> (300–2700&nbsp;Hz) in Setup, or tap <strong>Clear spot</strong> to pick a quiet one.</p>
+
+                <h3 id="ft4-alerts">Worked stations and call alerts</h3>
+                <ul>
+                    <li><strong>Mark worked stations</strong> (Setup): <strong>Off</strong>, <strong>Any satellite</strong> or <strong>This satellite</strong>. Stations already in your log get a check mark and dimmed text in Band Activity, so new ones stand out.</li>
+                    <li><strong>Sound when someone calls me</strong> (Setup, off by default): a sound when a decode is addressed to you. It plays at most once a slot and once per caller every two minutes and follows the ring/silent switch. It's skipped whenever the phone's audio could reach the radio (a USB interface or the built-in microphone), so in practice it needs Icom network audio.</li>
+                </ul>
+
+                <h3 id="ft4-txdelay">TX audio delay</h3>
+                <p><strong>TX audio delay</strong> (Setup, 0–1000&nbsp;ms, off by default) waits this long after CAT keys the radio before the FT4 audio starts, for an amplifier or sequencer that needs time to switch. It isn't used with VOX. Turn on <strong>Use for &lt;satellite&gt; only</strong> to set a value for the selected satellite alone; other satellites keep the global value.</p>
 
                 <h3 id="ft4-tune">Tune</h3>
                 <p><strong>Tune</strong> sends a steady carrier at your TX audio frequency for up to <strong>10 seconds</strong> so you can set drive and ALC. It goes through the same transmit path as a burst, so it has the same requirements:</p>
@@ -184,9 +196,17 @@
                 <h3>Connections</h3>
                 <p>Choose one under <strong>Setup &rarr; Connection</strong>:</p>
                 <ul>
-                    <li><strong>Built-in modem</strong>: <strong>1200 AFSK</strong> or <strong>9600 G3RUH</strong>, through your audio interface or network radio. The <strong>Modem</strong> menu is per satellite. <em>Auto</em> picks 9600 when the satellite's packet transponder is 4800 baud or faster or is marked G3RUH/9600. 9600 baud needs the radio's 9600 data port (flat, wide receive audio and direct modulator input) and the wide FM filter; speaker and mic audio are too filtered to decode or send it. Setup has <strong>TX delay</strong>, <strong>TX audio level</strong>, <strong>Send 3 s test signal</strong> and <strong>Off-frequency decoders (±175/±350 Hz, 1200 only)</strong>, which catch stations slightly off frequency from leftover Doppler. The 9600 decoder follows the offset itself. With CAT connected, <strong>Put the radio in data mode (CAT)</strong> selects e.g. FM-D while packet runs. Set about 3&nbsp;kHz deviation: send the test signal into a dummy load, then raise the level from low until the digipeated copy decodes.</li>
+                    <li><strong>Built-in modem</strong>: <strong>1200 AFSK</strong> or <strong>9600 G3RUH</strong>, through your audio interface or network radio. The <strong>Modem</strong> menu is per satellite. <em>Auto</em> picks 9600 when the satellite's packet transponder is listed at 9600 baud or marked G3RUH. 9600 baud needs the radio's 9600 data port (flat, wide receive audio and direct modulator input) and the wide FM filter; speaker and mic audio are too filtered to decode or send it. Setup has <strong>TX delay</strong>, <strong>TX audio level</strong>, <strong>Send 3 s test signal</strong> and <strong>Off-frequency decoders (±175/±350 Hz, 1200 only)</strong>, which catch stations slightly off frequency from leftover Doppler. The 9600 decoder follows the offset itself. With CAT connected, <strong>Put the radio in data mode (CAT)</strong> selects e.g. FM-D while packet runs. Set about 3&nbsp;kHz deviation: send the test signal into a dummy load, then raise the level from low until the digipeated copy decodes.</li>
                     <li><strong>BLE KISS</strong>: the radio's own TNC through a Bluetooth LE KISS adapter. The Kenwood <strong>TH-D74/D75</strong> only offer Bluetooth Classic, which iOS can't open, so they need the <strong>B.B. Link</strong> adapter (or a compatible ESP32 or Raspberry Pi bridge). Set the radio's KISS interface to Bluetooth (menu 983). With <strong>Tune the radio to the packet frequency (B.B. Link)</strong> on, OrbitDeck puts the radio on the satellite's packet frequency. The adapter serves one app at a time, so CAT over the same adapter isn't available while packet runs.</li>
                     <li><strong>KISS TCP</strong>: KISS over TCP to <strong>Direwolf</strong> (default port <strong>8001</strong>), the <strong>UZ7HO</strong> soundmodem (8100) or a network TNC on your LAN. That software runs the modem and keys the radio, and OrbitDeck reconnects if the link drops.</li>
+                </ul>
+
+                <h3 id="g3ruh">9600 baud (G3RUH)</h3>
+                <p>9600-baud packet is much less forgiving than 1200 baud. It needs the radio's <strong>9600 data port</strong> (flat, wide discriminator audio out and direct modulator input), the receiver on its <strong>wide FM filter</strong>, and a <strong>USB audio interface</strong> or <strong>Icom network audio</strong> between radio and phone. Speaker, mic and Bluetooth audio are too filtered to decode or send it, and the Packet card reminds you when 9600 is selected.</p>
+                <ul>
+                    <li>The built-in modem decodes each frame through four equalized receive paths (flat, two high-frequency lifts and a low-frequency restore), so data ports that roll off the top end or are AC-coupled still decode.</li>
+                    <li><strong>Auto</strong> picks 9600 only for a packet transponder listed at exactly 9600 baud or marked G3RUH (a 4800-baud listing stays on 1200). For a satellite listed as GMSK/GFSK, the card notes that the built-in modem decodes it only if the satellite uses G3RUH scrambling.</li>
+                    <li>With CAT connected, OrbitDeck selects the radio's data mode (e.g. FM-D) while packet runs, so the data port is used.</li>
                 </ul>
 
                 <h3>Receive-only monitoring</h3>
@@ -227,8 +247,20 @@
                 <h3 id="satgate">Satgate (RF &rarr; APRS-IS)</h3>
                 <p><strong>Satgate: forward heard packets to APRS-IS</strong> is off by default. When on, it forwards packets heard through the satellite to APRS-IS (aprs.fi and others), with your callsign as the gateway (<code>qAR</code>). It's <strong>receive-only</strong>: nothing from the Internet is ever transmitted. It never gates your own frames, duplicates within 30&nbsp;s, or packets marked NOGATE, RFONLY or TCPIP. Third-party packets are unwrapped first. Enter your APRS-IS <strong>Passcode</strong>, which is stored in the iOS Keychain. The server defaults to rotate.aprs2.net:14580 and the login SSID to -10. The status line shows the connection, whether the server verified your passcode, and how many packets were gated. <strong>Reconnect</strong> applies a new passcode. The satgate runs only while packet runs, in the foreground or in the background with audio.</p>
 
+                <h3 id="packet-txd">TX delay per satellite</h3>
+                <p><strong>TX delay</strong> (TXD, 50–1000&nbsp;ms) in Setup is the key-up time before each frame. Turn on <strong>Use for &lt;satellite&gt; only</strong> to set a different value for the selected satellite (for example a slow-switching amplifier on one band); other satellites keep the global value. Per-satellite values are saved with your settings and included in a backup.</p>
+
                 <h3>Channel access and the PTT watchdog</h3>
                 <p><strong>Duplex</strong> is Automatic, Half duplex or Full duplex. Automatic is full duplex only on a crossband transponder, where you can hear your own downlink. Half duplex waits for a clear channel, using <strong>Persistence</strong>, <strong>Slot time</strong> and <strong>Max wait for a clear channel</strong>, and ignores your own echo. The <strong>PTT watchdog</strong> (default 10&nbsp;s, up to 60) unkeys any transmission that runs too long. OrbitDeck keys over CAT when it can; otherwise use VOX. Keep transmissions short and infrequent: the channel is shared by everyone in the footprint, and a 1-minute beacon is the accepted minimum.</p>
+
+                <h3 id="ssdv">SSDV pictures</h3>
+                <p>Some packet satellites send pictures as <strong>SSDV</strong>, a series of small image packets inside ordinary packet frames. OrbitDeck can rebuild them while the packet modem runs (1200 or 9600 baud, with or without a sync byte):</p>
+                <ul>
+                    <li>Turn on <strong>Receive SSDV pictures</strong> on the Packet card. <strong>Listen automatically</strong> checks frames for SSDV whenever the selected satellite lists an SSDV transmitter, and the card says <em>Listening for SSDV automatically</em>.</li>
+                    <li>Start the packet modem for the pass. Damaged packets are checked (CRC-32) and repaired with Reed–Solomon error correction where possible.</li>
+                    <li><strong>SSDV pictures (<em>n</em>)</strong> opens the <strong>SSDV Pictures</strong> sheet: each picture with its size, <strong>Complete</strong> or which parts are missing, how many packets were repaired, and <strong>Share</strong>. <strong>Clear list</strong> empties it.</li>
+                    <li>Pictures are saved automatically when complete, or as received so far (missing parts gray) after a pause in reception. Saved pictures appear on the <strong>SSTV Images</strong> screen.</li>
+                </ul>
 
                 <h2 id="sstv">SSTV</h2>
                 <figure class="doc-shot"><img src="img/ss-sstv.png" width="460" height="1000" loading="lazy" alt="SSTV card on Home for AO-91 with automatic VIS mode detection and automatic start and stop"><figcaption>SSTV — live decode</figcaption></figure>

@@ -18,7 +18,7 @@ struct RigControlSettingsView: View {
         Form {
             Section {
                 Toggle("Enable CAT control", isOn: bind(\.enabled))
-                Text("Drive your transceiver's frequency (Doppler tuning) from OrbitDeck over a BLE serial adapter or an Icom network (Wi-Fi) connection. Bluetooth Classic (SPP) adapters are not supported on iOS.")
+                Text("Drive your transceiver's frequency (Doppler tuning) from OrbitDeck over a BLE serial adapter, an Icom network (Wi-Fi) connection or a FlexRadio SmartSDR radio on your network. Bluetooth Classic (SPP) adapters are not supported on iOS.")
                     .font(.caption).foregroundStyle(ODTheme.muted)
             }
 
@@ -67,30 +67,42 @@ struct RigControlSettingsView: View {
                 // Radio model first (user preference). rigctld ignores it — Hamlib
                 // abstracts the rig — so the picker is hidden for that transport.
                 if slot.transport != .rigctld {
-                    Picker("Radio", selection: slotBind.radioID) {
+                    Picker("Radio", selection: radioBinding(index)) {
                         Text("Select…").tag("")
-                        ForEach(radioChoices(index)) { r in
+                        ForEach(radioChoices(index).filter { $0.family != .flex }) { r in
                             Text(r.name).tag(r.id)
+                        }
+                        Section("FlexRadio (SmartSDR)") {
+                            ForEach(radioChoices(index).filter { $0.family == .flex }) { r in
+                                Text(r.name).tag(r.id)
+                            }
                         }
                     }
                     .pickerStyle(.menu)
                 }
 
                 // Connection type. Icom network only appears for LAN-capable radios. Icom BLE only appears for bluetooth-capable radios.
+                // A FlexRadio has exactly one: SmartSDR over the LAN.
                 AdaptiveMenuRow("Connection") {
                     Picker("Connection", selection: transportBinding(index)) {
-                        Text(CATTransportKind.ble.label).tag(CATTransportKind.ble)
-                        if catalogSpec?.hasBluetooth == true { Text(CATTransportKind.bleicom.label).tag(CATTransportKind.bleicom)
+                        if catalogSpec?.family == .flex {
+                            Text(CATTransportKind.flex.label).tag(CATTransportKind.flex)
+                        } else {
+                            Text(CATTransportKind.ble.label).tag(CATTransportKind.ble)
+                            if catalogSpec?.hasBluetooth == true { Text(CATTransportKind.bleicom.label).tag(CATTransportKind.bleicom)
+                            }
+                            if catalogSpec?.hasLan == true { Text(CATTransportKind.network.label).tag(CATTransportKind.network)
+                            }
+                            Text(CATTransportKind.rigctld.label).tag(CATTransportKind.rigctld)
                         }
-                        if catalogSpec?.hasLan == true { Text(CATTransportKind.network.label).tag(CATTransportKind.network)
-                        }
-                        Text(CATTransportKind.rigctld.label).tag(CATTransportKind.rigctld)
                     }
                     .pickerStyle(.menu).labelsHidden()
                 }
 
                 if slot.transport == .rigctld {
                     rigctldSlotFields(index: index)
+                } else if catalogSpec?.family == .flex {
+                    FlexRadioSlotFields(index: index)
                 } else {
                     radioSlotFields(index: index, spec: catalogSpec)
                 }
@@ -282,8 +294,24 @@ struct RigControlSettingsView: View {
             let p = rig.config.slots[i].port
             switch newT {
             case .rigctld: if p == 0 || p == 50001 { rig.config.slots[i].port = 4532 }
-            case .network: if p == 0 || p == 4532 { rig.config.slots[i].port = 50001 }
+            case .network: if p == 0 || p == 4532 || p == Int(FlexProtocol.port) { rig.config.slots[i].port = 50001 }
+            case .flex: rig.config.slots[i].port = Int(FlexProtocol.port)
             case .ble, .bleicom: break
+            }
+        })
+    }
+
+    /// Radio model binding: choosing a FlexRadio switches the connection to SmartSDR (LAN,
+    /// port 4992); leaving one goes back to a BLE adapter.
+    private func radioBinding(_ i: Int) -> Binding<String> {
+        Binding(get: { rig.config.slots[i].radioID }, set: { id in
+            rig.config.slots[i].radioID = id
+            let isFlex = RadioCatalog.spec(id: id)?.family == .flex
+            if isFlex, rig.config.slots[i].transport != .flex {
+                transportBinding(i).wrappedValue = .flex
+            } else if !isFlex, rig.config.slots[i].transport == .flex {
+                rig.config.slots[i].transport = .ble
+                if rig.config.slots[i].port == Int(FlexProtocol.port) { rig.config.slots[i].port = 50001 }
             }
         })
     }
@@ -350,13 +378,16 @@ struct RigControlSettingsView: View {
                     Text("Downlink").tag(RigRole.downlink)
                     Text("Uplink").tag(RigRole.uplink)
                 }
-                Text("Reads the radio so tuning you do on the dial is honored: the followed leg leads and the other leg stays mapped through the transponder, both Doppler-corrected. Requires a radio that reports its frequency (most supported radios do).")
+                Text("Reads the radio so tuning you do on the dial is honored: the followed leg leads and the other leg stays mapped through the transponder, both Doppler-corrected. Any move past the radio's rounding (15 Hz SSB/CW, 250 Hz FM) is kept, never overwritten. Requires a radio that reports its frequency (most supported radios do).")
                     .font(.caption).foregroundStyle(ODTheme.muted)
                 Stepper("Dial settle: \(rig.config.tuning.followSettleMs) ms", value: bindTuning(\.followSettleMs), in: 0...1500, step: 50)
                 Stepper("Uplink resume: \(rig.config.tuning.followUplinkResumeMs) ms", value: bindTuning(\.followUplinkResumeMs), in: 0...3000, step: 100)
                 Text("How long Doppler pauses on the leg you just tuned so it doesn't fight you mid-turn, then resumes.")
                     .font(.caption).foregroundStyle(ODTheme.muted)
             }
+            Toggle("RX isofrequency Doppler", isOn: bindTuning(\.isoDoppler))
+            Text("Adds the ISO tune mode on the Home rig card: the receive dial stays where you park it and the uplink is set so your own signal comes back on that dial all pass. Linear SSB/CW transponders only; anything else runs as Uplink only. Turning this off keeps an ISO choice saved for when it's back on.")
+                .font(.caption).foregroundStyle(ODTheme.muted)
             Stepper("Update rate: \(rig.config.tuning.updateMs) ms", value: bindTuning(\.updateMs), in: 100...2000, step: 50)
             if rig.config.effectiveUpdateMs > rig.config.tuning.updateMs, let baud = rig.config.slowestSerialBaud {
                 Text("Effective rate: \(rig.config.effectiveUpdateMs) ms — slowed for the \(baud)-baud serial link so each update's commands fit on the wire. Takes effect at the next connect.")
@@ -381,6 +412,11 @@ struct RigControlSettingsView: View {
             Toggle("Narrow FM on FM satellites", isOn: bindTuning(\.narrowFM))
             Toggle("CW on linear transponders", isOn: bindTuning(\.linearCW))
             Text("Puts both legs in CW instead of USB/LSB on linear transponders (the dial shows the carrier, so your own signal returns at your CW pitch). FT4 keeps SSB while it runs.")
+                .font(.caption).foregroundStyle(ODTheme.muted)
+            Toggle("CW uplink only (SSB downlink)", isOn: bindTuning(\.cwUplink))
+                .disabled(rig.config.tuning.linearCW)
+            Stepper("CW pitch: \(rig.config.tuning.cwPitchHz) Hz", value: bindTuning(\.cwPitchHz), in: 300...1200, step: 10)
+            Text("CW uplink puts only the uplink in CW for the CW keyer, keeping the downlink in USB/LSB; the carrier is offset by the pitch so your signal comes back as that tone. Off restores the uplink's sideband.")
                 .font(.caption).foregroundStyle(ODTheme.muted)
             Stepper("Predictive lead: \(rig.config.tuning.leadMs) ms", value: bindTuning(\.leadMs), in: 0...500, step: 10)
             HStack {
@@ -506,6 +542,164 @@ struct RigControlSettingsView: View {
         }
         return SlotBindings(enabled: b(\.enabled), radioID: b(\.radioID), role: b(\.role),
                             transport: b(\.transport), host: b(\.host), username: b(\.username), port: b(\.port))
+    }
+}
+
+/// FlexRadio SmartSDR connection fields for one slot: radios found on the network (or
+/// the IP typed in), the downlink/uplink slices and antennas, the SmartSDR station to
+/// bind to, the link's status, and connect/disconnect.
+private struct FlexRadioSlotFields: View {
+    @EnvironmentObject private var rig: RigController
+    @StateObject private var discovery = FlexDiscovery()
+    let index: Int
+
+    /// Slice choices: automatic, or A–H.
+    private static let sliceChoices = Array(0..<8)
+    /// SmartSDR's usual antenna names, offered until the radio has reported its own.
+    private static let defaultRxAntennas = ["ANT1", "ANT2", "RX_A", "RX_B", "XVTA", "XVTB"]
+    private static let defaultTxAntennas = ["ANT1", "ANT2", "XVTA", "XVTB"]
+
+    private var slot: RigSlot { rig.config.slots[index] }
+
+    var body: some View {
+        if !rig.config.twoRadios {
+            AdaptiveMenuRow("Controls") {
+                Picker("Controls", selection: bind(\.role)) {
+                    Text("Uplink + downlink (two slices)").tag(RigRole.both)
+                    Text(RigRole.downlink.label).tag(RigRole.downlink)
+                    Text(RigRole.uplink.label).tag(RigRole.uplink)
+                }
+                .pickerStyle(.menu).labelsHidden()
+            }
+        }
+
+        discoveredRadios
+
+        TextField("Radio IP address", text: bind(\.host))
+            .textInputAutocapitalization(.never).autocorrectionDisabled()
+            .keyboardType(.numbersAndPunctuation).textFieldStyle(.odField)
+            .onAppear { discovery.start() }
+            .onDisappear { discovery.stop() }
+        HStack {
+            Text("Port")
+            Spacer()
+            TextField("Port", value: bind(\.port), format: .number.grouping(.never))
+                .keyboardType(.numberPad).multilineTextAlignment(.trailing)
+                .frame(width: 90).textFieldStyle(.odField)
+        }
+
+        if drivesDownlink {
+            slicePicker("Downlink slice", \.flexRxSlice)
+            antennaPicker("Receive antenna", \.flexRxAntenna, options: rxAntennas)
+        }
+        if drivesUplink {
+            slicePicker("Uplink (TX) slice", \.flexTxSlice)
+            antennaPicker("Transmit antenna", \.flexTxAntenna, options: txAntennas)
+        }
+        TextField("SmartSDR station (optional)", text: bind(\.flexStation))
+            .textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.odField)
+        Text("Automatic uses the radio's transmit slice for the uplink and another open slice for the downlink, and opens any that are missing (closed again when you disconnect). OrbitDeck works with the slices of the SmartSDR or Maestro station named here, or the first one it finds.")
+            .font(.caption).foregroundStyle(ODTheme.muted)
+
+        statusRow
+
+        Text("For a cross-band satellite OrbitDeck turns on the radio's full duplex, so the downlink slice keeps receiving while the uplink slice transmits; your own setting is restored when you disconnect. Same-band satellites run half duplex. CW text is sent with the radio's CWX keyer — turn on break-in (QSK or delay) on the radio.")
+            .font(.caption).foregroundStyle(ODTheme.muted)
+        Text("Audio: OrbitDeck controls the radio over the network but doesn't carry its audio (DAX isn't supported). FT4, SSTV, packet and recording need the radio's audio connected to this iPhone another way, e.g. a USB audio interface on the radio's line output.")
+            .font(.caption).foregroundStyle(ODTheme.muted)
+    }
+
+    // MARK: Pieces
+
+    private var drivesDownlink: Bool { rig.config.twoRadios ? index == 0 : slot.role != .uplink }
+    private var drivesUplink: Bool { rig.config.twoRadios ? index == 1 : slot.role != .downlink }
+
+    private var rxAntennas: [String] {
+        let live = rig.flexInfo[index]?.rxAntennas ?? []
+        return live.isEmpty ? Self.defaultRxAntennas : live
+    }
+    private var txAntennas: [String] {
+        let live = rig.flexInfo[index]?.txAntennas ?? []
+        return live.isEmpty ? Self.defaultTxAntennas : live
+    }
+
+    @ViewBuilder private var discoveredRadios: some View {
+        ForEach(discovery.radios) { radio in
+            Button {
+                rig.config.slots[index].host = radio.ip
+                rig.config.slots[index].port = radio.port
+            } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(radio.title)
+                        let detail = [radio.version.isEmpty ? nil : "SmartSDR \(radio.version)",
+                                      radio.status.isEmpty ? nil : radio.status,
+                                      radio.guiClients.isEmpty ? nil : "in use by \(radio.guiClients.joined(separator: ", "))"]
+                            .compactMap { $0 }.joined(separator: " · ")
+                        if !detail.isEmpty { Text(detail).font(.caption).foregroundStyle(ODTheme.muted) }
+                    }
+                    Spacer()
+                    if slot.host == radio.ip { Image(systemName: "checkmark").foregroundStyle(ODTheme.accent) }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        if discovery.radios.isEmpty {
+            Text(discovery.problem ?? (discovery.listening
+                 ? "Listening for FlexRadios on your network… If yours doesn't appear, type its IP address below (SmartSDR shows it in Radio Setup ▸ Network; your router lists it too). iOS may not pass the radio's discovery broadcast to OrbitDeck."
+                 : "Type the radio's IP address below."))
+                .font(.caption).foregroundStyle(ODTheme.muted)
+        }
+    }
+
+    @ViewBuilder private var statusRow: some View {
+        let status = rig.statuses.first { $0.id == index }
+        HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(status?.stateText ?? (rig.connected ? "Connected" : "Not connected"))
+                if rig.connected, let summary = rig.flexInfo[index]?.summary, !summary.isEmpty {
+                    Text(summary).font(.caption).foregroundStyle(ODTheme.muted)
+                } else if !rig.connected, !rig.connecting, !rig.errorText.isEmpty {
+                    Text(rig.errorText).font(.caption).foregroundStyle(ODTheme.warning)
+                }
+            }
+            Spacer()
+            Button(rig.connected || rig.connecting ? "Disconnect" : "Connect") {
+                if rig.connected || rig.connecting { rig.disconnect() } else { rig.persist(); rig.connect() }
+            }
+            .buttonStyle(.bordered)
+            .disabled(rig.disconnecting || (!rig.connected && !rig.connecting && slot.host.trimmingCharacters(in: .whitespaces).isEmpty))
+        }
+    }
+
+    private func slicePicker(_ title: String, _ key: WritableKeyPath<RigSlot, Int>) -> some View {
+        AdaptiveMenuRow(title) {
+            Picker(title, selection: bind(key)) {
+                Text("Automatic").tag(-1)
+                ForEach(Self.sliceChoices, id: \.self) { n in
+                    Text("Slice \(FlexProtocol.sliceLetter(n))").tag(n)
+                }
+            }
+            .pickerStyle(.menu).labelsHidden()
+        }
+    }
+
+    private func antennaPicker(_ title: String, _ key: WritableKeyPath<RigSlot, String>, options: [String]) -> some View {
+        let current = slot[keyPath: key]
+        let all = current.isEmpty || options.contains(current) ? options : options + [current]
+        return AdaptiveMenuRow(title) {
+            Picker(title, selection: bind(key)) {
+                Text("Leave as set").tag("")
+                ForEach(all, id: \.self) { Text($0).tag($0) }
+            }
+            .pickerStyle(.menu).labelsHidden()
+        }
+    }
+
+    private func bind<T>(_ key: WritableKeyPath<RigSlot, T>) -> Binding<T> {
+        Binding(get: { rig.config.slots[index][keyPath: key] },
+                set: { rig.config.slots[index][keyPath: key] = $0 })
     }
 }
 
@@ -933,30 +1127,44 @@ struct HomeRigControlCard: View {
                         Label(why, systemImage: "mic.slash.fill")
                             .font(.caption.weight(.semibold)).foregroundStyle(ODTheme.warning)
                     }
-                    MetricRow("Downlink", ODFormat.frequency(rig.downlinkDialHz), valueColor: ODTheme.good)
+                    if rig.moonTarget {
+                        Label("Radio tracking the Moon (EME) — Radio screen", systemImage: "moon.fill")
+                            .font(.caption.weight(.semibold)).foregroundStyle(ODTheme.accent)
+                    }
+                    MetricRow(rig.moonTarget ? "RX" : "Downlink", ODFormat.frequency(rig.downlinkDialHz), valueColor: ODTheme.good)
                     if rig.uplinkDialHz > 0 {
-                        MetricRow("Uplink", ODFormat.frequency(rig.uplinkDialHz), valueColor: ODTheme.warning)
+                        MetricRow(rig.moonTarget ? "TX" : "Uplink", ODFormat.frequency(rig.uplinkDialHz), valueColor: ODTheme.warning)
                     }
-                    HStack(spacing: 8) {
-                        tuneModeMenu
-                        Spacer()
-                        if let beacon = rig.beaconTransponder(for: satellite), selectTransponder != nil, !rig.tuningOtherSatellite {
-                            Button {
-                                selectTransponder?(beacon.id)
-                            } label: {
-                                Label("Beacon", systemImage: "dot.radiowaves.right")
-                            }
-                            .buttonStyle(.bordered).controlSize(.small)
-                            .disabled(selectedTransponderID == beacon.id)
-                            .accessibilityHint("Tunes the satellite's beacon or telemetry downlink")
+                    if rig.moonTarget {
+                        Button {
+                            rig.moonTarget = false
+                        } label: {
+                            Label("Back to \(satellite.name)", systemImage: "arrow.uturn.backward")
                         }
-                    }
-                    if rig.tiltTuning || rig.trackedSatellite.flatMap({ rig.transponder(for: $0) })?.isLinear == true {
-                        Toggle("Tilt to tune passband", isOn: $rig.tiltTuning)
-                    }
-                    if rig.tiltTuning {
-                        Text("Roll the phone left or right to move through the passband — the further you tilt, the faster it moves. Hold it level to stop.")
-                            .font(.caption2).foregroundStyle(ODTheme.muted)
+                        .buttonStyle(.bordered).controlSize(.small)
+                    } else {
+                        HStack(spacing: 8) {
+                            tuneModeMenu
+                            Spacer()
+                            if let beacon = rig.beaconTransponder(for: satellite), selectTransponder != nil, !rig.tuningOtherSatellite {
+                                Button {
+                                    selectTransponder?(beacon.id)
+                                } label: {
+                                    Label("Beacon", systemImage: "dot.radiowaves.right")
+                                }
+                                .buttonStyle(.bordered).controlSize(.small)
+                                .disabled(selectedTransponderID == beacon.id)
+                                .accessibilityHint("Tunes the satellite's beacon or telemetry downlink")
+                            }
+                        }
+                        isoFallbackNote
+                        if rig.tiltTuning || rig.trackedSatellite.flatMap({ rig.transponder(for: $0) })?.isLinear == true {
+                            Toggle("Tilt to tune passband", isOn: $rig.tiltTuning)
+                        }
+                        if rig.tiltTuning {
+                            Text("Roll the phone left or right to move through the passband — the further you tilt, the faster it moves. Hold it level to stop.")
+                                .font(.caption2).foregroundStyle(ODTheme.muted)
+                        }
                     }
                     Toggle("Track Doppler", isOn: Binding(
                         get: { rig.config.tuning.trackDoppler },
@@ -1017,21 +1225,34 @@ struct HomeRigControlCard: View {
     }
 
     /// Live tune-mode selector, shown compactly as its current mode.
+    /// The ISO choice is offered only with the RX isofrequency option on; with it off, a
+    /// saved ISO choice shows (and runs) as Uplink only but stays saved.
     private var tuneModeMenu: some View {
-        Menu {
+        let shown = rig.config.tuning.effectiveTuneMode
+        return Menu {
             Picker("Tune mode", selection: Binding(
-                get: { rig.config.tuning.tuneMode },
+                get: { rig.config.tuning.effectiveTuneMode },
                 set: { rig.config.tuning.tuneMode = $0; rig.persist() }
             )) {
-                ForEach(CATTuneMode.allCases) { Text($0.label).tag($0) }
+                ForEach(CATTuneMode.allCases.filter { $0 != .isoRX || rig.config.tuning.isoDoppler }) {
+                    Text($0.label).tag($0)
+                }
             }
         } label: {
-            Label("Tune: \(rig.config.tuning.tuneMode.shortLabel)", systemImage: "slider.horizontal.3")
+            Label("Tune: \(shown.shortLabel)", systemImage: "slider.horizontal.3")
                 .font(.caption.weight(.semibold))
         }
         .buttonStyle(.bordered).controlSize(.small)
-        .tint(rig.config.tuning.tuneMode == .full ? ODTheme.accent : ODTheme.warning)
-        .accessibilityLabel("Tune mode: \(rig.config.tuning.tuneMode.label)")
+        .tint(shown == .full ? ODTheme.accent : ODTheme.warning)
+        .accessibilityLabel("Tune mode: \(shown.label)")
+    }
+
+    /// ISO chosen, but this transponder can't run it.
+    @ViewBuilder private var isoFallbackNote: some View {
+        if rig.config.tuning.effectiveTuneMode == .isoRX, !rig.isoActive {
+            Text("RX isofrequency needs a linear SSB/CW transponder: running as Uplink only here.")
+                .font(.caption2).foregroundStyle(ODTheme.muted)
+        }
     }
 
     private var statusTitle: String {
@@ -1197,6 +1418,129 @@ struct HamlibServerStatusRows: View {
                 Text(verbatim: lastCommand).font(.caption.monospaced()).lineLimit(1).truncationMode(.tail)
             }
         }
+    }
+}
+
+// MARK: - Moon (EME)
+
+/// Radio screen: point the radio (and optionally the rotator) at the Moon for EME, with
+/// own-echo Doppler on the band frequency entered here.
+struct MoonRadioCard: View {
+    @EnvironmentObject private var store: OrbitStore
+    @EnvironmentObject private var rig: RigController
+    @EnvironmentObject private var rotator: RotatorController
+    @State private var entry = ""
+    @FocusState private var entryFocused: Bool
+
+    var body: some View {
+        SectionCard("Moon (EME)") {
+            Toggle(isOn: Binding(get: { rig.moonTarget }, set: { on in
+                rig.moonTarget = on
+                // Leaving the Moon takes a rotator we sent there back to the satellite.
+                if !on, rotator.target == .moon { rotator.setTarget(kind: .satellite) }
+            })) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Track Moon").font(.subheadline)
+                    Text("The radio follows your own echo's Doppler instead of a satellite.")
+                        .font(.caption2).foregroundStyle(ODTheme.muted)
+                }
+            }
+            .toggleStyle(.switch)
+            if rotator.config.isConfigured {
+                Toggle("Point the rotator at the Moon too", isOn: Binding(
+                    get: { rotator.target == .moon },
+                    set: { rotator.setTarget(kind: $0 ? .moon : .satellite) }))
+                    .toggleStyle(.switch)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Band frequency (MHz)").font(.caption).foregroundStyle(ODTheme.muted)
+                TextField("e.g. 144.120", text: $entry)
+                    .keyboardType(.decimalPad)
+                    .font(.body.monospacedDigit())
+                    .textFieldStyle(.odField)
+                    .focused($entryFocused)
+                    .onSubmit(commitEntry)
+                    .onChange(of: entryFocused) { _, focused in if !focused { commitEntry() } }
+                    .toolbar {
+                        ToolbarItemGroup(placement: .keyboard) {
+                            Spacer()
+                            Button("Done") { entryFocused = false }
+                        }
+                    }
+                HStack(spacing: 6) {
+                    ForEach(MoonEME.bandPresets, id: \.hz) { preset in
+                        Button(preset.label) { setFrequency(preset.hz) }
+                            .buttonStyle(.bordered).controlSize(.small)
+                            .tint(rig.config.tuning.emeFrequencyHz == preset.hz ? ODTheme.accent : ODTheme.muted)
+                    }
+                }
+                if !entry.isEmpty, parsedEntry == nil {
+                    Text("Enter the frequency in MHz (144.120).").font(.caption2).foregroundStyle(ODTheme.warning)
+                }
+            }
+            Picker("Doppler", selection: Binding(get: { rig.config.tuning.emeDoppler },
+                                                 set: { rig.config.tuning.emeDoppler = $0; rig.persist() })) {
+                ForEach(EMEDopplerMode.allCases) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            Picker("Mode", selection: Binding(get: { rig.config.tuning.emeMode },
+                                              set: { rig.config.tuning.emeMode = $0; rig.persist() })) {
+                Text("CW").tag(RigMode.cw)
+                Text("USB").tag(RigMode.usb)
+            }
+            .pickerStyle(.segmented)
+            Text(rig.config.tuning.emeDoppler == .ownEcho
+                 ? "Own echo: TX stays on the entered frequency and RX moves with the two-way Doppler, so you hear your echoes."
+                 : "Fixed RX: RX stays on the entered frequency and TX is pre-corrected so your echoes land on it.")
+                .font(.caption2).foregroundStyle(ODTheme.muted)
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                live(at: context.date)
+            }
+            if rig.moonTarget, !rig.connected {
+                Text("Connect the radio (CAT) to tune it.").font(.caption2).foregroundStyle(ODTheme.muted)
+            }
+        }
+        .onAppear { entry = mhz(rig.config.tuning.emeFrequencyHz) }
+    }
+
+    @ViewBuilder private func live(at date: Date) -> some View {
+        let site = store.preferences.observer
+        let f = rig.config.tuning.emeFrequencyHz
+        let look = RotatorController.bodyLook(sun: false, site: site, at: date)
+        let rr = MoonEME.rangeRateKmS(site: site, at: date)
+        let dials = MoonEME.dials(frequencyHz: f, rangeRateKmS: rr, mode: rig.config.tuning.emeDoppler)
+        let snapshot = FeatureEngine.emeSnapshot(site: site, frequencyMHz: Double(f) / 1_000_000, at: date)
+        MetricRow("Moon az / el", String(format: "%.1f° / %.1f°", look.az, look.el),
+                  valueColor: look.el >= 0 ? ODTheme.good : ODTheme.muted)
+        MetricRow("Range rate", String(format: "%+.1f m/s", rr * 1000))
+        MetricRow("Echo Doppler", String(format: "%+.0f Hz", MoonEME.echoDopplerHz(frequencyHz: Double(f), rangeRateKmS: rr)))
+        MetricRow("RX (tune)", ODFormat.frequency(dials.rx), valueColor: ODTheme.good)
+        MetricRow("TX (tune)", ODFormat.frequency(dials.tx), valueColor: ODTheme.warning)
+        MetricRow("Path loss (est.)", String(format: "%.1f dB", snapshot.pathLossDb))
+        if look.el < 0 {
+            Text("The Moon is below the horizon.").font(.caption2).foregroundStyle(ODTheme.muted)
+        }
+    }
+
+    private func setFrequency(_ hz: Int64) {
+        rig.config.tuning.emeFrequencyHz = hz
+        rig.persist()
+        entry = mhz(hz)
+    }
+
+    private func mhz(_ hz: Int64) -> String { String(format: "%.6f", Double(hz) / 1_000_000) }
+
+    /// The typed frequency in Hz (MHz with a decimal point, or a whole MHz number); nil
+    /// while it isn't a usable amateur VHF+ frequency.
+    private var parsedEntry: Int64? {
+        let text = entry.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces)
+        guard let v = Double(text), v >= 1, v < 300_000 else { return nil }
+        return Int64((v * 1_000_000).rounded())
+    }
+
+    private func commitEntry() {
+        if let hz = parsedEntry, hz != rig.config.tuning.emeFrequencyHz { setFrequency(hz) }
+        entry = mhz(rig.config.tuning.emeFrequencyHz)
     }
 }
 

@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Moon &amp; EME — OrbitDeck for iOS</title>
+    <meta name="description" content="The Moon in OrbitDeck for iOS: Moon rise and set in Next Passes, a Moon detail sheet, the Moon on the ground-track map, and EME Doppler for the radio (Track Moon) with own-echo or fixed-RX tuning and optional rotator pointing.">
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <header class="site-header">
+        <nav class="nav">
+            <a class="brand" href="index.html"><span class="dot"></span>OrbitDeck</a>
+            <a class="navlink" href="index.html">Home</a>
+            <a class="navlink" href="documentation.html" aria-current="page">Documentation</a>
+            <a class="navlink" href="tinybasic.html">Tiny BASIC</a>
+            <a class="navlink" href="catcontrol.html">Rig Control</a>
+            <a class="navlink" href="rotator.html">Rotator</a>
+            <a class="navlink" href="logging.html">Logging</a>
+            <a class="navlink" href="digitalmodes.html">Digital Modes</a>
+            <a class="navlink" href="source.html">Source</a>
+            <a class="navlink" href="privacy.html">Privacy</a>
+        </nav>
+    </header>
+
+    <section class="container">
+        <p><a href="documentation.html">&larr; Documentation</a></p>
+        <h1>Moon &amp; EME</h1>
+        <p class="section-intro">New in 1.2: the Moon is a first-class target. Next Passes can list its rise and set, the ground-track map can show where it's overhead, and the radio (and rotator) can track it for Earth–Moon–Earth (EME) contacts, with the echo Doppler worked out for your station.</p>
+
+        <div class="doc">
+            <aside class="toc">
+                <h4>Contents</h4>
+                <a href="#passes">Moon rise &amp; set in Next Passes</a>
+                <a href="#detail">The Moon detail sheet</a>
+                <a href="#map">The Moon on the ground track</a>
+                <a href="#eme">Track Moon (EME) on the Radio screen</a>
+                <a href="#doppler">Own echo or fixed RX</a>
+                <a href="#rotator">Pointing the rotator</a>
+                <a href="#notes">Notes</a>
+            </aside>
+
+            <div class="doc-body">
+                <h2 id="passes">Moon rise &amp; set in Next Passes</h2>
+                <p>Turn on <strong>Show Moon rise and set</strong> at the top of <strong>Next Passes</strong>. A <strong>Moon · next 10 days</strong> section lists each window when the Moon is above the list's minimum elevation: <strong>Moonrise</strong>, the peak elevation and time, and when it sets. A window already in progress is shown as such, and short windows are listed too. The choice is remembered.</p>
+                <p>Moon windows are for planning only: they're kept out of pass alarms, hams.at, the Live Activity and the Apple Watch.</p>
+
+                <h2 id="detail">The Moon detail sheet</h2>
+                <p>Tap a Moon row for its detail sheet:</p>
+                <ul>
+                    <li>A <strong>sky track</strong> of the window.</li>
+                    <li><strong>Moon now</strong>: azimuth, elevation, phase (with the percentage lit) and distance.</li>
+                    <li><strong>Moon window</strong>: rise (or <em>Rose</em> for a window in progress), peak and set times, time above the minimum elevation, maximum elevation, rise and set azimuths, and the next rise and set.</li>
+                </ul>
+
+                <h2 id="map">The Moon on the ground track</h2>
+                <p>On <strong>Ground Track</strong>, tap the <strong>Moon</strong> button at the top left to show the sub-lunar point (where the Moon is overhead) and a dashed ring around everywhere that sees the Moon above your minimum elevation. Two stations inside the ring at the same time share the Moon for EME.</p>
+
+                <h2 id="eme">Track Moon (EME) on the Radio screen</h2>
+                <p>With a radio set up in rig control, the Radio screen has a <strong>Moon (EME)</strong> card:</p>
+                <ul>
+                    <li><strong>Track Moon</strong>: the radio follows the Moon's echo Doppler instead of a satellite. The Home rig card shows <em>Radio tracking the Moon (EME) — Radio screen</em>, its dials read <strong>RX</strong> and <strong>TX</strong>, and <strong>Back to &lt;satellite&gt;</strong> returns to normal tracking.</li>
+                    <li><strong>Band frequency (MHz)</strong>: the frequency you work, typed (e.g. 144.120) or from the presets 144.120, 432.050 and 1296.050.</li>
+                    <li><strong>Doppler</strong>: <strong>Own echo</strong> or <strong>Fixed RX</strong> (see <a href="#doppler">below</a>).</li>
+                    <li><strong>Mode</strong>: <strong>CW</strong> or <strong>USB</strong>, on both legs.</li>
+                    <li>Live readouts: <strong>Moon az / el</strong>, <strong>Range rate</strong>, <strong>Echo Doppler</strong>, <strong>RX (tune)</strong>, <strong>TX (tune)</strong> and <strong>Path loss (est.)</strong>. When the Moon is down, the card says so.</li>
+                </ul>
+                <p>Connect the radio (CAT) to tune it; without a connection the card still shows the numbers to tune by hand. The Doppler comes from the Moon's range rate as seen from your station, so it's right for your location rather than the Earth's center.</p>
+
+                <h2 id="doppler">Own echo or fixed RX</h2>
+                <table>
+                    <thead><tr><th>Doppler</th><th>TX</th><th>RX</th><th>Use it to</th></tr></thead>
+                    <tbody>
+                        <tr><td><strong>Own echo</strong></td><td>Stays on the entered frequency</td><td>Moves with the two-way Doppler</td><td>Hear your own echoes, and call on a fixed frequency.</td></tr>
+                        <tr><td><strong>Fixed RX</strong></td><td>Pre-corrected</td><td>Stays on the entered frequency</td><td>Listen on a fixed frequency (a sked or a calling frequency) while your echoes still land on it.</td></tr>
+                    </tbody>
+                </table>
+
+                <h2 id="rotator">Pointing the rotator</h2>
+                <p>With a rotator set up, <strong>Point the rotator at the Moon too</strong> on the same card sets the rotator's target to the Moon (with parallax correction), and turning <strong>Track Moon</strong> off takes a rotator sent there back to the satellite. You can also choose the <strong>Moon</strong> target directly on the rotator card; see <a href="rotator.html#targets">Rotator targets</a>.</p>
+
+                <h2 id="notes">Notes</h2>
+                <ul>
+                    <li>EME needs real power and antenna gain. The path loss shown is an estimate for planning.</li>
+                    <li>EME tracking hasn't been verified on the air yet. Check the first contacts against your echoes.</li>
+                    <li>The Moon's position, phase and rise/set also appear on the Sky Map and in the astronomy tools (see the <a href="documentation.html">documentation</a>).</li>
+                </ul>
+            </div>
+        </div>
+    </section>
+
+    <footer class="site-footer">
+        <div class="container">
+            <span>&copy; 2026 Paul Stoetzer, N8HM</span>
+            <span>
+                <a href="index.html">Home</a> &nbsp;·&nbsp;
+                <a href="documentation.html">Documentation</a> &nbsp;·&nbsp;
+                <a href="https://www.amsat.org" rel="noopener">Support AMSAT</a>
+            </span>
+        </div>
+    </footer>
+</body>
+</html>

@@ -1443,3 +1443,1160 @@ struct StreamingDemod {
         return out
     }
 }
+
+// ===========================================================================
+//  SSDV — Slow Scan Digital Video picture receive (packetized JPEG)
+//
+//  Implemented from the public SSDV packet format description (UKHAS wiki "SSDV")
+//  and the JPEG standard (ITU-T T.81); no code was taken from the reference SSDV
+//  implementation. Every packet is 256 bytes:
+//
+//    0      sync 0x55 (some downlinks omit it: 255 bytes)
+//    1      type: 0x66 normal (Reed-Solomon FEC), 0x67 no FEC
+//    2–5    callsign, base 40, big-endian
+//    6      image ID
+//    7–8    packet ID, big-endian
+//    9, 10  width, height in 16-pixel units
+//    11     flags 00qqqexx: qqq = quality level XOR 4, e = last packet (EOI),
+//           xx = luma sampling (0 = 2×2, 1 = 1×2, 2 = 2×1, 3 = 1×1, H×V)
+//    12     offset of the first MCU that starts in this packet (0xFF = none)
+//    13–14  index of that MCU (0xFFFF = none)
+//    15…    payload: 205 bytes (FEC) or 237 bytes (no FEC)
+//    then   CRC-32 of byte 1 through the end of the payload, big-endian
+//    then   32 Reed-Solomon parity bytes (FEC only) over bytes 1–223
+//
+//  The payload is baseline JPEG entropy-coded data with the standard (Annex K)
+//  Huffman tables and no 0xFF byte stuffing. The first MCU that starts in a packet
+//  is byte aligned at the MCU offset and codes its DC coefficients absolutely
+//  (prediction restarts at 0); following MCUs are differential as usual, and the
+//  bits of an MCU that doesn't fit carry on into the next packet. To rebuild a
+//  JPEG the receiver decodes each run of MCUs to coefficients, fills MCUs it never
+//  received with zero coefficients (mid gray), and re-encodes the whole picture
+//  with one continuous DC prediction under standard headers.
+// ===========================================================================
+
+/// One parsed, CRC-checked SSDV packet.
+struct SSDVPacket: Equatable, Sendable {
+    var fec: Bool
+    var callsign: String
+    var imageID: UInt8
+    var packetID: UInt16
+    /// Width and height in pixels (the header carries them in 16-pixel units).
+    var width: Int
+    var height: Int
+    /// Quality level 0…7 (4 = the default).
+    var quality: Int
+    var eoi: Bool
+    /// Luma sampling mode 0…3 (see `SSDV.sampling`).
+    var sampling: Int
+    var mcuOffset: Int
+    var mcuIndex: Int
+    var payload: [UInt8]
+    /// Bytes the Reed-Solomon decoder corrected (0 when the CRC passed as received).
+    var repairedBytes = 0
+
+    /// True if an MCU starts in this packet.
+    var hasMCUStart: Bool { mcuOffset != 0xFF && mcuIndex != 0xFFFF && mcuOffset < payload.count }
+}
+
+enum SSDV {
+    static let packetSize = 256
+    static let sync: UInt8 = 0x55
+    static let typeFEC: UInt8 = 0x66
+    static let typeNoFEC: UInt8 = 0x67
+    static let headerSize = 15
+    nonisolated static func payloadSize(fec: Bool) -> Int { fec ? 205 : 237 }
+
+    /// Luma sampling factors (H, V) for a mode; chroma is always one block each.
+    nonisolated static func sampling(_ mode: Int) -> (h: Int, v: Int) {
+        switch mode & 3 {
+        case 0: return (2, 2)
+        case 1: return (1, 2)
+        case 2: return (2, 1)
+        default: return (1, 1)
+        }
+    }
+
+    // MARK: Callsign (base 40)
+
+    /// Base-40 callsign: '0'–'9' → 1–10, 'A'–'Z' → 14–39, anything else 0; the first
+    /// character is the least significant digit. Up to 6 characters.
+    nonisolated static func encodeCallsign(_ call: String) -> UInt32 {
+        var x: UInt32 = 0
+        for c in Array(call.uppercased().unicodeScalars.prefix(6)).reversed() {
+            x &*= 40
+            switch c.value {
+            case 0x41...0x5A: x &+= c.value - 0x41 + 14
+            case 0x30...0x39: x &+= c.value - 0x30 + 1
+            default: break
+            }
+        }
+        return x
+    }
+
+    /// Decode a base-40 callsign; nil for codes beyond six characters (40^6).
+    nonisolated static func decodeCallsign(_ code: UInt32) -> String? {
+        guard code < 0xF424_0000 else { return nil }
+        var x = code, out = ""
+        while x > 0 {
+            let s = x % 40
+            x /= 40
+            switch s {
+            case 1...10: out.unicodeScalars.append(UnicodeScalar(UInt8(0x30 + s - 1)))
+            case 14...39: out.unicodeScalars.append(UnicodeScalar(UInt8(0x41 + s - 14)))
+            default: out += "-"
+            }
+        }
+        return out
+    }
+
+    // MARK: CRC-32
+
+    private static let crcTable: [UInt32] = (0..<256).map { n -> UInt32 in
+        var c = UInt32(n)
+        for _ in 0..<8 { c = c & 1 != 0 ? 0xEDB8_8320 ^ (c >> 1) : c >> 1 }
+        return c
+    }
+
+    /// CRC-32 (IEEE 802.3, reflected, init/xorout 0xFFFFFFFF). "123456789" → 0xCBF43926.
+    nonisolated static func crc32<S: Sequence>(_ bytes: S) -> UInt32 where S.Element == UInt8 {
+        var c: UInt32 = 0xFFFF_FFFF
+        for b in bytes { c = crcTable[Int((c ^ UInt32(b)) & 0xFF)] ^ (c >> 8) }
+        return c ^ 0xFFFF_FFFF
+    }
+
+    private nonisolated static func be32(_ b: [UInt8], _ i: Int) -> UInt32 {
+        UInt32(b[i]) << 24 | UInt32(b[i + 1]) << 16 | UInt32(b[i + 2]) << 8 | UInt32(b[i + 3])
+    }
+
+    // MARK: Packet parse / build
+
+    /// Parse one 256-byte packet (the sync byte may be wrong; it isn't covered by the
+    /// CRC or the FEC). Repairs it with the Reed-Solomon parity if the CRC fails.
+    nonisolated static func parse(_ raw: [UInt8]) -> SSDVPacket? {
+        guard raw.count == packetSize else { return nil }
+        var b = raw
+        b[0] = sync
+        if let p = header(b, repaired: 0) { return p }
+        // CRC failed (or the type byte is damaged): try the FEC.
+        var block = Array(b[1...])
+        guard let fixed = SSDVReedSolomon.decode(&block), fixed > 0 else { return nil }
+        b.replaceSubrange(1..., with: block)
+        guard b[1] == typeFEC else { return nil }
+        return header(b, repaired: fixed)
+    }
+
+    /// The header fields of a 256-byte packet whose CRC checks; nil otherwise.
+    private nonisolated static func header(_ b: [UInt8], repaired: Int) -> SSDVPacket? {
+        guard b.count == packetSize else { return nil }
+        let fec: Bool
+        switch b[1] {
+        case typeFEC: fec = true
+        case typeNoFEC: fec = false
+        default: return nil
+        }
+        let crcAt = headerSize + payloadSize(fec: fec)
+        guard crc32(b[1..<crcAt]) == be32(b, crcAt) else { return nil }
+        guard let call = decodeCallsign(be32(b, 2)), b[9] > 0, b[10] > 0, b[11] & 0xC0 == 0 else { return nil }
+        let flags = b[11]
+        return SSDVPacket(fec: fec, callsign: call, imageID: b[6],
+                          packetID: UInt16(b[7]) << 8 | UInt16(b[8]),
+                          width: Int(b[9]) * 16, height: Int(b[10]) * 16,
+                          quality: Int((flags >> 3) & 7) ^ 4, eoi: flags & 0x04 != 0,
+                          sampling: Int(flags & 3), mcuOffset: Int(b[12]),
+                          mcuIndex: Int(b[13]) << 8 | Int(b[14]),
+                          payload: Array(b[headerSize..<crcAt]), repairedBytes: repaired)
+    }
+
+    /// Serialize a packet (with its CRC and, for FEC packets, the Reed-Solomon parity).
+    nonisolated static func build(_ p: SSDVPacket) -> [UInt8] {
+        let size = payloadSize(fec: p.fec)
+        var b: [UInt8] = [sync, p.fec ? typeFEC : typeNoFEC]
+        let call = encodeCallsign(p.callsign)
+        b += [UInt8(call >> 24), UInt8((call >> 16) & 0xFF), UInt8((call >> 8) & 0xFF), UInt8(call & 0xFF)]
+        b.append(p.imageID)
+        b += [UInt8(p.packetID >> 8), UInt8(p.packetID & 0xFF)]
+        b += [UInt8(p.width / 16), UInt8(p.height / 16)]
+        b.append(UInt8(((p.quality ^ 4) & 7) << 3) | (p.eoi ? 0x04 : 0) | UInt8(p.sampling & 3))
+        b.append(UInt8(p.mcuOffset & 0xFF))
+        b += [UInt8((p.mcuIndex >> 8) & 0xFF), UInt8(p.mcuIndex & 0xFF)]
+        var payload = Array(p.payload.prefix(size))
+        if payload.count < size { payload += [UInt8](repeating: 0xFF, count: size - payload.count) }
+        b += payload
+        let crc = crc32(b[1...])
+        b += [UInt8(crc >> 24), UInt8((crc >> 16) & 0xFF), UInt8((crc >> 8) & 0xFF), UInt8(crc & 0xFF)]
+        if p.fec { b += SSDVReedSolomon.encode(Array(b[1...])) }
+        return b
+    }
+
+    /// Find an SSDV packet in a received frame's info field: a 256-byte packet with
+    /// its sync byte or a 255-byte packet without it, possibly after a short header
+    /// of the satellite's own. Runs the cheap CRC check on every candidate position
+    /// before spending the Reed-Solomon decoder on the likeliest few.
+    nonisolated static func packet(inFrame info: [UInt8]) -> SSDVPacket? {
+        let n = info.count
+        guard n >= packetSize - 1 else { return nil }
+        func candidate(_ start: Int, _ withSync: Bool) -> [UInt8]? {
+            if withSync {
+                guard start >= 0, start + packetSize <= n else { return nil }
+                return Array(info[start..<(start + packetSize)])
+            }
+            guard start >= 0, start + packetSize - 1 <= n else { return nil }
+            return [sync] + info[start..<(start + packetSize - 1)]
+        }
+        var starts: [(Int, Bool)] = []
+        for i in 0..<n where info[i] == typeFEC || info[i] == typeNoFEC {
+            if i > 0, info[i - 1] == sync { starts.append((i - 1, true)) }
+            starts.append((i, false))
+        }
+        // The whole frame and its tail, for a packet whose header was damaged in transit.
+        let likely = [(0, true), (0, false), (n - packetSize, true), (n - packetSize + 1, false)]
+        for (start, withSync) in starts + likely {
+            if var c = candidate(start, withSync) {
+                c[0] = sync
+                if let p = header(c, repaired: 0) { return p }
+            }
+        }
+        for (start, withSync) in (likely + starts).prefix(8) {
+            if let c = candidate(start, withSync), let p = parse(c) { return p }
+        }
+        return nil
+    }
+
+    // MARK: JPEG tables
+
+    /// Zigzag index → natural (row-major) index.
+    static let zigzag: [Int] = [
+        0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5,
+        12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28,
+        35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51,
+        58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63]
+
+    /// T.81 Annex K.1 quantization tables (natural order).
+    static let lumaQuant: [Int] = [
+        16, 11, 10, 16, 24, 40, 51, 61, 12, 12, 14, 19, 26, 58, 60, 55,
+        14, 13, 16, 24, 40, 57, 69, 56, 14, 17, 22, 29, 51, 87, 80, 62,
+        18, 22, 37, 56, 68, 109, 103, 77, 24, 35, 55, 64, 81, 104, 113, 92,
+        49, 64, 78, 87, 103, 121, 120, 101, 72, 92, 95, 98, 112, 100, 103, 99]
+    static let chromaQuant: [Int] = [
+        17, 18, 24, 47, 99, 99, 99, 99, 18, 21, 26, 66, 99, 99, 99, 99,
+        24, 26, 56, 99, 99, 99, 99, 99, 47, 66, 99, 99, 99, 99, 99, 99]
+        + [Int](repeating: 99, count: 32)
+
+    /// JPEG quality (IJG scale) used for each SSDV quality level 0…7.
+    static let qualityLevels = [13, 18, 29, 43, 50, 71, 86, 100]
+
+    /// The luma and chroma quantization tables for a quality level, in zigzag order.
+    nonisolated static func quantTables(quality level: Int) -> (luma: [Int], chroma: [Int]) {
+        let q = qualityLevels[max(0, min(7, level))]
+        let scale = q < 50 ? 5000 / q : 200 - 2 * q
+        func scaled(_ t: [Int]) -> [Int] { zigzag.map { max(1, min(255, (t[$0] * scale + 50) / 100)) } }
+        return (scaled(lumaQuant), scaled(chromaQuant))
+    }
+
+    /// T.81 Annex K.3 Huffman tables: DC luma, DC chroma, AC luma, AC chroma.
+    static let dcLuma = SSDVHuffman(bits: [0, 1, 5, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0], values: Array(0...11))
+    static let dcChroma = SSDVHuffman(bits: [0, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0], values: Array(0...11))
+    static let acLuma = SSDVHuffman(bits: [0, 2, 1, 3, 3, 2, 4, 3, 5, 5, 4, 4, 0, 0, 1, 0x7D], values: [
+        0x01, 0x02, 0x03, 0x00, 0x04, 0x11, 0x05, 0x12, 0x21, 0x31, 0x41, 0x06, 0x13, 0x51, 0x61, 0x07,
+        0x22, 0x71, 0x14, 0x32, 0x81, 0x91, 0xA1, 0x08, 0x23, 0x42, 0xB1, 0xC1, 0x15, 0x52, 0xD1, 0xF0,
+        0x24, 0x33, 0x62, 0x72, 0x82, 0x09, 0x0A, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x25, 0x26, 0x27, 0x28,
+        0x29, 0x2A, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3A, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49,
+        0x4A, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5A, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69,
+        0x6A, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7A, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89,
+        0x8A, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9A, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7,
+        0xA8, 0xA9, 0xAA, 0xB2, 0xB3, 0xB4, 0xB5, 0xB6, 0xB7, 0xB8, 0xB9, 0xBA, 0xC2, 0xC3, 0xC4, 0xC5,
+        0xC6, 0xC7, 0xC8, 0xC9, 0xCA, 0xD2, 0xD3, 0xD4, 0xD5, 0xD6, 0xD7, 0xD8, 0xD9, 0xDA, 0xE1, 0xE2,
+        0xE3, 0xE4, 0xE5, 0xE6, 0xE7, 0xE8, 0xE9, 0xEA, 0xF1, 0xF2, 0xF3, 0xF4, 0xF5, 0xF6, 0xF7, 0xF8,
+        0xF9, 0xFA])
+    static let acChroma = SSDVHuffman(bits: [0, 2, 1, 2, 4, 4, 3, 4, 7, 5, 4, 4, 0, 1, 2, 0x77], values: [
+        0x00, 0x01, 0x02, 0x03, 0x11, 0x04, 0x05, 0x21, 0x31, 0x06, 0x12, 0x41, 0x51, 0x07, 0x61, 0x71,
+        0x13, 0x22, 0x32, 0x81, 0x08, 0x14, 0x42, 0x91, 0xA1, 0xB1, 0xC1, 0x09, 0x23, 0x33, 0x52, 0xF0,
+        0x15, 0x62, 0x72, 0xD1, 0x0A, 0x16, 0x24, 0x34, 0xE1, 0x25, 0xF1, 0x17, 0x18, 0x19, 0x1A, 0x26,
+        0x27, 0x28, 0x29, 0x2A, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3A, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48,
+        0x49, 0x4A, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5A, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68,
+        0x69, 0x6A, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7A, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87,
+        0x88, 0x89, 0x8A, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9A, 0xA2, 0xA3, 0xA4, 0xA5,
+        0xA6, 0xA7, 0xA8, 0xA9, 0xAA, 0xB2, 0xB3, 0xB4, 0xB5, 0xB6, 0xB7, 0xB8, 0xB9, 0xBA, 0xC2, 0xC3,
+        0xC4, 0xC5, 0xC6, 0xC7, 0xC8, 0xC9, 0xCA, 0xD2, 0xD3, 0xD4, 0xD5, 0xD6, 0xD7, 0xD8, 0xD9, 0xDA,
+        0xE2, 0xE3, 0xE4, 0xE5, 0xE6, 0xE7, 0xE8, 0xE9, 0xEA, 0xF2, 0xF3, 0xF4, 0xF5, 0xF6, 0xF7, 0xF8,
+        0xF9, 0xFA])
+
+    // MARK: Block coding
+
+    /// Decode one 8×8 block (zigzag order) into `out[base..<base+64]`; `pred` is the
+    /// component's DC prediction (updated).
+    nonisolated static func decodeBlock(_ r: inout SSDVBitReader, dc: SSDVHuffman, ac: SSDVHuffman,
+                                        pred: inout Int, into out: inout [Int16], at base: Int) throws {
+        let s = try dc.decode(&r)
+        guard s <= 11 else { throw SSDVError.badData }
+        let diff = s == 0 ? 0 : extend(try r.bits(s), s)
+        pred += diff
+        out[base] = Int16(clamping: pred)
+        var k = 1
+        while k < 64 {
+            let rs = try ac.decode(&r)
+            let run = rs >> 4, size = rs & 15
+            if size == 0 {
+                if run == 15 { k += 16; continue }
+                break
+            }
+            k += run
+            guard k < 64, size <= 10 else { throw SSDVError.badData }
+            out[base + k] = Int16(clamping: extend(try r.bits(size), size))
+            k += 1
+        }
+        guard k <= 64 else { throw SSDVError.badData }
+    }
+
+    @inline(__always) nonisolated static func extend(_ v: Int, _ s: Int) -> Int {
+        v < 1 << (s - 1) ? v - (1 << s) + 1 : v
+    }
+
+    /// Encode one block (zigzag order) from `coef[base..<base+64]`.
+    nonisolated static func encodeBlock(_ w: inout SSDVBitWriter, dc: SSDVHuffman, ac: SSDVHuffman,
+                                        pred: inout Int, _ coef: [Int16], at base: Int) {
+        let value = max(-1024, min(1023, Int(coef[base])))
+        let diff = value - pred
+        pred = value
+        let s = bitLength(diff)
+        dc.encode(s, &w)
+        if s > 0 { w.put(diff < 0 ? diff + (1 << s) - 1 : diff, s) }
+        var run = 0
+        for k in 1..<64 {
+            let c = max(-1023, min(1023, Int(coef[base + k])))
+            if c == 0 { run += 1; continue }
+            while run > 15 { ac.encode(0xF0, &w); run -= 16 }
+            let size = bitLength(c)
+            ac.encode(run << 4 | size, &w)
+            w.put(c < 0 ? c + (1 << size) - 1 : c, size)
+            run = 0
+        }
+        if run > 0 { ac.encode(0x00, &w) }
+    }
+
+    @inline(__always) nonisolated static func bitLength(_ v: Int) -> Int {
+        let m = v.magnitude
+        return m == 0 ? 0 : UInt.bitWidth - m.leadingZeroBitCount
+    }
+
+    // MARK: JPEG output
+
+    /// A baseline JFIF JPEG from MCU coefficients (zigzag order, quantized, absolute
+    /// DC). A nil MCU is one never received, written as mid gray.
+    nonisolated static func jpeg(width: Int, height: Int, sampling: Int, quality: Int, mcus: [[Int16]?]) -> [UInt8] {
+        let (h, v) = Self.sampling(sampling)
+        let lumaBlocks = h * v
+        let q = quantTables(quality: quality)
+        var out: [UInt8] = [0xFF, 0xD8,
+                            0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00,
+                            0x00, 0x01, 0x00, 0x01, 0x00, 0x00]
+        out += [0xFF, 0xDB, 0x00, 0x84, 0x00] + q.luma.map { UInt8($0) } + [0x01] + q.chroma.map { UInt8($0) }
+        out += [0xFF, 0xC0, 0x00, 0x11, 0x08, UInt8(height >> 8), UInt8(height & 0xFF),
+                UInt8(width >> 8), UInt8(width & 0xFF), 0x03,
+                0x01, UInt8(h << 4 | v), 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01]
+        let tables: [(UInt8, SSDVHuffman)] = [(0x00, dcLuma), (0x10, acLuma), (0x01, dcChroma), (0x11, acChroma)]
+        let dhtLength = 2 + tables.reduce(0) { $0 + 17 + $1.1.values.count }
+        out += [0xFF, 0xC4, UInt8(dhtLength >> 8), UInt8(dhtLength & 0xFF)]
+        for (id, t) in tables { out.append(id); out += t.bits.map { UInt8($0) }; out += t.values.map { UInt8($0) } }
+        out += [0xFF, 0xDA, 0x00, 0x0C, 0x03, 0x01, 0x00, 0x02, 0x11, 0x03, 0x11, 0x00, 0x3F, 0x00]
+        var w = SSDVBitWriter(stuffing: true)
+        var preds = [0, 0, 0]
+        let blocks = lumaBlocks + 2
+        let gray = [Int16](repeating: 0, count: blocks * 64)
+        for m in mcus {
+            let c = m.map { $0.count == blocks * 64 ? $0 : gray } ?? gray
+            for b in 0..<blocks {
+                let comp = b < lumaBlocks ? 0 : b - lumaBlocks + 1
+                encodeBlock(&w, dc: comp == 0 ? dcLuma : dcChroma, ac: comp == 0 ? acLuma : acChroma,
+                            pred: &preds[comp], c, at: b * 64)
+            }
+        }
+        w.flush()
+        out += w.bytes
+        out += [0xFF, 0xD9]
+        return out
+    }
+
+    // MARK: Encoder
+
+    /// Packetize a baseline JPEG as SSDV packets (for tests and for sending a
+    /// picture). The picture must be a multiple of 16 pixels, grayscale or YCbCr
+    /// with 1×1 chroma and one of SSDV's luma samplings, in a single scan; its
+    /// coefficients are requantized to the SSDV tables for `quality`.
+    nonisolated static func encode(jpeg: [UInt8], callsign: String, imageID: UInt8,
+                                   quality: Int = 4, fec: Bool = true) throws -> [[UInt8]] {
+        let src = try SSDVJPEGSource(jpeg)
+        let dst = quantTables(quality: quality)
+        let blocks = src.lumaBlocks + 2
+        let size = payloadSize(fec: fec)
+        var packets: [SSDVPacket] = []
+        var payload: [UInt8] = []
+        var acc = 0, accBits = 0
+        var start: (offset: Int, index: Int)?
+        func emitIfFull() {
+            guard payload.count == size else { return }
+            packets.append(SSDVPacket(fec: fec, callsign: callsign, imageID: imageID,
+                                      packetID: UInt16(truncatingIfNeeded: packets.count),
+                                      width: src.width, height: src.height,
+                                      quality: quality, eoi: false, sampling: src.mode,
+                                      mcuOffset: start?.offset ?? 0xFF, mcuIndex: start?.index ?? 0xFFFF,
+                                      payload: payload))
+            payload = []; start = nil
+        }
+        func put(_ value: Int, _ n: Int) {
+            for i in stride(from: n - 1, through: 0, by: -1) {
+                acc = acc << 1 | (value >> i) & 1; accBits += 1
+                if accBits == 8 { payload.append(UInt8(acc)); acc = 0; accBits = 0; emitIfFull() }
+            }
+        }
+        var preds = [0, 0, 0]
+        for (index, mcu) in src.mcus.enumerated() {
+            if start == nil {
+                // The packet's first MCU: byte aligned, DC coded absolutely.
+                if accBits > 0 { put((1 << (8 - accBits)) - 1, 8 - accBits) }
+                start = (payload.count, index)
+                preds = [0, 0, 0]
+            }
+            var coef = [Int16](repeating: 0, count: blocks * 64)
+            for b in 0..<blocks {
+                let comp = b < src.lumaBlocks ? 0 : b - src.lumaBlocks + 1
+                let table = comp == 0 ? dst.luma : dst.chroma
+                let sq = src.quant(forComponent: comp)
+                for k in 0..<64 where mcu[b * 64 + k] != 0 {
+                    let x = Double(mcu[b * 64 + k]) * Double(sq[k]) / Double(table[k])
+                    coef[b * 64 + k] = Int16(clamping: Int(x.rounded()))
+                }
+            }
+            var w = SSDVBitWriter(stuffing: false)
+            for b in 0..<blocks {
+                let comp = b < src.lumaBlocks ? 0 : b - src.lumaBlocks + 1
+                encodeBlock(&w, dc: comp == 0 ? dcLuma : dcChroma, ac: comp == 0 ? acLuma : acChroma,
+                            pred: &preds[comp], coef, at: b * 64)
+            }
+            for (value, n) in w.codes { put(value, n) }
+        }
+        if accBits > 0 { put((1 << (8 - accBits)) - 1, 8 - accBits) }
+        if !payload.isEmpty {
+            payload += [UInt8](repeating: 0xFF, count: size - payload.count)
+            emitIfFull()
+        }
+        guard !packets.isEmpty else { throw SSDVError.badData }
+        packets[packets.count - 1].eoi = true
+        return packets.map(build)
+    }
+}
+
+enum SSDVError: Error { case outOfData, badData, unsupported(String) }
+
+/// A canonical JPEG Huffman table (BITS counts for code lengths 1…16, then symbols).
+struct SSDVHuffman: Sendable {
+    let bits: [Int]
+    let values: [Int]
+    private let maxCode: [Int]      // per length 1…16 (index 0 unused); -1 = none
+    private let valPtr: [Int]
+    private let minCode: [Int]
+    private let codeFor: [Int]      // symbol → code
+    private let lengthFor: [Int]    // symbol → length (0 = not in the table)
+
+    init(bits: [Int], values: [Int]) {
+        self.bits = bits; self.values = values
+        var maxCode = [Int](repeating: -1, count: 17), valPtr = [Int](repeating: 0, count: 17)
+        var minCode = [Int](repeating: 0, count: 17)
+        var codeFor = [Int](repeating: 0, count: 256), lengthFor = [Int](repeating: 0, count: 256)
+        var code = 0, k = 0
+        for len in 1...16 {
+            let n = len - 1 < bits.count ? bits[len - 1] : 0
+            if n > 0 {
+                valPtr[len] = k; minCode[len] = code
+                for _ in 0..<n {
+                    if k < values.count { codeFor[values[k] & 0xFF] = code; lengthFor[values[k] & 0xFF] = len }
+                    code += 1; k += 1
+                }
+                maxCode[len] = code - 1
+            }
+            code <<= 1
+        }
+        self.maxCode = maxCode; self.valPtr = valPtr; self.minCode = minCode
+        self.codeFor = codeFor; self.lengthFor = lengthFor
+    }
+
+    nonisolated func decode(_ r: inout SSDVBitReader) throws -> Int {
+        var code = 0
+        for len in 1...16 {
+            code = code << 1 | (try r.bit())
+            if maxCode[len] >= 0, code <= maxCode[len] {
+                let i = valPtr[len] + code - minCode[len]
+                guard i >= 0, i < values.count else { throw SSDVError.badData }
+                return values[i]
+            }
+        }
+        throw SSDVError.badData
+    }
+
+    nonisolated func encode(_ symbol: Int, _ w: inout SSDVBitWriter) {
+        let len = lengthFor[symbol & 0xFF]
+        if len > 0 { w.put(codeFor[symbol & 0xFF], len) }
+    }
+}
+
+/// MSB-first bit reader over unstuffed entropy-coded bytes.
+struct SSDVBitReader {
+    let bytes: [UInt8]
+    private(set) var position = 0      // in bits
+
+    init(_ bytes: [UInt8]) { self.bytes = bytes }
+
+    nonisolated mutating func bit() throws -> Int {
+        guard position < bytes.count * 8 else { throw SSDVError.outOfData }
+        let b = Int(bytes[position >> 3]) >> (7 - (position & 7)) & 1
+        position += 1
+        return b
+    }
+
+    nonisolated mutating func bits(_ n: Int) throws -> Int {
+        var v = 0
+        for _ in 0..<n { v = v << 1 | (try bit()) }
+        return v
+    }
+}
+
+/// MSB-first bit writer; `stuffing` adds JPEG's 0x00 after every 0xFF byte. Without
+/// stuffing it also keeps the (value, length) codes, for packing into SSDV packets.
+struct SSDVBitWriter {
+    let stuffing: Bool
+    private(set) var bytes: [UInt8] = []
+    private(set) var codes: [(Int, Int)] = []
+    private var acc = 0, count = 0
+
+    init(stuffing: Bool) { self.stuffing = stuffing }
+
+    nonisolated mutating func put(_ value: Int, _ n: Int) {
+        guard n > 0 else { return }
+        if !stuffing { codes.append((value & ((1 << n) - 1), n)) }
+        for i in stride(from: n - 1, through: 0, by: -1) {
+            acc = acc << 1 | (value >> i) & 1
+            count += 1
+            if count == 8 { emit() }
+        }
+    }
+
+    /// Pad the last byte with 1 bits.
+    nonisolated mutating func flush() {
+        guard count > 0 else { return }
+        while count < 8 { acc = acc << 1 | 1; count += 1 }
+        emit()
+    }
+
+    private nonisolated mutating func emit() {
+        let b = UInt8(acc & 0xFF)
+        bytes.append(b)
+        if stuffing, b == 0xFF { bytes.append(0x00) }
+        acc = 0; count = 0
+    }
+}
+
+/// A baseline JPEG decoded to quantized coefficients (input to the SSDV encoder).
+struct SSDVJPEGSource {
+    var width = 0, height = 0
+    /// SSDV sampling mode of the picture.
+    var mode = 3
+    var lumaBlocks: Int { let s = SSDV.sampling(mode); return s.h * s.v }
+    /// Each MCU's blocks (luma blocks, then Cb, Cr), zigzag order.
+    var mcus: [[Int16]] = []
+    private var quantTables: [Int: [Int]] = [:]
+    private var componentQuant: [Int] = [0, 1, 1]
+
+    nonisolated func quant(forComponent c: Int) -> [Int] {
+        quantTables[componentQuant[min(c, componentQuant.count - 1)]] ?? [Int](repeating: 1, count: 64)
+    }
+
+    init(_ data: [UInt8]) throws {
+        guard data.count > 4, data[0] == 0xFF, data[1] == 0xD8 else { throw SSDVError.unsupported("not a JPEG") }
+        var i = 2
+        var huff: [Int: SSDVHuffman] = [:]         // class << 4 | id
+        var comps: [(id: Int, h: Int, v: Int, tq: Int)] = []
+        var restart = 0
+        func u16(_ at: Int) -> Int { Int(data[at]) << 8 | Int(data[at + 1]) }
+        while i + 4 <= data.count {
+            guard data[i] == 0xFF else { throw SSDVError.badData }
+            let marker = data[i + 1]
+            if marker == 0xFF { i += 1; continue }
+            if marker == 0xD9 { break }
+            let len = u16(i + 2)
+            let seg = i + 4, end = i + 2 + len
+            guard len >= 2, end <= data.count else { throw SSDVError.badData }
+            switch marker {
+            case 0xDB:
+                var p = seg
+                while p < end {
+                    let pq = Int(data[p] >> 4), tq = Int(data[p] & 15); p += 1
+                    guard p + 64 * (pq + 1) <= end else { throw SSDVError.badData }
+                    var t: [Int] = []
+                    for _ in 0..<64 { t.append(pq == 0 ? Int(data[p]) : u16(p)); p += pq + 1 }
+                    quantTables[tq] = t
+                }
+            case 0xC0, 0xC1:
+                guard len >= 8, data[seg] == 8 else { throw SSDVError.unsupported("12-bit JPEG") }
+                height = u16(seg + 1); width = u16(seg + 3)
+                let n = Int(data[seg + 5])
+                guard seg + 6 + n * 3 <= end else { throw SSDVError.badData }
+                for c in 0..<n {
+                    let b = seg + 6 + c * 3
+                    comps.append((Int(data[b]), Int(data[b + 1] >> 4), Int(data[b + 1] & 15), Int(data[b + 2])))
+                }
+            case 0xC2, 0xC3, 0xC5...0xC7, 0xC9...0xCB, 0xCD...0xCF:
+                throw SSDVError.unsupported("only baseline JPEG")
+            case 0xC4:
+                var p = seg
+                while p + 17 <= end {
+                    let tc = Int(data[p])
+                    let bits = (0..<16).map { Int(data[p + 1 + $0]) }
+                    let n = bits.reduce(0, +)
+                    guard p + 17 + n <= end else { throw SSDVError.badData }
+                    huff[tc] = SSDVHuffman(bits: bits, values: (0..<n).map { Int(data[p + 17 + $0]) })
+                    p += 17 + n
+                }
+            case 0xDD:
+                restart = u16(seg)
+            case 0xDA:
+                try decodeScan(data, header: seg, end: end, comps: comps, huff: huff, restart: restart)
+                return
+            default:
+                break
+            }
+            i = end
+        }
+        throw SSDVError.badData
+    }
+
+    private mutating func decodeScan(_ data: [UInt8], header: Int, end: Int,
+                                     comps: [(id: Int, h: Int, v: Int, tq: Int)],
+                                     huff: [Int: SSDVHuffman], restart: Int) throws {
+        guard width > 0, height > 0, width % 16 == 0, height % 16 == 0, width <= 4080, height <= 4080 else {
+            throw SSDVError.unsupported("picture must be a multiple of 16 pixels, up to 4080")
+        }
+        let ns = Int(data[header])
+        guard ns == comps.count, comps.count == 1 || comps.count == 3 else { throw SSDVError.unsupported("components") }
+        var tables: [(dc: SSDVHuffman, ac: SSDVHuffman)] = []
+        for c in 0..<ns {
+            let sel = data[header + 2 + c * 2]
+            guard let dc = huff[Int(sel >> 4)], let ac = huff[0x10 | Int(sel & 15)] else { throw SSDVError.badData }
+            tables.append((dc, ac))
+        }
+        if comps.count == 1 {
+            mode = 3; componentQuant = [comps[0].tq, comps[0].tq, comps[0].tq]
+        } else {
+            guard comps[1].h == 1, comps[1].v == 1, comps[2].h == 1, comps[2].v == 1 else {
+                throw SSDVError.unsupported("chroma sampling")
+            }
+            switch (comps[0].h, comps[0].v) {
+            case (2, 2): mode = 0
+            case (1, 2): mode = 1
+            case (2, 1): mode = 2
+            case (1, 1): mode = 3
+            default: throw SSDVError.unsupported("luma sampling")
+            }
+            componentQuant = comps.map(\.tq)
+        }
+        // Entropy-coded data: split at restart markers, removing the byte stuffing.
+        var segments: [[UInt8]] = [[]]
+        var p = end
+        while p < data.count {
+            let b = data[p]
+            if b == 0xFF, p + 1 < data.count {
+                let m = data[p + 1]
+                if m == 0x00 { segments[segments.count - 1].append(0xFF); p += 2; continue }
+                if (0xD0...0xD7).contains(m) { segments.append([]); p += 2; continue }
+                if m == 0xFF { p += 1; continue }
+                break
+            }
+            segments[segments.count - 1].append(b); p += 1
+        }
+        let s = SSDV.sampling(mode)
+        let total = (width / (8 * s.h)) * (height / (8 * s.v))
+        let blocks = lumaBlocks + 2
+        let coded = comps.count == 1 ? 1 : blocks      // grayscale: no chroma blocks coded
+        var segIndex = 0
+        var reader = SSDVBitReader(segments[0])
+        var preds = [0, 0, 0]
+        mcus.reserveCapacity(total)
+        for m in 0..<total {
+            if restart > 0, m > 0, m % restart == 0 {
+                segIndex += 1
+                reader = SSDVBitReader(segIndex < segments.count ? segments[segIndex] : [])
+                preds = [0, 0, 0]
+            }
+            var mcu = [Int16](repeating: 0, count: blocks * 64)
+            for b in 0..<coded {
+                let comp = b < lumaBlocks ? 0 : b - lumaBlocks + 1
+                try SSDV.decodeBlock(&reader, dc: tables[comp].dc, ac: tables[comp].ac,
+                                     pred: &preds[comp], into: &mcu, at: b * 64)
+            }
+            mcus.append(mcu)
+        }
+    }
+}
+
+/// Reed-Solomon RS(255,223) over GF(2^8) with the CCSDS parameters (field polynomial
+/// x^8+x^7+x^2+x+1, first consecutive root 112, primitive element α^11, 32 roots) in
+/// the conventional (not dual-basis) symbol representation. Corrects up to 16 byte
+/// errors per codeword. The first byte is the highest-degree coefficient.
+enum SSDVReedSolomon {
+    static let nroots = 32
+    static let fcr = 112
+    static let prim = 11
+
+    private static let field: (exp: [UInt8], log: [Int]) = {
+        var exp = [UInt8](repeating: 0, count: 512), log = [Int](repeating: -1, count: 256)
+        var x = 1
+        for i in 0..<255 {
+            exp[i] = UInt8(x); log[x] = i
+            x <<= 1
+            if x & 0x100 != 0 { x ^= 0x187 }
+        }
+        for i in 255..<512 { exp[i] = exp[i - 255] }
+        return (exp, log)
+    }()
+
+    @inline(__always) private nonisolated static func mul(_ a: UInt8, _ b: UInt8) -> UInt8 {
+        a == 0 || b == 0 ? 0 : field.exp[field.log[Int(a)] + field.log[Int(b)]]
+    }
+    @inline(__always) private nonisolated static func div(_ a: UInt8, _ b: UInt8) -> UInt8 {
+        a == 0 ? 0 : field.exp[(field.log[Int(a)] - field.log[Int(b)] + 255) % 255]
+    }
+    @inline(__always) private nonisolated static func alpha(_ e: Int) -> UInt8 {
+        field.exp[((e % 255) + 255) % 255]
+    }
+    private nonisolated static func power(_ x: UInt8, _ e: Int) -> UInt8 {
+        x == 0 ? 0 : field.exp[(field.log[Int(x)] * e) % 255]
+    }
+
+    /// Generator polynomial, lowest degree first (g[32] = 1).
+    private static let generator: [UInt8] = {
+        var g: [UInt8] = [1]
+        for i in 0..<nroots {
+            let root = alpha(prim * (fcr + i))
+            var next = [UInt8](repeating: 0, count: g.count + 1)
+            for j in 0..<g.count {
+                next[j + 1] ^= g[j]
+                next[j] ^= mul(g[j], root)
+            }
+            g = next
+        }
+        return g
+    }()
+
+    /// The 32 parity bytes for up to 223 data bytes (a shorter block is a shortened
+    /// code, with leading zeros implied).
+    nonisolated static func encode(_ data: [UInt8]) -> [UInt8] {
+        var rem = [UInt8](repeating: 0, count: nroots)
+        for d in data {
+            let fb = d ^ rem[0]
+            rem.removeFirst(); rem.append(0)
+            if fb != 0 { for i in 0..<nroots { rem[i] ^= mul(fb, generator[nroots - 1 - i]) } }
+        }
+        return rem
+    }
+
+    private nonisolated static func syndromes(_ block: [UInt8]) -> [UInt8] {
+        (0..<nroots).map { i in
+            let beta = alpha(prim * (fcr + i))
+            var s: UInt8 = 0
+            for c in block { s = mul(s, beta) ^ c }
+            return s
+        }
+    }
+
+    /// Correct a codeword (data then parity, at most 255 bytes) in place. Returns the
+    /// number of bytes corrected (0 = it was clean), or nil if it can't be corrected.
+    nonisolated static func decode(_ block: inout [UInt8]) -> Int? {
+        let n = block.count
+        guard n > nroots, n <= 255 else { return nil }
+        let s = syndromes(block)
+        if s.allSatisfy({ $0 == 0 }) { return 0 }
+        // Berlekamp–Massey: the error locator Λ(x), lowest degree first.
+        var c: [UInt8] = [1], b: [UInt8] = [1]
+        var l = 0, m = 1
+        var lastD: UInt8 = 1
+        for i in 0..<nroots {
+            var d = s[i]
+            if l > 0 { for j in 1...l where j < c.count { d ^= mul(c[j], s[i - j]) } }
+            if d == 0 { m += 1; continue }
+            let coef = div(d, lastD)
+            var t = c
+            if t.count < b.count + m { t += [UInt8](repeating: 0, count: b.count + m - t.count) }
+            for j in 0..<b.count { t[j + m] ^= mul(coef, b[j]) }
+            if 2 * l <= i {
+                b = c; l = i + 1 - l; lastD = d; m = 1
+            } else {
+                m += 1
+            }
+            c = t
+        }
+        while c.count > 1, c.last == 0 { c.removeLast() }
+        guard l == c.count - 1, l <= nroots / 2 else { return nil }
+        // Error evaluator Ω(x) = S(x)Λ(x) mod x^32.
+        var omega = [UInt8](repeating: 0, count: nroots)
+        for i in 0..<nroots { for j in 0...l where i - j >= 0 { omega[i] ^= mul(c[j], s[i - j]) } }
+        func eval(_ p: [UInt8], _ x: UInt8) -> UInt8 {
+            var y: UInt8 = 0
+            for coef in p.reversed() { y = mul(y, x) ^ coef }
+            return y
+        }
+        // Chien search over the positions in this (possibly shortened) block, then
+        // Forney: Y = X^(1−fcr) Ω(X⁻¹) / Λ'(X⁻¹).
+        var fixes: [(index: Int, value: UInt8)] = []
+        for degree in 0..<n {
+            let xInv = alpha(-prim * degree)
+            guard eval(c, xInv) == 0 else { continue }
+            var deriv: UInt8 = 0
+            var j = 1
+            while j <= l { deriv ^= mul(c[j], power(xInv, j - 1)); j += 2 }
+            guard deriv != 0 else { return nil }
+            let value = mul(alpha(prim * degree * (1 - fcr)), div(eval(omega, xInv), deriv))
+            fixes.append((n - 1 - degree, value))
+        }
+        guard fixes.count == l else { return nil }
+        var fixed = block
+        for f in fixes { fixed[f.index] ^= f.value }
+        guard syndromes(fixed).allSatisfy({ $0 == 0 }) else { return nil }
+        block = fixed
+        return fixes.count
+    }
+}
+
+/// The packets of one SSDV picture (one callsign + image ID), rebuilt into a JPEG.
+struct SSDVImageAssembly: Sendable {
+    let callsign: String
+    let imageID: UInt8
+    let width: Int
+    let height: Int
+    let quality: Int
+    let sampling: Int
+    private(set) var packets: [Int: SSDVPacket] = [:]
+    private(set) var eoiPacketID: Int?
+    private(set) var repairedPackets = 0
+
+    init(first p: SSDVPacket) {
+        callsign = p.callsign; imageID = p.imageID
+        width = p.width; height = p.height; quality = p.quality; sampling = p.sampling
+        add(p)
+    }
+
+    /// True if `p` belongs to this picture (same source, ID and geometry).
+    func accepts(_ p: SSDVPacket) -> Bool {
+        p.callsign == callsign && p.imageID == imageID && p.width == width && p.height == height
+            && p.quality == quality && p.sampling == sampling
+    }
+
+    /// Add a packet; false if it was already here.
+    @discardableResult mutating func add(_ p: SSDVPacket) -> Bool {
+        let id = Int(p.packetID)
+        guard accepts(p), packets[id] == nil else { return false }
+        packets[id] = p
+        if p.eoi { eoiPacketID = id }
+        if p.repairedBytes > 0 { repairedPackets += 1 }
+        return true
+    }
+
+    var receivedCount: Int { packets.count }
+    /// The picture's packet count, known once its last packet (EOI) is heard.
+    var expectedCount: Int? { eoiPacketID.map { $0 + 1 } }
+    var highestPacketID: Int { packets.keys.max() ?? 0 }
+    var isComplete: Bool {
+        guard let expected = expectedCount else { return false }
+        return (0..<expected).allSatisfy { packets[$0] != nil }
+    }
+
+    /// Packet IDs not received, up to the last packet (or the highest heard so far).
+    var missingRanges: [ClosedRange<Int>] {
+        let upper = eoiPacketID ?? highestPacketID
+        var out: [ClosedRange<Int>] = []
+        var runStart: Int?
+        for id in 0...upper {
+            if packets[id] == nil {
+                if runStart == nil { runStart = id }
+            } else if let s = runStart {
+                out.append(s...(id - 1)); runStart = nil
+            }
+        }
+        if let s = runStart { out.append(s...upper) }
+        return out
+    }
+
+    var mcuCount: Int {
+        let s = SSDV.sampling(sampling)
+        return (width / (8 * s.h)) * (height / (8 * s.v))
+    }
+
+    /// Decode every MCU that can be recovered from the packets received. Each packet
+    /// that starts an MCU begins a run (absolute DC), carried on through the packets
+    /// that follow it until the next run start, a missing packet, or bad data.
+    func decodeMCUs() -> [[Int16]?] {
+        let total = mcuCount
+        let s = SSDV.sampling(sampling)
+        let lumaBlocks = s.h * s.v, blocks = lumaBlocks + 2
+        var out = [[Int16]?](repeating: nil, count: total)
+        let starts = packets.keys.sorted().filter { packets[$0]!.hasMCUStart && packets[$0]!.mcuIndex < total }
+        for (n, id) in starts.enumerated() {
+            let p = packets[id]!
+            var bytes = Array(p.payload[p.mcuOffset...])
+            var limit = total
+            var q = id + 1
+            while let next = packets[q] {
+                if next.hasMCUStart {
+                    bytes += next.payload[..<next.mcuOffset]
+                    limit = min(limit, next.mcuIndex)
+                    break
+                }
+                bytes += next.payload
+                q += 1
+            }
+            if n + 1 < starts.count { limit = min(limit, packets[starts[n + 1]]!.mcuIndex) }
+            var reader = SSDVBitReader(bytes)
+            var preds = [0, 0, 0]
+            var m = p.mcuIndex
+            while m < limit {
+                var mcu = [Int16](repeating: 0, count: blocks * 64)
+                do {
+                    for b in 0..<blocks {
+                        let comp = b < lumaBlocks ? 0 : b - lumaBlocks + 1
+                        try SSDV.decodeBlock(&reader, dc: comp == 0 ? SSDV.dcLuma : SSDV.dcChroma,
+                                             ac: comp == 0 ? SSDV.acLuma : SSDV.acChroma,
+                                             pred: &preds[comp], into: &mcu, at: b * 64)
+                    }
+                } catch { break }
+                out[m] = mcu
+                m += 1
+            }
+        }
+        return out
+    }
+
+    /// The picture so far as a JPEG (missing MCUs mid gray) and how many MCUs decoded.
+    func render() -> (jpeg: [UInt8], decodedMCUs: Int, totalMCUs: Int) {
+        let mcus = decodeMCUs()
+        let jpeg = SSDV.jpeg(width: width, height: height, sampling: sampling, quality: quality, mcus: mcus)
+        return (jpeg, mcus.reduce(0) { $0 + ($1 == nil ? 0 : 1) }, mcus.count)
+    }
+}
+
+/// A picture being received (or finished), for the UI.
+struct SSDVPicture: Identifiable {
+    let id: UUID
+    var callsign: String
+    var imageID: UInt8
+    var width: Int
+    var height: Int
+    var satellite: String
+    var received = 0
+    var expected: Int?
+    var missing: [ClosedRange<Int>] = []
+    var repaired = 0
+    var decodedMCUs = 0
+    var totalMCUs = 0
+    var firstHeard: Date
+    var lastHeard: Date
+    var complete = false
+    var jpeg: Data?
+    var image: UIImage?
+    /// The autosaved file under the SSTV images folder (nil until first saved).
+    var savedFilename: String?
+
+    var title: String { "\(callsign) #\(imageID)" }
+
+    /// "12–15, 40, 52–60" (capped so a bad pass doesn't flood the card).
+    var missingText: String {
+        let parts = missing.prefix(6).map { $0.count == 1 ? "\($0.lowerBound)" : "\($0.lowerBound)–\($0.upperBound)" }
+        return parts.joined(separator: ", ") + (missing.count > 6 ? ", …" : "")
+    }
+
+    var missingCount: Int { missing.reduce(0) { $0 + $1.count } }
+
+    var progressText: String {
+        if let expected { return "\(received) of \(expected) packets" }
+        return "\(received) packet\(received == 1 ? "" : "s") — end not heard yet"
+    }
+}
+
+/// Receives SSDV pictures from the packet engine's decoded frames (1200 AFSK and
+/// 9600 G3RUH alike, or a KISS TNC): finds the SSDV packet in each frame, groups
+/// packets by callsign and image ID, renders the picture as it builds, and
+/// autosaves completed and partial pictures to the SSTV image gallery.
+@MainActor
+final class SSDVReceiver: ObservableObject {
+    static let enabledKey = "orbitdeck.ssdv.enabled"
+    static let autoArmKey = "orbitdeck.ssdv.autoArm"
+    /// Pictures kept in memory (older ones stay in the gallery once saved).
+    static let maxPictures = 20
+    /// A packet for a callsign + image ID heard this long after the last one starts a
+    /// new picture (image IDs wrap around after 256 pictures).
+    static let newPictureGap: TimeInterval = 20 * 60
+    /// A partial picture is saved this long after its last packet.
+    static let partialSaveDelay: TimeInterval = 20
+
+    @Published var enabled: Bool = UserDefaults.standard.bool(forKey: SSDVReceiver.enabledKey) {
+        didSet {
+            UserDefaults.standard.set(enabled, forKey: Self.enabledKey)
+            if !enabled { saveAllPending() }
+        }
+    }
+    /// Listen automatically while the selected satellite lists an SSDV transmitter.
+    @Published var autoArm: Bool = UserDefaults.standard.object(forKey: SSDVReceiver.autoArmKey) as? Bool ?? true {
+        didSet { UserDefaults.standard.set(autoArm, forKey: Self.autoArmKey) }
+    }
+    /// Newest first.
+    @Published private(set) var pictures: [SSDVPicture] = []
+    @Published private(set) var packetsHeard = 0
+    @Published private(set) var packetsRepaired = 0
+    @Published var errorText = ""
+
+    private var assemblies: [UUID: SSDVImageAssembly] = [:]
+    private var renderGeneration: [UUID: Int] = [:]
+    private var saveTasks: [UUID: Task<Void, Never>] = [:]
+    /// Pictures with packets not yet written to disk.
+    private var unsaved: Set<UUID> = []
+    /// Gallery entry of each saved picture.
+    private var galleryEntries: [UUID: UUID] = [:]
+    private weak var qso: QSOStore?
+    private weak var store: OrbitStore?
+    private let ioQueue = DispatchQueue(label: "org.orbitdeck.ssdv.io", qos: .utility)
+
+    func attach(packet: PacketEngine, qso: QSOStore, store: OrbitStore) {
+        self.qso = qso; self.store = store
+        packet.addFrameObserver { [weak self] frame in self?.received(frame) }
+    }
+
+    /// True while frames are checked for SSDV packets.
+    var isActive: Bool { enabled || (autoArm && Self.mentionsSSDV(store?.selectedSatellite)) }
+
+    /// True if the satellite lists a transmitter carrying SSDV.
+    static func mentionsSSDV(_ sat: SatelliteRecord?) -> Bool {
+        sat?.transponders.contains { "\($0.mode) \($0.description)".uppercased().contains("SSDV") } ?? false
+    }
+
+    private func received(_ frame: AX25Frame) {
+        guard isActive else { return }
+        ingest(frame.info)
+    }
+
+    /// Feed one frame's info field. Returns true if it carried an SSDV packet.
+    @discardableResult func ingest(_ info: [UInt8], at date: Date = Date()) -> Bool {
+        guard let p = SSDV.packet(inFrame: info) else { return false }
+        packetsHeard += 1
+        if p.repairedBytes > 0 { packetsRepaired += 1 }
+        let id: UUID
+        if let existing = pictures.first(where: {
+            assemblies[$0.id]?.accepts(p) == true && date.timeIntervalSince($0.lastHeard) < Self.newPictureGap
+        }) {
+            id = existing.id
+            guard assemblies[id]?.add(p) == true else { return true }    // a repeat
+        } else {
+            id = UUID()
+            assemblies[id] = SSDVImageAssembly(first: p)
+            pictures.insert(SSDVPicture(id: id, callsign: p.callsign, imageID: p.imageID, width: p.width,
+                                        height: p.height, satellite: store?.selectedSatellite?.name ?? "",
+                                        firstHeard: date, lastHeard: date), at: 0)
+            trim()
+        }
+        guard let asm = assemblies[id], let i = pictures.firstIndex(where: { $0.id == id }) else { return true }
+        pictures[i].lastHeard = date
+        pictures[i].received = asm.receivedCount
+        pictures[i].expected = asm.expectedCount
+        pictures[i].missing = asm.missingRanges
+        pictures[i].repaired = asm.repairedPackets
+        pictures[i].complete = asm.isComplete
+        unsaved.insert(id)
+        render(id, asm)
+        return true
+    }
+
+    /// Forget the pictures held in memory (saved ones stay in the gallery).
+    func clear() {
+        saveAllPending()
+        pictures.removeAll(); assemblies.removeAll(); renderGeneration.removeAll()
+    }
+
+    // MARK: Rendering
+
+    private func render(_ id: UUID, _ asm: SSDVImageAssembly) {
+        let generation = (renderGeneration[id] ?? 0) + 1
+        renderGeneration[id] = generation
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let r = asm.render()
+            await self?.rendered(id, generation: generation, jpeg: Data(r.jpeg), decoded: r.decodedMCUs, total: r.totalMCUs)
+        }
+    }
+
+    private func rendered(_ id: UUID, generation: Int, jpeg: Data, decoded: Int, total: Int) {
+        guard renderGeneration[id] == generation, let i = pictures.firstIndex(where: { $0.id == id }) else { return }
+        pictures[i].jpeg = jpeg
+        pictures[i].image = UIImage(data: jpeg)
+        pictures[i].decodedMCUs = decoded
+        pictures[i].totalMCUs = total
+        if pictures[i].complete {
+            save(id)
+        } else {
+            scheduleSave(id)
+        }
+    }
+
+    // MARK: Autosave
+
+    private func scheduleSave(_ id: UUID) {
+        saveTasks[id]?.cancel()
+        saveTasks[id] = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.partialSaveDelay))
+            guard !Task.isCancelled else { return }
+            self?.save(id)
+        }
+    }
+
+    private func saveAllPending() {
+        for id in unsaved { save(id) }
+    }
+
+    /// Write the picture's JPEG (overwriting its earlier save) and list it in the
+    /// gallery the first time. A write failure is reported and never stops receiving.
+    private func save(_ id: UUID) {
+        saveTasks[id]?.cancel(); saveTasks[id] = nil
+        guard unsaved.contains(id), let qso, let i = pictures.firstIndex(where: { $0.id == id }),
+              let jpeg = pictures[i].jpeg else { return }
+        // The operator deleted it from the gallery: don't write it back.
+        if let entry = galleryEntries[id], !qso.sstvImages.contains(where: { $0.id == entry }) {
+            unsaved.remove(id); return
+        }
+        unsaved.remove(id)
+        let pic = pictures[i]
+        let filename = pic.savedFilename
+            ?? "SSDV_\(pic.callsign)_\(pic.imageID)_\(Int(pic.firstHeard.timeIntervalSince1970)).jpg"
+        pictures[i].savedFilename = filename
+        let url = QSOStore.sstvDir.appendingPathComponent(filename)
+        let entry = galleryEntries[id] == nil
+            ? SSTVImageEntry(sat: pic.satellite, date: pic.firstHeard, mode: "SSDV \(pic.title)", filename: filename)
+            : nil
+        ioQueue.async { [weak self] in
+            let failure: String?
+            do { try jpeg.write(to: url, options: .atomic); failure = nil } catch { failure = error.localizedDescription }
+            Task { @MainActor in
+                guard let self else { return }
+                if let failure {
+                    self.errorText = "Could not save SSDV picture: \(failure)"
+                    self.unsaved.insert(id)            // try again with the next packet
+                } else if let entry, self.galleryEntries[id] == nil {
+                    self.qso?.addSSTVImage(entry)
+                    self.galleryEntries[id] = entry.id
+                }
+            }
+        }
+    }
+
+    private func trim() {
+        while pictures.count > Self.maxPictures, let old = pictures.last {
+            save(old.id)
+            pictures.removeLast()
+            assemblies[old.id] = nil; renderGeneration[old.id] = nil; unsaved.remove(old.id)
+        }
+    }
+}

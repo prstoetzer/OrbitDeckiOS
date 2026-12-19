@@ -28,7 +28,7 @@
             <img class="hero-icon" src="img/appicon.png" width="112" height="112" alt="OrbitDeck app icon">
             <h1>OrbitDeck for iOS</h1>
             <p class="tagline">A complete amateur-radio satellite station for iPhone and iPad — passes and Doppler, rig and rotator control, FT4, CW, packet/APRS and SSTV, logging with LoTW and awards, and a Live Activity that counts down to your next pass.</p>
-            <p class="eyebrow"><a href="#whats-new">New in version 1.1</a></p>
+            <p class="eyebrow"><a href="#whats-new">New in version 1.2</a></p>
             <div class="appstore-row">
                 <a class="appstore" href="https://apps.apple.com/app/orbitdeck/id6802070968" rel="noopener">
                     <img src="img/Download_on_the_App_Store_Badge_US-UK_RGB_blk_092917.svg" width="120" height="40" alt="Download on the App Store">
@@ -48,6 +48,49 @@
     </section>
 
     <section class="container" id="whats-new">
+        <h2>What's new in 1.2</h2>
+        <p class="section-intro">OrbitDeck on your wrist, CW sending, FlexRadio, the Moon and more. The <a href="documentation.html">documentation</a> covers every screen and setting.</p>
+        <div class="grid">
+            <div class="card">
+                <h3>Apple Watch app</h3>
+                <p>Your next passes on your wrist, with live countdowns, AOS/max/LOS details and a sky plot that follows the satellite during the pass, for the same satellites as the Live Activity. <a href="watch.html">Apple Watch</a></p>
+            </div>
+            <div class="card">
+                <h3>Send CW</h3>
+                <p>F1–F12 macros with {MYCALL}, {CALL}, {RST} and {SAVEQSO}, a live keyboard and an instant Stop, through the radio's own keyer (Icom, Kenwood, FlexRadio) or as MCW audio, with a CW-uplink toggle for linear transponders. <a href="cwkeyer.html">Sending CW</a></p>
+            </div>
+            <div class="card">
+                <h3>FlexRadio SmartSDR</h3>
+                <p>FLEX-6000/8000 and Aurora radios over your network: two slices, full duplex for cross-band birds, Doppler, PTT and CWX. <a href="flexradio.html">FlexRadio</a></p>
+            </div>
+            <div class="card">
+                <h3>Moon &amp; EME</h3>
+                <p>Moon rise and set in Next Passes, the Moon on the ground track, and EME echo Doppler for the radio with Track Moon, optionally pointing the rotator too. <a href="moon.html">Moon &amp; EME</a></p>
+            </div>
+            <div class="card">
+                <h3>RX isofrequency Doppler</h3>
+                <p>An opt-in ISO tune mode: park the receiver and OrbitDeck sets the uplink so your own signal comes back on that dial all pass, on linear SSB/CW transponders. <a href="catcontrol.html#iso">Details</a></p>
+            </div>
+            <div class="card">
+                <h3>More rotators</h3>
+                <p>Hy-Gain DCU-1, Green Heron RT-21 (azimuth), SPID MD-01/02 over the network and AntRunner, a North end-stop guard and a GS-232 command gap. <a href="rotator.html#protocols">Rotator guide</a></p>
+            </div>
+            <div class="card">
+                <h3>Logging &amp; FT4 extras</h3>
+                <p>ADIF SAT_MODE, POTA/SOTA/WWFF references, more LoTW name mappings, worked-station marks and a call alert in FT4, and a TX audio delay. <a href="logging.html#awardrefs">Logging</a> · <a href="digitalmodes.html#ft4-alerts">FT4</a></p>
+            </div>
+            <div class="card">
+                <h3>SSDV, Audio Explorer &amp; notices</h3>
+                <p>Rebuild SSDV pictures from packet satellites, browse pass recordings as a zoomable waveform and spectrogram with markers, and see when a satellite is off or inactive, with your own notes. <a href="digitalmodes.html#ssdv">SSDV</a> · <a href="logging.html#explorer">Audio Explorer</a> · <a href="documentation.html#notices">Notices</a></p>
+            </div>
+            <div class="card">
+                <h3>Narrow screens, IC-705 pairing &amp; more</h3>
+                <p>Menus and detail rows adapt to narrow screens and the iPhone Duo, the Live Activity reads well in Light Mode, AMSAT elements come from orbdata.amsat.org, Mutual Windows searches up to 60 days ahead, and the IC-705/IC-905 share one Bluetooth pairing with other apps (pair once more after updating). <a href="documentation.html#layout">Layout</a> · <a href="catcontrol.html#interfaces">Pairing</a></p>
+            </div>
+        </div>
+    </section>
+
+    <section class="container" id="whats-new-11">
         <h2>What's new in 1.1</h2>
         <p class="section-intro">The biggest update since 1.0. The highlights are below; the <a href="documentation.html">documentation</a> covers every screen and setting.</p>
         <div class="grid">
@@ -168,7 +211,7 @@
             </div>
             <div class="card">
                 <h3>Rig control (CAT)</h3>
-                <p>Doppler-tune Icom, Yaesu and Kenwood radios, or any Hamlib radio via rigctld, over a BLE serial adapter, Icom network (Wi-Fi), or the IC-705/IC-905's built-in Bluetooth. Split-VFO Doppler on one radio, per-satellite CTCSS and data modes for FT4 and packet. <a href="catcontrol.html">Rig Control guide</a></p>
+                <p>Doppler-tune Icom, Yaesu, Kenwood and FlexRadio radios, or any Hamlib radio via rigctld, over a BLE serial adapter, Icom network (Wi-Fi), the IC-705/IC-905's built-in Bluetooth, or SmartSDR on your LAN. Send CW through the radio's keyer, and track the Moon for EME. Split-VFO Doppler on one radio, per-satellite CTCSS and data modes for FT4 and packet. <a href="catcontrol.html">Rig Control guide</a></p>
             </div>
             <div class="card">
                 <h3>Two radios &amp; satellite-rig legs</h3>
@@ -188,7 +231,7 @@
             </div>
             <div class="card">
                 <h3>Rotator control</h3>
-                <p>GS-232 (including azimuth-only), Easycomm, SPID, SAEBRTrack, rotctld, PstRotator and OZ9AAR URC. Manual jog and go-to, position read-back with a stall warning, a self-test, Sun/Moon/fixed-bearing targets, and automatic retry of failed points. <a href="rotator.html">Rotator guide</a></p>
+                <p>GS-232 (including azimuth-only), Easycomm, SPID (serial or TCP), SAEBRTrack, Hy-Gain DCU-1, Green Heron RT-21, AntRunner, rotctld, PstRotator and OZ9AAR URC. Manual jog and go-to, position read-back with a stall warning, a self-test, Sun/Moon/fixed-bearing targets, and automatic retry of failed points. <a href="rotator.html">Rotator guide</a></p>
             </div>
         </div>
 
@@ -315,7 +358,7 @@
         <ul>
             <li>The next-pass Live Activity and Dynamic Island need iOS 18 or later; on iOS 17 the rest of the app works without them. The Dynamic Island appears only on iPhone models that have one.</li>
             <li>Starting the next pass's Live Activity automatically while OrbitDeck is closed needs iOS 26 or later; iOS starts it 15 minutes before AOS.</li>
-            <li>The Apple Watch Smart Stack layout appears on a paired Apple Watch whose software shows iPhone Live Activities (watchOS 11 or later).</li>
+            <li>The Apple Watch app needs watchOS 10 or later and a paired iPhone with OrbitDeck. The Smart Stack layout appears on a paired Apple Watch whose software shows iPhone Live Activities (watchOS 11 or later).</li>
             <li>Rig and rotator control need a supported Bluetooth&nbsp;LE serial adapter, an Icom network or Bluetooth radio, or a Hamlib server on your network, and run while OrbitDeck is in the foreground.</li>
             <li>The audio features work best with a USB audio interface or an Icom network-audio radio. Set a feature to <strong>Always</strong> in Settings &rarr; Audio features to use the built-in microphone instead; remote voice needs an Icom network radio.</li>
         </ul>

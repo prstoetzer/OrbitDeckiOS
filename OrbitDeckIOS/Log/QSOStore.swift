@@ -19,7 +19,7 @@ struct QuickLogPrefill: Equatable, Identifiable {
 
 @MainActor
 final class QSOStore: ObservableObject {
-    @Published var qsos: [QSORecord] = []
+    @Published var qsos: [QSORecord] = [] { didSet { workedIndexCache = nil } }
     @Published var recordings: [RecordingEntry] = []
     @Published var sstvImages: [SSTVImageEntry] = []
     @Published var ft4Traffic: [FT4TrafficEntry] = []
@@ -90,8 +90,12 @@ final class QSOStore: ObservableObject {
     // Every logging path (Home card, editor, FT4 and packet auto-log) goes through
     // add/update, so the DXCC fill and QRZ name lookup live here (ADIF import fills
     // DXCC itself and deliberately skips QRZ, which would flood it for a big file).
-    func add(_ q: QSORecord) {
+    /// Add a new QSO. Its empty own award references take the per-log defaults (Log
+    /// settings) unless `applyDefaultRefs` is false — the editor applies them itself when
+    /// it opens, so a reference the operator cleared there stays cleared.
+    func add(_ q: QSORecord, applyDefaultRefs: Bool = true) {
         var q = q
+        if applyDefaultRefs { config.applyDefaultRefs(to: &q) }
         Self.fillDXCC(&q)
         qsos.insert(q, at: 0); saveQSOs()
         requestName(for: q)
@@ -128,6 +132,19 @@ final class QSOStore: ObservableObject {
 
     private func saveQSOs() { save(qsos, "QSOLog.json") }
 
+    // MARK: Worked-before index
+
+    /// Calls and grids already in the log, built once per change of `qsos` (dropped by its
+    /// didSet, rebuilt on the next read) so decode lists look calls up in a set instead of
+    /// scanning the log per row. Lazy: a big ADIF import mutates `qsos` many times.
+    private var workedIndexCache: WorkedIndex?
+    var workedIndex: WorkedIndex {
+        if let cached = workedIndexCache { return cached }
+        let index = WorkedIndex(qsos)
+        workedIndexCache = index
+        return index
+    }
+
     // MARK: Media indexes (populated by Phase 4 / 5b)
 
     func addRecording(_ r: RecordingEntry) { recordings.insert(r, at: 0); save(recordings, "Recordings.json") }
@@ -143,7 +160,10 @@ final class QSOStore: ObservableObject {
     }
     func deleteRecording(_ r: RecordingEntry) {
         recordings.removeAll { $0.id == r.id }
-        try? FileManager.default.removeItem(at: Self.recordingsDir.appendingPathComponent(r.filename))
+        let url = Self.recordingsDir.appendingPathComponent(r.filename)
+        try? FileManager.default.removeItem(at: url)
+        // The Audio Explorer's cached waveform and markers sidecar go with the clip.
+        for companion in AudioEnvelopeCache.companionURLs(for: url) { try? FileManager.default.removeItem(at: companion) }
         save(recordings, "Recordings.json")
     }
     /// Append a batch of FT4 activity lines (once per slot) and persist, oldest-first
@@ -268,7 +288,7 @@ final class QSOStore: ObservableObject {
 
     /// Satellite name in LoTW's naming (so "FOX-1B (AO-91)" matches "AO-91"), without
     /// case, spaces or hyphens.
-    private static func normalizedSat(_ name: String) -> String {
+    nonisolated static func normalizedSat(_ name: String) -> String {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return "" }
         return LoTWSatName.resolve(trimmed).uppercased().filter { $0.isLetter || $0.isNumber }
@@ -291,6 +311,13 @@ final class QSOStore: ObservableObject {
         if q.state.isEmpty { q.state = r.state }
         if q.grid.isEmpty { q.grid = r.grid }
         if q.name.isEmpty { q.name = r.name }
+        if q.satMode.isEmpty { q.satMode = r.satMode }
+        if q.myPotaRef.isEmpty { q.myPotaRef = r.myPotaRef }
+        if q.mySotaRef.isEmpty { q.mySotaRef = r.mySotaRef }
+        if q.myWwffRef.isEmpty { q.myWwffRef = r.myWwffRef }
+        if q.potaRef.isEmpty { q.potaRef = r.potaRef }
+        if q.sotaRef.isEmpty { q.sotaRef = r.sotaRef }
+        if q.wwffRef.isEmpty { q.wwffRef = r.wwffRef }
         if q.dxcc == nil, let dxcc = r.dxcc {
             q.dxcc = dxcc
             if q.country.isEmpty { q.country = r.country }
@@ -740,6 +767,78 @@ struct LogAwards {
         out += "\nSatellite,QSOs,Grids,States,DXCC\n"
         for s in satellites {
             out += "\(esc(s.name)),\(s.tally.qsos),\(s.tally.grids.count),\(s.tally.states.count),\(s.tally.dxcc.count)\n"
+        }
+        return out
+    }
+}
+
+// MARK: - Worked before
+
+/// Which calls (and VUCC grids) the log already holds, overall and per satellite, for
+/// the FT4 decode list's "new" and "worked before" marks. Built in one pass over the
+/// log (see `QSOStore.workedIndex`); lookups are set membership.
+///
+/// A call is indexed as logged and by its base (the longest `/` part, so `W1AW/P` and
+/// `VE3/W1AW` count as W1AW). Satellites are keyed by `QSOStore.normalizedSat`, so
+/// "FOX-1B (AO-91)" and "AO-91" are the same bird.
+struct WorkedIndex: Equatable, Sendable {
+    /// How the FT4 decode list marks stations already in the log.
+    enum Scope: String, CaseIterable, Sendable {
+        case off, anySatellite = "any", thisSatellite = "sat"
+        var label: String {
+            switch self {
+            case .off: "Off"
+            case .anySatellite: "Any satellite"
+            case .thisSatellite: "This satellite"
+            }
+        }
+    }
+
+    private(set) var calls: Set<String> = []
+    private(set) var grids: Set<String> = []
+    private(set) var callsBySatellite: [String: Set<String>] = [:]
+
+    init(_ qsos: [QSORecord] = []) {
+        for q in qsos {
+            let keys = Self.keys(q.call)
+            if !keys.isEmpty {
+                calls.formUnion(keys)
+                callsBySatellite[QSOStore.normalizedSat(q.sat), default: []].formUnion(keys)
+            }
+            for g in q.grid.uppercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }) {
+                let g4 = String(g.prefix(4))
+                if FT4Engine.isGrid(g4) { grids.insert(g4) }
+            }
+        }
+    }
+
+    /// The calls worked in `scope` (`satellite` names the current one for `.thisSatellite`).
+    func calls(in scope: Scope, satellite: String) -> Set<String> {
+        switch scope {
+        case .off: return []
+        case .anySatellite: return calls
+        case .thisSatellite: return callsBySatellite[QSOStore.normalizedSat(satellite)] ?? []
+        }
+    }
+
+    /// Whether `call` is in `set` (as given or by its base call).
+    static func contains(_ set: Set<String>, call: String) -> Bool {
+        guard !set.isEmpty else { return false }
+        return !keys(call).isDisjoint(with: set)
+    }
+
+    /// Whether `call` was worked (any satellite, or on `satellite` when given).
+    func isWorked(_ call: String, satellite: String? = nil) -> Bool {
+        Self.contains(satellite.map { calls(in: .thisSatellite, satellite: $0) } ?? calls, call: call)
+    }
+
+    /// The call as given plus its base call (longest `/` component), uppercased.
+    private static func keys(_ raw: String) -> Set<String> {
+        let call = raw.trimmingCharacters(in: .whitespaces).uppercased()
+        guard !call.isEmpty, call != "<...>" else { return [] }
+        var out: Set<String> = [call]
+        if call.contains("/"), let base = call.split(separator: "/").max(by: { $0.count < $1.count }) {
+            out.insert(String(base))
         }
         return out
     }

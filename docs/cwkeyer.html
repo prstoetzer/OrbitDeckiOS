@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Sending CW — OrbitDeck for iOS</title>
+    <meta name="description" content="Send CW from OrbitDeck for iOS through your radio's own keyer (Icom CI-V, Kenwood, FlexRadio CWX) or as MCW audio: F1–F12 macros with tokens, a live keyboard, Stop, speed, the CW uplink toggle for linear transponders and Doppler hold while sending.">
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <header class="site-header">
+        <nav class="nav">
+            <a class="brand" href="index.html"><span class="dot"></span>OrbitDeck</a>
+            <a class="navlink" href="index.html">Home</a>
+            <a class="navlink" href="documentation.html">Documentation</a>
+            <a class="navlink" href="tinybasic.html">Tiny BASIC</a>
+            <a class="navlink" href="catcontrol.html">Rig Control</a>
+            <a class="navlink" href="rotator.html">Rotator</a>
+            <a class="navlink" href="logging.html">Logging</a>
+            <a class="navlink" href="digitalmodes.html" aria-current="page">Digital Modes</a>
+            <a class="navlink" href="source.html">Source</a>
+            <a class="navlink" href="privacy.html">Privacy</a>
+        </nav>
+    </header>
+
+    <section class="container">
+        <p><a href="digitalmodes.html">&larr; Digital Modes</a></p>
+        <h1>Sending CW</h1>
+        <p class="section-intro">New in 1.2: OrbitDeck can send Morse for you, from twelve macros or a live keyboard. On radios with a CAT keyer it hands the text to the radio's own keyer, so no audio path is needed; otherwise it plays a keyed tone (MCW) into the radio's audio input. It pairs with the <a href="digitalmodes.html#cw">CW decoder</a> for a complete CW station on a phone.</p>
+
+        <div class="doc">
+            <aside class="toc">
+                <h4>Contents</h4>
+                <a href="#where">Where it lives</a>
+                <a href="#setup">Turning it on</a>
+                <a href="#methods">Radio keyer or MCW</a>
+                <a href="#radios">Radios with a CAT keyer</a>
+                <a href="#operating">Operating</a>
+                <a href="#macros">Macros &amp; tokens</a>
+                <a href="#uplink">CW uplink on linear transponders</a>
+                <a href="#doppler">Doppler while sending</a>
+                <a href="#safety">Transmit safety</a>
+                <a href="#troubleshooting">Troubleshooting</a>
+            </aside>
+
+            <div class="doc-body">
+                <h2 id="where">Where it lives</h2>
+                <ul>
+                    <li><strong>Home &rarr; CW decoder card &rarr; Send CW</strong>: a fold-out panel under the decoder's Setup. It opens on its own while CW sending is on, and can be folded away.</li>
+                    <li><strong>Home &rarr; CW keyer card</strong>: when the decoder card is hidden (no audio input) but CW sending is on, a separate <strong>CW keyer</strong> card appears as long as the radio is connected or an audio interface is attached. The keyer only needs the CAT link (or an audio interface for MCW).</li>
+                    <li><strong>Radio screen &rarr; CW keyer card</strong>: shown while CW sending is on and the radio is connected, so you can work CW from the Radio screen.</li>
+                </ul>
+                <p>All three show the same panel and the same queue.</p>
+
+                <h2 id="setup">Turning it on</h2>
+                <p>Open <strong>Keyer setup</strong> at the bottom of the panel and turn on <strong>Send CW</strong>. Setup also has:</p>
+                <ul>
+                    <li><strong>Speed</strong>: 5–60&nbsp;WPM. It's sent to the radio's keyer when the radio connects and when you change it, not before every message (Icom keyers run 6–48&nbsp;WPM).</li>
+                    <li><strong>Send with</strong>: <strong>Radio keyer</strong> or <strong>MCW audio</strong> (see <a href="#methods">below</a>).</li>
+                    <li><strong>CW pitch</strong> (radio keyer): 300–1200&nbsp;Hz, the offset used by <a href="#uplink">CW uplink</a>. Match it to the radio's CW pitch.</li>
+                    <li><strong>MCW tone</strong> (300–1500&nbsp;Hz) and <strong>MCW level</strong> (MCW audio): set the level like a digital mode, with just enough drive for full power and no ALC action.</li>
+                    <li><strong>Macros</strong>: F1–F12, each opening an editor, and <strong>Restore default macros</strong>.</li>
+                </ul>
+
+                <h2 id="methods">Radio keyer or MCW</h2>
+                <table>
+                    <thead><tr><th>Send with</th><th>How it goes out</th><th>Needs</th></tr></thead>
+                    <tbody>
+                        <tr><td><strong>Radio keyer</strong></td><td>The text goes to the radio's built-in keyer over CAT (Icom CI-V, Kenwood <code>KY</code>, FlexRadio CWX). The uplink is put in CW, and the radio keys the transmitter itself.</td><td>A connected radio with a CAT keyer, in CW mode, with <strong>break-in</strong> (semi or full BK-IN) on. No audio path.</td></tr>
+                        <tr><td><strong>MCW audio</strong></td><td>A keyed tone through the audio input (USB audio or Icom network audio), keyed by CAT PTT, or by VOX without CAT. On SSB the tone is your carrier offset; on FM it's sent as modulated CW.</td><td>An audio interface to the radio, and an SSB or FM uplink (not CW).</td></tr>
+                    </tbody>
+                </table>
+                <p>With <strong>Radio keyer</strong> chosen and a radio that has no CAT keyer, OrbitDeck uses MCW instead. With no CAT radio set up at all, CW goes out as MCW audio keyed by VOX. The panel's status line shows which method is in use (<em>Radio keyer over CAT</em>, <em>MCW audio · CAT PTT</em> or <em>MCW audio · VOX</em>) and <strong>Ready</strong>, <strong>Sending</strong> or <strong>Not ready</strong> with the reason.</p>
+                <div class="note"><strong>Break-in must be on.</strong> The radio's keyer keys the transmitter itself, so set semi or full break-in (BK-IN, or QSK/delay on a FlexRadio) on the radio. Without it the radio sends sidetone only.</div>
+
+                <h2 id="radios">Radios with a CAT keyer</h2>
+                <ul>
+                    <li><strong>Icom</strong>: IC-705, IC-905, IC-9700, IC-9100 and IC-7100 (CI-V "send CW message").</li>
+                    <li><strong>Kenwood</strong>: TS-2000, TS-590S/SG, TS-890S and TS-990S (<code>KY</code>, with the radio's buffer polled so text isn't dropped).</li>
+                    <li><strong>FlexRadio</strong>: every SmartSDR model, through CWX (see <a href="flexradio.html">FlexRadio</a>).</li>
+                </ul>
+                <p>Other radios, the Yaesu binary protocols, the handhelds and <code>rigctld</code> have no CAT text keyer in OrbitDeck; use MCW audio with them.</p>
+
+                <h2 id="operating">Operating</h2>
+                <ul>
+                    <li>Fill in <strong>Their call</strong>, <strong>RST sent</strong> (5NN by default) and optionally <strong>Their grid</strong>. The macros use these fields.</li>
+                    <li>Tap a macro button (<strong>F1</strong>–<strong>F12</strong>) to queue it. Touch and hold a macro to edit it.</li>
+                    <li>Type in <strong>Keyboard</strong> (<em>Type to send…</em>): characters are sent as you type, so you can send ahead of the keyer.</li>
+                    <li>The panel shows what has been <strong>Sent</strong> and what is still <strong>Queued</strong>.</li>
+                    <li><strong>Stop</strong> clears the queue and stops the keyer at once (on the radio's keyer as well as MCW).</li>
+                </ul>
+
+                <h2 id="macros">Macros &amp; tokens</h2>
+                <p>Each macro has a button label and the text it sends. The editor shows a preview with the tokens filled in. The tokens:</p>
+                <table>
+                    <thead><tr><th>Token</th><th>Sends</th></tr></thead>
+                    <tbody>
+                        <tr><td><code>{MYCALL}</code></td><td>Your callsign (Log settings <em>My call</em>)</td></tr>
+                        <tr><td><code>{CALL}</code></td><td>The <strong>Their call</strong> field</td></tr>
+                        <tr><td><code>{GRID}</code> or <code>{MYGRID}</code></td><td>Your own 4-character grid. Both tokens mean your grid.</td></tr>
+                        <tr><td><code>{RST}</code></td><td>The <strong>RST sent</strong> field</td></tr>
+                        <tr><td><code>{SAT}</code></td><td>The satellite's name</td></tr>
+                        <tr><td><code>{SAVEQSO}</code></td><td>Nothing on the air: it logs the QSO (mode CW) once the message has been sent. It needs a call in <strong>Their call</strong>.</td></tr>
+                    </tbody>
+                </table>
+                <p>Tokens are case-insensitive, an unknown <code>{…}</code> is dropped rather than sent as letters, and an empty field leaves no extra spaces. The defaults are CQ (<code>CQ SAT {MYCALL} {MYCALL} K</code>), Call + RST, TU 73 (which logs the QSO), My call, Grid, RST, AGN?, Call?, QRZ?, R R, QRL? and SK.</p>
+
+                <h2 id="uplink">CW uplink on linear transponders</h2>
+                <p>The radio's keyer only sends in CW mode. On a linear transponder you can either put both legs in CW (the <strong>SSB | CW</strong> switch on Home's Live Doppler card, see <a href="catcontrol.html#modes">Rig Control</a>), or keep the downlink in USB/LSB and put only the uplink in CW:</p>
+                <ul>
+                    <li>Turn on <strong>CW uplink</strong> in the panel (or <strong>CW uplink only (SSB downlink)</strong> under Settings &rarr; Rig Control &rarr; Tuning). When the uplink is in SSB, the panel offers a <strong>CW uplink</strong> button.</li>
+                    <li>The carrier is offset by the <strong>CW pitch</strong>, so your signal comes back through the transponder as that tone instead of at zero beat.</li>
+                    <li>Turning it off restores the uplink's sideband.</li>
+                </ul>
+                <p>MCW needs the opposite: it's a tone through the audio input, so the uplink must be in SSB or FM. When the uplink is in CW, the panel offers an <strong>SSB uplink</strong> button. On an FM transponder, use MCW audio.</p>
+
+                <h2 id="doppler">Doppler while sending</h2>
+                <p>While text is on the air through the radio's keyer, OrbitDeck holds the uplink's Doppler correction still, so the keyer isn't interrupted by frequency writes mid-character. On a radio where the uplink and downlink share one VFO, the downlink is held too. Tuning resumes as soon as the queue is sent.</p>
+
+                <h2 id="safety">Transmit safety</h2>
+                <ul>
+                    <li>CW takes the transmitter like any other keyer: while it's sending, FT4, packet and remote voice are refused (and CW is refused while one of them has the transmitter, <em>Transmitter in use by …</em>).</li>
+                    <li>Sending stops at the maximum key time, on <strong>Stop all</strong>, when the radio disconnects, and when OrbitDeck goes to the background.</li>
+                    <li>CW is refused on a receive-only transponder.</li>
+                </ul>
+                <p>See <a href="catcontrol.html#safety">Transmit safety</a> on the Rig Control page.</p>
+
+                <h2 id="troubleshooting">Troubleshooting</h2>
+                <ul>
+                    <li><strong>Sidetone but no RF</strong>: turn on break-in on the radio.</li>
+                    <li><strong>"has no CI-V command for sending CW text"</strong> or <strong>"has no KY command"</strong>: the radio has no CAT keyer; choose <strong>MCW audio</strong>.</li>
+                    <li><strong>"MCW needs an audio interface"</strong>: connect a USB audio interface or an Icom network-audio radio.</li>
+                    <li><strong>"No call to log"</strong>: a macro with <code>{SAVEQSO}</code> was sent with <strong>Their call</strong> empty.</li>
+                    <li><strong>Speed doesn't change</strong>: speed is sent when the radio connects and when you change it; if you changed it on the radio, change it once in OrbitDeck too.</li>
+                </ul>
+                <div class="note">CW keying over CAT was written from the radios' published command references and hasn't yet been tried on every model. If something misbehaves, capture a <a href="catcontrol.html#diagnostics">CAT monitor</a> trace and send it with your report.</div>
+            </div>
+        </div>
+    </section>
+
+    <footer class="site-footer">
+        <div class="container">
+            <span>&copy; 2026 Paul Stoetzer, N8HM</span>
+            <span>
+                <a href="index.html">Home</a> &nbsp;·&nbsp;
+                <a href="documentation.html">Documentation</a> &nbsp;·&nbsp;
+                <a href="https://www.amsat.org" rel="noopener">Support AMSAT</a>
+            </span>
+        </div>
+    </footer>
+</body>
+</html>

@@ -14,7 +14,9 @@ struct OrbitDeckIOSApp: App {
     @StateObject private var voice = RemoteVoiceController()
     @StateObject private var autoSwitch = AutoSwitchController()
     @StateObject private var packet = PacketEngine()
+    @StateObject private var ssdv = SSDVReceiver()
     @StateObject private var cw = CWDecoder()
+    @StateObject private var cwKeyer = CWKeyer()
     @StateObject private var liveActivity = LiveActivityController()
     @Environment(\.scenePhase) private var scenePhase
 
@@ -22,6 +24,8 @@ struct OrbitDeckIOSApp: App {
         // Background refresh for the next-pass Live Activity; must be registered
         // before launch finishes, including a cold launch in the background.
         LiveActivityController.registerBackgroundRefresh()
+        // Listen for the watch from the start (see WatchSyncService.activate).
+        WatchSyncService.shared.activate()
     }
 
     var body: some Scene {
@@ -39,7 +43,9 @@ struct OrbitDeckIOSApp: App {
                 .environmentObject(voice)
                 .environmentObject(autoSwitch)
                 .environmentObject(packet)
+                .environmentObject(ssdv)
                 .environmentObject(cw)
+                .environmentObject(cwKeyer)
                 .environmentObject(liveActivity)
                 .preferredColorScheme(.dark)
                 .task {
@@ -53,8 +59,15 @@ struct OrbitDeckIOSApp: App {
                     recorder.attach(qsoLog)
                     sstv.attach(qsoLog)
                     ft4.attach(rig: rig, qso: qsoLog)
+                    // Per-satellite TX audio delay: follows the selected satellite.
+                    ft4.satelliteTxAudioDelayOverride = { [weak orbit = store] in
+                        guard let orbit, let id = orbit.selectedSatellite?.id else { return nil }
+                        return orbit.txDelayOverride(for: id).ft4AudioDelayMs
+                    }
                     voice.attach(rig: rig, hub: audio)
                     packet.attach(rig: rig, audio: audio, store: store, qso: qsoLog)
+                    cwKeyer.attach(rig: rig, qso: qsoLog, store: store, decoder: cw, audio: audio)
+                    ssdv.attach(packet: packet, qso: qsoLog, store: store)
                     await store.bootstrap()
                     // After bootstrap so the first tick sees the loaded catalog/selection.
                     autoSwitch.attach(store)

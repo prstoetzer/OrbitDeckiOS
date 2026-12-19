@@ -19,6 +19,10 @@ enum RotatorProtocolKind: String, Codable, Sendable, CaseIterable, Identifiable 
     case easycomm3    // Easycomm III (II grammar; velocity ignored)
     case spid         // SPID Rot2Prog / MD-01/02 (binary)
     case saebrtrack   // SAEBRTrack (Arduino/SatPC32 compact ASCII, serial)
+    case dcu1         // Hy-Gain DCU-1 (ASCII "AP1xxx;AM1;", azimuth only)
+    case rt21         // Green Heron RT-21 (DCU-1 superset, tenths; azimuth only)
+    case antRunner    // AntRunner (GRBL G-code, serial; X = az, Y = el in degrees)
+    case spidNet      // SPID MD-01/02 Ethernet port (Rot2Prog binary over TCP)
     case rotctld      // Hamlib NET rotctl over TCP
     case pstRotator   // PstRotator over UDP
     case urc          // OZ9AAR URC (TCP/JSON)
@@ -32,6 +36,10 @@ enum RotatorProtocolKind: String, Codable, Sendable, CaseIterable, Identifiable 
         case .easycomm3: "Easycomm III"
         case .spid: "SPID Rot2Prog (MD-01/02)"
         case .saebrtrack: "SAEBRTrack (serial)"
+        case .dcu1: "Hy-Gain DCU-1 (azimuth)"
+        case .rt21: "Green Heron RT-21 (azimuth)"
+        case .antRunner: "AntRunner (GRBL)"
+        case .spidNet: "SPID MD-01/02 (TCP)"
         case .rotctld: "rotctld (Hamlib NET, TCP)"
         case .pstRotator: "PstRotator (UDP)"
         case .urc: "OZ9AAR URC (TCP/JSON)"
@@ -42,8 +50,11 @@ enum RotatorProtocolKind: String, Codable, Sendable, CaseIterable, Identifiable 
         switch self {
         case .gs232: "GS-232"
         case .easycomm1, .easycomm2, .easycomm3: "Easycomm"
-        case .spid: "SPID"
+        case .spid, .spidNet: "SPID"
         case .saebrtrack: "SAEBRTrack"
+        case .dcu1: "DCU-1"
+        case .rt21: "Green Heron RT-21"
+        case .antRunner: "AntRunner"
         case .rotctld: "rotctld"
         case .pstRotator: "PstRotator"
         case .urc: "OZ9AAR URC"
@@ -59,12 +70,22 @@ enum RotatorProtocolKind: String, Codable, Sendable, CaseIterable, Identifiable 
         for k in kinds where !names.contains(k.familyName) { names.append(k.familyName) }
         return names.joined(separator: ", ")
     }
-    var isNetwork: Bool { self == .rotctld || self == .pstRotator || self == .urc }
+    var isNetwork: Bool { self == .rotctld || self == .pstRotator || self == .urc || self == .spidNet }
     var isSerial: Bool { !isNetwork }
-    var usesTCP: Bool { self == .rotctld || self == .urc }
+    var usesTCP: Bool { self == .rotctld || self == .urc || self == .spidNet }
     var defaultPort: Int {
-        switch self { case .rotctld: 4533; case .urc: 1111; default: 12000 }
+        switch self { case .rotctld: 4533; case .urc: 1111; case .spidNet: 23; default: 12000 }
     }
+    /// The controller's factory serial rate (informational for BLE: set on the adapter).
+    /// DCU-1 and the RT-21 run at 4800 8N1; GRBL at 115200.
+    var defaultBaud: Int {
+        switch self { case .dcu1, .rt21: 4800; case .antRunner: 115200; default: 9600 }
+    }
+    /// The SPID Rot2Prog binary protocol, over serial or the MD-01/02 Ethernet port.
+    var isSPID: Bool { self == .spid || self == .spidNet }
+    /// The controller has no elevation axis on this link (DCU-1, and the RT-21: an
+    /// RT-21 Az/El drives elevation from a second controller on its own serial port).
+    var azimuthOnlyHardware: Bool { self == .dcu1 || self == .rt21 }
     /// The controller answers a position query we can poll safely. PstRotator's UDP
     /// path is one-way (its reply comes on another port), and SAEBRTrack has no query
     /// that isn't misread as a goto.
@@ -167,11 +188,25 @@ struct RotatorConfig: Codable, Sendable, Equatable {
     var minElevationDeg = 0.0       // only track above this elevation (0 = whole visible pass)
     var updateMs = 1000             // pointing loop period
     var gs232AzOnly = false         // GS-232 azimuth-only controller: send "Maaa", not "Waaa eee"
+    var gs232GapMs = 150            // GS-232: minimum gap between commands (slow interfaces; 0 = none)
+    var spidNegativeEl = false      // SPID MD-01/02: allow a park (and manual) elevation below the horizon
+    var grblFeed = 2000             // AntRunner/GRBL feed rate for G1 moves (degrees per minute)
     var readBack = true             // poll the actual position (protocols with a position query)
     var belowHorizon: RotBelowHorizon = .park   // Sun/Moon target below the horizon
 
-    /// Azimuth-only pointing is in effect (only GS-232 offers the option).
-    var azimuthOnly: Bool { proto == .gs232 && gs232AzOnly }
+    static let gs232GapRange = 0...1000
+    /// Lowest elevation SPID may be sent with `spidNegativeEl` on. The MD-01/02 also
+    /// enforces its own configured limits.
+    static let spidMinElevation = -30
+
+    /// Azimuth-only pointing is in effect (the GS-232 option, or an azimuth-only protocol).
+    var azimuthOnly: Bool { (proto == .gs232 && gs232AzOnly) || proto.azimuthOnlyHardware }
+    /// Lowest elevation commanded: 0, or (SPID with below-horizon parking on) the park
+    /// elevation when that's negative.
+    var minCommandEl: Double {
+        guard proto.isSPID, spidNegativeEl else { return 0 }
+        return Double(max(Self.spidMinElevation, min(0, parkEl)))
+    }
     /// Flip needs an elevation axis that can pass 90°, so it's off for azimuth-only.
     var flipEnabled: Bool { flip && !azimuthOnly }
 
@@ -197,7 +232,7 @@ extension RotatorConfig {
         case enabled, proto, bleIdentifier, bleName, baud, host, port
         case leadSec, trackLeadSec, azLookSec, azRange, azOffsetDeg, elOffsetDeg, deadbandDeg
         case magCorrect, parkAz, parkEl, flip, minElevationDeg, updateMs, gs232AzOnly
-        case readBack, belowHorizon
+        case readBack, belowHorizon, gs232GapMs, spidNegativeEl, grblFeed
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CK.self)
@@ -225,6 +260,9 @@ extension RotatorConfig {
         r.gs232AzOnly = c.value(Bool.self, .gs232AzOnly, r.gs232AzOnly)
         r.readBack = c.value(Bool.self, .readBack, r.readBack)
         r.belowHorizon = c.value(RotBelowHorizon.self, .belowHorizon, r.belowHorizon)
+        r.gs232GapMs = c.value(Int.self, .gs232GapMs, r.gs232GapMs)
+        r.spidNegativeEl = c.value(Bool.self, .spidNegativeEl, r.spidNegativeEl)
+        r.grblFeed = c.value(Int.self, .grblFeed, r.grblFeed)
         self = r
     }
     func encode(to encoder: Encoder) throws {
@@ -252,6 +290,9 @@ extension RotatorConfig {
         try c.encode(gs232AzOnly, forKey: .gs232AzOnly)
         try c.encode(readBack, forKey: .readBack)
         try c.encode(belowHorizon, forKey: .belowHorizon)
+        try c.encode(gs232GapMs, forKey: .gs232GapMs)
+        try c.encode(spidNegativeEl, forKey: .spidNegativeEl)
+        try c.encode(grblFeed, forKey: .grblFeed)
     }
 }
 
@@ -308,4 +349,84 @@ struct RotatorSendGate: Equatable {
     static func backoff(failures: Int) -> Double {
         min(retryMaxSec, retryMinSec * pow(2, Double(max(0, failures - 1))))
     }
+}
+
+/// Azimuth end-stop guard: turns a target azimuth into the position to command on the
+/// configured axis, never outside its stops, with hysteresis at the seam.
+///
+/// Positions are absolute, so a 0…360° rotator going 350° → 10° turns the long way
+/// through 180° (it can't cross its North stop) — the guard keeps every command inside
+/// 0…360 so no protocol wraps it. Near the seam a target that hovers either side of it
+/// (359° ↔ 1°) would command a full rotation each time it crossed: instead the antenna
+/// holds at the stop on its current side (`previous`) until the target is clearly past,
+/// `hysteresis` degrees beyond it. Once committed to the other side it stays there until
+/// the target comes back past the seam by the same margin, so it can't oscillate.
+///
+/// The seam is North (0/360°) on a 0–360° rotator, South (±180°) on a −180…+180°
+/// rotator, and the 0° / 450° stops on a 0–450° rotator, which also prefers the turn
+/// nearest its current position in the 0…90° overlap (and honors a lookahead
+/// pre-commit: an input ≥ 360° stays on the upper turn).
+enum RotatorAzGuard {
+    /// How far past the seam a target must be before the antenna swings round.
+    static let seamHysteresisDeg = 5.0
+
+    static func resolve(_ az: Double, previous: Double?, range: RotAzRange, hysteresis: Double) -> Double {
+        let t = wrap360(az)
+        let h = max(0, hysteresis)
+        switch range {
+        case .az360:
+            guard let p = previous, h > 0 else { return t }
+            if t < h, p > 180 { return 360 }                // high side: hold at the CW stop
+            if t > 360 - h, p < 180 { return 0 }            // low side: hold at the CCW stop
+            return t
+        case .az180:
+            let s = t > 180 ? t - 360 : t                   // (−180, 180]
+            guard let p = previous, h > 0 else { return s }
+            if s < -180 + h, p > 0 { return 180 }
+            if s > 180 - h, p < 0 { return -180 }
+            return s
+        case .az450:
+            var r = t
+            if t <= 90 {
+                if az >= 360 { r = t + 360 }                 // pre-committed to the upper turn
+                else if let p = previous, abs(p - (t + 360)) < abs(p - t) { r = t + 360 }
+            }
+            guard let p = previous, h > 0 else { return r }
+            if r > 90, r < 90 + h, p > 360 { return 450 }   // upper turn: hold at the CW stop
+            if r > 360 - h, r < 360, p < 180 { return 0 }   // lower turn: hold at the CCW stop
+            return r
+        }
+    }
+
+    private static func wrap360(_ d: Double) -> Double {
+        var a = d.truncatingRemainder(dividingBy: 360)
+        if a < 0 { a += 360 }
+        return a
+    }
+}
+
+/// Minimum gap between commands for a slow controller interface (GS-232), with
+/// coalescing: each point takes a ticket when it's queued, and after waiting out the
+/// gap only the newest ticket is sent — an older target overtaken while it waited is
+/// dropped, so the controller only ever gets the latest one.
+struct RotatorCommandPacer: Equatable {
+    /// When the last command went out.
+    private(set) var lastSendAt: Date?
+    /// The newest point queued.
+    private(set) var latestTicket = 0
+
+    /// Queue a point; returns its ticket.
+    mutating func enqueue() -> Int { latestTicket += 1; return latestTicket }
+
+    /// The ticket is still the newest point (not superseded while it waited).
+    func isLatest(_ ticket: Int) -> Bool { ticket == latestTicket }
+
+    /// Seconds to wait before the next command may go out.
+    func delay(gapSec: Double, now: Date) -> TimeInterval {
+        guard gapSec > 0, let last = lastSendAt else { return 0 }
+        return max(0, gapSec - now.timeIntervalSince(last))
+    }
+
+    mutating func didSend(at now: Date) { lastSendAt = now }
+    mutating func reset() { lastSendAt = nil }
 }

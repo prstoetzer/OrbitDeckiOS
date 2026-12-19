@@ -1769,3 +1769,376 @@ final class RigctldServer: ObservableObject {
 
     """
 }
+
+// MARK: - FlexRadio SmartSDR transport (TCP 4992) and discovery (UDP 4992)
+
+/// A FlexRadio SmartSDR TCP/IP API link. Line-oriented: `send` takes one command's text
+/// (no `C<seq>|` prefix — the transport numbers it), and `command` also waits for the
+/// radio's `R<seq>|…` reply. Every received line is folded into a `FlexRadioState`, so
+/// slice frequencies (follow-the-dial, ISO) are read from status updates with no polling.
+/// Keepalive: `keepalive enable` plus a `ping` each second; a radio that stops answering
+/// for `silenceTimeout` counts as a dropped link (`onDisconnect`), like the Icom LAN path.
+final class FlexTransport: NSObject, CATTransport, @unchecked Sendable {
+    struct Reply: Sendable, Equatable {
+        let status: UInt32
+        let message: String
+        var ok: Bool { status == 0 }
+    }
+
+    static let pingInterval: TimeInterval = 1
+    static let silenceTimeout: TimeInterval = 10
+
+    private let host: String
+    private let port: UInt16
+    private let program: String
+    private let connectTimeout: TimeInterval
+    private let queue = DispatchQueue(label: "org.orbitdeck.cat.flex")
+
+    // Touched only on `queue`.
+    private var conn: NWConnection?
+    private var lineBuffer = Data()
+    private var nextSeq = 1
+    private var waiters: [Int: CheckedContinuation<Reply?, Never>] = [:]
+    private var pingSeqs = Set<Int>()
+    /// Fire-and-forget commands awaiting their reply, so a refusal can be logged.
+    private var unawaited: [Int: String] = [:]
+    private var connectCont: CheckedContinuation<Void, Error>?
+    private var keepalive: DispatchSourceTimer?
+    private var lastRxNanos: UInt64 = 0
+
+    // Behind `lock`.
+    private let lock = NSLock()
+    private var radioState = FlexRadioState()
+    private var connected = false
+    private var rxLog: [UInt8] = []
+    private var lastLogNanos: UInt64 = 0
+
+    var onDisconnect: (@Sendable () -> Void)?
+    var isConnected: Bool { lock.withLock { connected } }
+    /// Everything the radio has reported so far (slices, radio, clients, interlock).
+    var state: FlexRadioState { lock.withLock { radioState } }
+
+    init(host: String, port: UInt16 = FlexProtocol.port, program: String = "OrbitDeck", connectTimeout: TimeInterval = 10) {
+        self.host = host.trimmingCharacters(in: .whitespaces)
+        self.port = port
+        self.program = program
+        self.connectTimeout = connectTimeout
+        super.init()
+    }
+
+    /// Opens TCP and waits for the radio's handle line (`H…`), then registers the program
+    /// name and starts the keepalive.
+    func connect() async throws {
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            queue.async {
+                guard !self.host.isEmpty, let p = NWEndpoint.Port(rawValue: self.port) else {
+                    cont.resume(throwing: CATError.network("Enter the FlexRadio's IP address."))
+                    return
+                }
+                self.lock.withLock { self.radioState = FlexRadioState(); self.rxLog.removeAll() }
+                self.connectCont = cont
+                self.queue.asyncAfter(deadline: .now() + self.connectTimeout) { [weak self] in
+                    guard let self, let c = self.connectCont else { return }
+                    self.connectCont = nil
+                    self.closeConnection()
+                    c.resume(throwing: CATError.connectTimeout)
+                }
+                let c = NWConnection(host: NWEndpoint.Host(self.host), port: p, using: .tcp)
+                self.conn = c
+                c.stateUpdateHandler = { [weak self, weak c] state in
+                    guard let self, let c, c === self.conn else { return }
+                    switch state {
+                    case .ready:
+                        self.lastRxNanos = DispatchTime.now().uptimeNanoseconds
+                        self.receiveLoop(c)
+                    case .failed(let e), .waiting(let e):
+                        self.linkLost("Can't reach the FlexRadio: \(e.localizedDescription)")
+                    default:
+                        break
+                    }
+                }
+                c.start(queue: self.queue)
+            }
+        }
+    }
+
+    func disconnect() async {
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            queue.async {
+                self.lock.withLock { self.connected = false }
+                if let c = self.connectCont { self.connectCont = nil; c.resume(throwing: CATError.notConnected) }
+                self.keepalive?.cancel(); self.keepalive = nil
+                // A short grace period so the last commands (unkey, slice removal) leave first.
+                self.queue.asyncAfter(deadline: .now() + .milliseconds(100)) {
+                    self.closeConnection()
+                    cont.resume()
+                }
+            }
+        }
+    }
+
+    func send(_ bytes: [UInt8]) async throws {
+        let command = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !command.isEmpty else { return }
+        guard isConnected else { throw CATError.notConnected }
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            queue.async {
+                self.write(command, waiter: nil) { error in
+                    if let error { cont.resume(throwing: error) } else { cont.resume() }
+                }
+            }
+        }
+    }
+
+    /// Send `command` and wait up to `timeout` for its reply; nil on timeout or a dropped link.
+    func command(_ command: String, timeout: TimeInterval = 2) async -> Reply? {
+        guard isConnected else { return nil }
+        return await withCheckedContinuation { (cont: CheckedContinuation<Reply?, Never>) in
+            queue.async {
+                guard let seq = self.write(command, waiter: cont, completion: nil) else { return }
+                self.queue.asyncAfter(deadline: .now() + timeout) { [weak self] in
+                    self?.waiters.removeValue(forKey: seq)?.resume(returning: nil)
+                }
+            }
+        }
+    }
+
+    /// Lines received since the last read (replies, status, messages — not ping replies),
+    /// for the CAT monitor. Waits up to `maxWait` for the first one.
+    func readAvailable(maxWait: TimeInterval) async -> [UInt8] {
+        await withCheckedContinuation { (cont: CheckedContinuation<[UInt8], Never>) in
+            queue.async {
+                let start = DispatchTime.now().uptimeNanoseconds
+                let cap = UInt64(max(0, maxWait) * 1_000_000_000)
+                @Sendable func poll() {
+                    let (has, quiet) = self.lock.withLock {
+                        (!self.rxLog.isEmpty, DispatchTime.now().uptimeNanoseconds &- self.lastLogNanos > 80_000_000)
+                    }
+                    if (has && quiet) || DispatchTime.now().uptimeNanoseconds &- start >= cap {
+                        cont.resume(returning: self.lock.withLock { let o = self.rxLog; self.rxLog.removeAll(); return o })
+                    } else {
+                        self.queue.asyncAfter(deadline: .now() + .milliseconds(20)) { poll() }
+                    }
+                }
+                poll()
+            }
+        }
+    }
+
+    // MARK: Queue-confined internals
+
+    /// Number and write one command. Returns its sequence number, or nil when it couldn't
+    /// be sent (the waiter and completion have then been answered already).
+    @discardableResult
+    private func write(_ command: String, waiter: CheckedContinuation<Reply?, Never>?, ping: Bool = false,
+                       completion: (@Sendable (Error?) -> Void)?) -> Int? {
+        guard let conn, isConnected else {
+            waiter?.resume(returning: nil)
+            completion?(CATError.notConnected)
+            return nil
+        }
+        let seq = nextSeq
+        nextSeq = nextSeq >= 999_999_999 ? 1 : nextSeq + 1
+        lock.withLock { radioState.noteSent(seq: seq, command: command) }
+        if let waiter { waiters[seq] = waiter }
+        if ping { pingSeqs.insert(seq) }
+        if waiter == nil, !ping {
+            if unawaited.count >= 256 { unawaited.removeAll() }
+            unawaited[seq] = command
+        }
+        conn.send(content: Data(FlexProtocol.commandLine(seq: seq, command).utf8), completion: .contentProcessed { error in
+            completion?(error.map { CATError.network($0.localizedDescription) })
+        })
+        return seq
+    }
+
+    private func receiveLoop(_ c: NWConnection) {
+        c.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] data, _, complete, error in
+            guard let self, c === self.conn else { return }
+            if let data, !data.isEmpty { self.ingest(data) }
+            if complete || error != nil {
+                self.linkLost(error.map { "FlexRadio link error: \($0.localizedDescription)" } ?? "The FlexRadio closed the connection.")
+                return
+            }
+            self.receiveLoop(c)
+        }
+    }
+
+    private func ingest(_ data: Data) {
+        lastRxNanos = DispatchTime.now().uptimeNanoseconds
+        lineBuffer.append(data)
+        while let nl = lineBuffer.firstIndex(of: 0x0A) {
+            let text = String(decoding: lineBuffer.subdata(in: lineBuffer.startIndex..<nl), as: UTF8.self)
+            lineBuffer.removeSubrange(lineBuffer.startIndex...nl)
+            handleLine(text)
+        }
+        if lineBuffer.count > 1_000_000 { lineBuffer.removeAll() }     // no newline in a megabyte: not SmartSDR
+    }
+
+    private func handleLine(_ text: String) {
+        let line = FlexProtocol.parseLine(text)
+        if case .unknown(let s) = line, s.isEmpty { return }
+        var isPing = false
+        if case .reply(let seq, _, _) = line { isPing = pingSeqs.remove(seq) != nil }
+        lock.withLock {
+            radioState.ingest(line)
+            if !isPing {
+                rxLog.append(contentsOf: Array((text + "\n").utf8))
+                if rxLog.count > 16_384 { rxLog.removeFirst(rxLog.count - 16_384) }
+                lastLogNanos = DispatchTime.now().uptimeNanoseconds
+            }
+        }
+        switch line {
+        case .handle:
+            guard let c = connectCont else { return }
+            connectCont = nil
+            lock.withLock { connected = true }
+            write(FlexProtocol.clientProgram(program), waiter: nil, completion: nil)
+            write(FlexProtocol.keepaliveEnable, waiter: nil, completion: nil)
+            startKeepalive()
+            c.resume()
+        case .reply(let seq, let status, let message):
+            waiters.removeValue(forKey: seq)?.resume(returning: Reply(status: status, message: message))
+            if let command = unawaited.removeValue(forKey: seq), status != 0 {
+                ODLog.shared.log("FlexRadio refused \"\(command)\": \(String(format: "0x%08X", status)) \(message)", category: "cat")
+            }
+        default:
+            break
+        }
+    }
+
+    private func startKeepalive() {
+        keepalive?.cancel()
+        let t = DispatchSource.makeTimerSource(queue: queue)
+        t.schedule(deadline: .now() + Self.pingInterval, repeating: Self.pingInterval)
+        t.setEventHandler { [weak self] in
+            guard let self, self.isConnected else { return }
+            let silentSec = Double(DispatchTime.now().uptimeNanoseconds &- self.lastRxNanos) / 1e9
+            if silentSec > Self.silenceTimeout {
+                self.linkLost("The FlexRadio stopped answering.")
+                return
+            }
+            self.write(FlexProtocol.ping, waiter: nil, ping: true, completion: nil)
+        }
+        t.resume()
+        keepalive = t
+    }
+
+    /// An unexpected drop (or a failure while connecting): clean up, then tell the owner.
+    private func linkLost(_ reason: String) {
+        let wasConnected = lock.withLock { let w = connected; connected = false; return w }
+        closeConnection()
+        if let c = connectCont { connectCont = nil; c.resume(throwing: CATError.network(reason)) }
+        if wasConnected {
+            ODLog.shared.log("FlexRadio link lost: \(reason)", category: "cat")
+            onDisconnect?()
+        }
+    }
+
+    private func closeConnection() {
+        keepalive?.cancel(); keepalive = nil
+        conn?.stateUpdateHandler = nil
+        conn?.cancel(); conn = nil
+        lineBuffer.removeAll()
+        pingSeqs.removeAll()
+        unawaited.removeAll()
+        let pending = waiters; waiters.removeAll()
+        for w in pending.values { w.resume(returning: nil) }
+    }
+}
+
+/// Listens for FlexRadio VITA-49 discovery broadcasts on UDP 4992 and lists the radios.
+/// iOS only delivers broadcast UDP to apps that hold Apple's multicast networking
+/// entitlement (`com.apple.developer.networking.multicast`), which OrbitDeck doesn't have,
+/// so on a device this usually hears nothing — the radio's IP is entered by hand instead.
+@MainActor
+final class FlexDiscovery: ObservableObject {
+    @Published private(set) var radios: [FlexDiscoveredRadio] = []
+    @Published private(set) var listening = false
+    @Published private(set) var problem: String?
+    private var listener: FlexDiscoveryListener?
+
+    func start() {
+        guard listener == nil else { return }
+        problem = nil
+        let l = FlexDiscoveryListener { [weak self] radio in
+            Task { @MainActor in self?.found(radio) }
+        }
+        if let error = l.start() { problem = error; return }
+        listener = l
+        listening = true
+    }
+
+    func stop() {
+        listener?.stop(); listener = nil
+        listening = false
+    }
+
+    private func found(_ radio: FlexDiscoveredRadio) {
+        if let i = radios.firstIndex(where: { $0.id == radio.id }) {
+            if radios[i] != radio { radios[i] = radio }
+        } else {
+            radios.append(radio)
+        }
+    }
+}
+
+/// The BSD UDP socket behind `FlexDiscovery` (bound to 4992 with address/port reuse, so it
+/// coexists with other SmartSDR apps).
+final class FlexDiscoveryListener: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "org.orbitdeck.cat.flex.discovery")
+    private let onRadio: @Sendable (FlexDiscoveredRadio) -> Void
+    private var source: DispatchSourceRead?
+
+    init(onRadio: @escaping @Sendable (FlexDiscoveredRadio) -> Void) { self.onRadio = onRadio }
+
+    /// Start listening; returns an error message when the socket can't be opened.
+    func start() -> String? {
+        let fd = socket(AF_INET, SOCK_DGRAM, Int32(IPPROTO_UDP))
+        guard fd >= 0 else { return "Couldn't open a UDP socket for discovery (error \(errno))." }
+        var yes: Int32 = 1
+        let size = socklen_t(MemoryLayout<Int32>.size)
+        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, size)
+        setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &yes, size)
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = FlexProtocol.port.bigEndian
+        addr.sin_addr = in_addr(s_addr: 0)          // INADDR_ANY
+        let bound = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        }
+        guard bound == 0 else {
+            let e = errno
+            close(fd)
+            return "Couldn't listen on UDP \(FlexProtocol.port) for discovery (error \(e))."
+        }
+        let onRadio = self.onRadio
+        let src = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+        src.setEventHandler {
+            var buf = [UInt8](repeating: 0, count: 4096)
+            var from = sockaddr_in()
+            var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+            let n = buf.withUnsafeMutableBytes { raw in
+                withUnsafeMutablePointer(to: &from) {
+                    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { recvfrom(fd, raw.baseAddress, raw.count, 0, $0, &len) }
+                }
+            }
+            guard n > 0 else { return }
+            var ipBuf = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+            var a = from.sin_addr
+            inet_ntop(AF_INET, &a, &ipBuf, socklen_t(INET_ADDRSTRLEN))
+            let ip = String(decoding: ipBuf.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+            if let radio = FlexProtocol.parseDiscovery(Array(buf[0..<n]), from: ip) { onRadio(radio) }
+        }
+        src.setCancelHandler { close(fd) }
+        src.resume()
+        source = src
+        return nil
+    }
+
+    func stop() {
+        source?.cancel()
+        source = nil
+    }
+}

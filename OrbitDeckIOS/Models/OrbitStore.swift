@@ -15,7 +15,17 @@ import WatchConnectivity
 
 @MainActor
 final class OrbitStore: ObservableObject {
-    @Published var satellites: [SatelliteRecord] = []
+    @Published var satellites: [SatelliteRecord] = [] {
+        didSet { rebuildDatabaseNotices() }
+    }
+    /// SatNOGS satellite status by NORAD id, for the ones that aren't "alive"
+    /// ("dead", "re-entered", "future"); refreshed with the transmitter database.
+    @Published private(set) var satNOGSStatuses: [UInt: String] = [:] {
+        didSet { rebuildDatabaseNotices() }
+    }
+    /// Notices derived from the SatNOGS database, by NORAD id (only satellites
+    /// that have any). Rebuilt whenever the catalog or its transmitters change.
+    @Published private(set) var databaseNotices: [UInt: [SatelliteNotice]] = [:]
     @Published var preferences = StorePreferences() {
         didSet {
             savePreferences()
@@ -142,6 +152,10 @@ final class OrbitStore: ObservableObject {
         if let data = try? Data(contentsOf: Self.transpondersCacheURL),
            let cached = try? JSONDecoder().decode([String: [TransponderRecord]].self, from: data) {
             allTransponders = cached
+        }
+        if let data = try? Data(contentsOf: Self.satNOGSStatusCacheURL),
+           let cached = try? JSONDecoder().decode([String: String].self, from: data) {
+            satNOGSStatuses = Dictionary(cached.compactMap { k, v in UInt(k).map { ($0, v) } }, uniquingKeysWith: { a, _ in a })
         }
 
         if let weatherData = try? Data(contentsOf: Self.spaceWeatherCacheURL),
@@ -315,7 +329,25 @@ final class OrbitStore: ObservableObject {
         lastError = nil
         defer { isRefreshingTransponders = false }
         do {
+            // The satellite list carries the per-satellite status (dead, re-entered,
+            // future) behind the operating notices. Optional: a failure there never
+            // blocks the transmitter refresh, and the cached statuses stay.
+            async let satelliteList = try? TransponderService.fetchSatellites()
             let fetched = try await TransponderService.fetchIndex()
+            if let list = await satelliteList, !list.isEmpty {
+                var statuses: [UInt: String] = [:]
+                for sat in list {
+                    let status = sat.status.lowercased()
+                    guard let norad = sat.norad, !status.isEmpty, status != "alive" else { continue }
+                    statuses[norad] = status
+                }
+                satNOGSStatuses = statuses
+                try? Self.ensureApplicationSupport()
+                let byKey = Dictionary(uniqueKeysWithValues: statuses.map { (String($0.key), $0.value) })
+                if let data = try? JSONEncoder().encode(byKey) {
+                    try? data.write(to: Self.satNOGSStatusCacheURL, options: [.atomic])
+                }
+            }
             var byString: [String: [TransponderRecord]] = [:]
             for (norad, list) in fetched.byNorad { byString[String(norad)] = list }
             // Also cache by SatNOGS sat_id, for new-launch extras whose real
@@ -626,6 +658,80 @@ final class OrbitStore: ObservableObject {
         preferences.satelliteCalibrations = dict.isEmpty ? nil : dict
     }
 
+    // MARK: Operating notices
+
+    private func rebuildDatabaseNotices() {
+        var index: [UInt: [SatelliteNotice]] = [:]
+        for satellite in satellites {
+            let derived = SatelliteNotices.derive(norad: satellite.id, satelliteStatus: satNOGSStatuses[satellite.id],
+                                                  transponders: satellite.transponders)
+            if !derived.isEmpty { index[satellite.id] = derived }
+        }
+        if index != databaseNotices { databaseNotices = index }
+    }
+
+    /// Every notice in effect for a satellite (database + the operator's note),
+    /// most severe first. The AMSAT heuristic is added by the banner, which
+    /// fetches it only for the satellite on screen.
+    func notices(for norad: UInt, at date: Date = .now) -> [SatelliteNotice] {
+        SatelliteNotices.merge(userNote(for: norad).map { [$0.notice(norad: norad)] } ?? [],
+                               databaseNotices[norad] ?? [], at: date)
+    }
+
+    func userNote(for norad: UInt) -> SatelliteUserNote? {
+        preferences.satelliteNotes?[String(norad)]
+    }
+
+    /// Save (or clear, with nil or an empty text) the operator's note for a satellite.
+    func setUserNote(_ note: SatelliteUserNote?, for norad: UInt) {
+        var dict = preferences.satelliteNotes ?? [:]
+        if let note, !note.isEmpty { dict[String(norad)] = note } else { dict[String(norad)] = nil }
+        preferences.satelliteNotes = dict.isEmpty ? nil : dict
+    }
+
+    /// The AMSAT "reported but not heard" heuristic for one satellite, from the
+    /// cached 24 h status summary (refetched at most every 10 minutes).
+    func amsatNotice(for satellite: SatelliteRecord) async -> SatelliteNotice? {
+        guard let counts = await AmsatStatusService.reportCounts(forSatelliteNamed: satellite.name) else { return nil }
+        return SatelliteNotices.amsatNotice(norad: satellite.id, reports: counts.reports, heard: counts.heard, windowHours: 24)
+    }
+
+    // MARK: Per-satellite TX delay
+
+    func txDelayOverride(for norad: UInt) -> SatelliteTxDelayOverride {
+        preferences.satelliteTxDelays?[String(norad)] ?? SatelliteTxDelayOverride()
+    }
+
+    private func updateTxDelayOverride(for norad: UInt, _ change: (inout SatelliteTxDelayOverride) -> Void) {
+        var dict = preferences.satelliteTxDelays ?? [:]
+        var entry = dict[String(norad)] ?? SatelliteTxDelayOverride()
+        change(&entry)
+        dict[String(norad)] = entry.isEmpty ? nil : entry
+        preferences.satelliteTxDelays = dict.isEmpty ? nil : dict
+    }
+
+    /// Set (or clear, with nil) the packet TXD used while this satellite is selected.
+    func setPacketTxDelayOverride(_ ms: Int?, for norad: UInt) {
+        updateTxDelayOverride(for: norad) { $0.packetTxDelayMs = ms }
+    }
+
+    /// Set (or clear, with nil) the FT4 TX audio start delay for this satellite.
+    func setFT4AudioDelayOverride(_ ms: Int?, for norad: UInt) {
+        updateTxDelayOverride(for: norad) { $0.ft4AudioDelayMs = ms }
+    }
+
+    /// The packet TXD in force for the selected satellite (its override, else `global`).
+    func packetTxDelayMs(global: Int) -> Int {
+        let override = selectedSatellite.flatMap { txDelayOverride(for: $0.id).packetTxDelayMs }
+        return SatelliteTxDelayOverride.resolve(override: override, global: global, range: SatelliteTxDelayOverride.packetRange)
+    }
+
+    /// The FT4 TX audio start delay in force for the selected satellite.
+    func ft4AudioDelayMs(global: Int) -> Int {
+        let override = selectedSatellite.flatMap { txDelayOverride(for: $0.id).ft4AudioDelayMs }
+        return SatelliteTxDelayOverride.resolve(override: override, global: global, range: SatelliteTxDelayOverride.ft4Range)
+    }
+
     /// The single downlink-referred calibration correction for a satellite, for any
     /// live Doppler readout. The operator's calibration is a combined oscillator
     /// error measurable from either leg; both offsets fold into the receive dial
@@ -913,6 +1019,10 @@ final class OrbitStore: ObservableObject {
 
     static var transpondersCacheURL: URL {
         applicationSupportURL.appendingPathComponent("transponders.json")
+    }
+
+    static var satNOGSStatusCacheURL: URL {
+        applicationSupportURL.appendingPathComponent("satnogs-status.json")
     }
 
     private static func ensureApplicationSupport() throws {
@@ -2161,13 +2271,27 @@ final class WatchSyncService: NSObject, ObservableObject {
     /// The last payload, for replying to a watch's request without replanning.
     private var latest: Data?
 
+    private var activated = false
+    /// The sync in progress, so overlapping triggers (the loop, a watch request,
+    /// activation) wait for one plan instead of each running SGP4.
+    private var inFlight: Task<Void, Never>?
+
+    /// Starts WatchConnectivity. Called from the app's init, so a watch request
+    /// that wakes OrbitDeck in the background gets an answer (empty until the
+    /// catalog has loaded) instead of timing out while `attach` waits for it.
+    func activate() {
+        guard !activated, WCSession.isSupported() else { return }
+        activated = true
+        let session = WCSession.default
+        session.delegate = self
+        session.activate()
+    }
+
     func attach(store: OrbitStore, autoSwitch: AutoSwitchController) {
         self.store = store
         self.autoSwitch = autoSwitch
         guard WCSession.isSupported() else { return }
-        let session = WCSession.default
-        session.delegate = self
-        session.activate()
+        activate()
         loop?.cancel()
         loop = Task { [weak self] in
             while !Task.isCancelled {
@@ -2192,7 +2316,21 @@ final class WatchSyncService: NSObject, ObservableObject {
 
     /// Replan and send when the candidates, site or elements change, the first
     /// listed pass has ended, or the last copy is half an hour old.
-    func syncIfNeeded(force: Bool = false, now: Date = .now) async {
+    func syncIfNeeded(force: Bool = false) async {
+        // Wait for a sync already running. Clear it here too: awaiting a finished
+        // task doesn't suspend, so leaving it set until its own caller resumes
+        // would spin this loop on the main actor forever.
+        while let running = inFlight {
+            await running.value
+            if inFlight == running { inFlight = nil }
+        }
+        let task = Task { await self.sync(force: force, now: .now) }
+        inFlight = task
+        await task.value
+        if inFlight == task { inFlight = nil }
+    }
+
+    private func sync(force: Bool, now: Date) async {
         guard canSend, let store, let autoSwitch, !store.satellites.isEmpty,
               !FactoryResetService.didReset else { return }
         let inputs = LiveActivityController.inputs(store: store, autoSwitch: autoSwitch)

@@ -125,6 +125,25 @@ final class RotatorController: ObservableObject {
     private var noPlanKey: PlanKey?         // negative cache: no pass found for these inputs…
     private var noPlanUntil: Date?          // …until this time (avoids a 10-day scan every tick)
     private var spidSetEchoes: Bool?        // SPID: does this controller reply to a SET? (nil = not yet known)
+    private var pacer = RotatorCommandPacer()   // GS-232 minimum command gap + point coalescing
+    private var grblHeld = false            // AntRunner: a feed hold (Stop) is in effect; soft-reset before the next move
+    private var grblLastRejection: String?  // AntRunner: last error/alarm logged (one log line per distinct rejection)
+
+    /// The outcome of one point command.
+    private enum PointResult {
+        case sent
+        case dropped                        // a stop came in, or a newer point superseded it: nothing sent
+        case failed(String)                 // not delivered: retried after the backoff
+        case rejected(String)               // delivered, but the controller refused it (GRBL error:n): not retried
+
+        /// Error text for callers that only need delivered-or-not.
+        var errorText: String? {
+            switch self {
+            case .sent, .dropped: nil
+            case .failed(let e), .rejected(let e): e
+            }
+        }
+    }
 
     /// The inputs a pass plan (and its flip decision) depends on. A change re-plans.
     private struct PlanKey: Equatable {
@@ -181,6 +200,7 @@ final class RotatorController: ObservableObject {
                 connected = true; connecting = false; statusText = "Connected"
                 sendGate.reset(); pointRetrying = false; parked = false; az450PreCommit = false
                 plan = nil; noPlanKey = nil; noPlanUntil = nil; spidSetEchoes = nil
+                pacer.reset(); grblHeld = false; grblLastRejection = nil
                 holding = false; stalled = false; actualAz = nil; actualEl = nil; readBackError = ""
                 lastPollAt = nil; pollFailures = 0; sentAz = nil; sentEl = nil; progressRef = nil
                 releaseEngaged()
@@ -200,11 +220,20 @@ final class RotatorController: ObservableObject {
         let t = transport; transport = nil
         connected = false; statusText = "Not connected"; flipActive = false
         actualAz = nil; actualEl = nil; stalled = false; pendingSwitch = nil; pointRetrying = false
-        let parkFrame = RotatorCodec.point(config.proto, az: Double(config.parkAz), el: Double(config.parkEl),
-                                           azimuthOnly: config.azimuthOnly)
+        // Park on the antenna's current side of the azimuth seam (no full turn for a park
+        // that's just across North).
+        let parkAz = RotatorAzGuard.resolve(Double(config.parkAz), previous: sentAz, range: config.azRange,
+                                            hysteresis: seamHysteresis)
+        let parkFrame = pointFrame(az: parkAz, el: Double(config.parkEl))
         if monitorEnabled, t != nil { monitor(true, parkFrame) }
+        let grblReset = config.proto == .antRunner && grblHeld
+        grblHeld = false
         Task {
             if let t {
+                if grblReset {                       // a held GRBL ignores moves until reset
+                    try? await t.send(Self.grblSoftReset)
+                    await Self.gcdDelay(Self.grblResetSettleSec)
+                }
                 try? await t.send(parkFrame)
                 await t.disconnect()
             }
@@ -242,6 +271,7 @@ final class RotatorController: ObservableObject {
 
     private func makeTransport() -> CATTransport {
         if config.proto.isNetwork {
+            // TCP for rotctld, URC and the SPID MD-01/02 Ethernet port; UDP for PstRotator.
             let port = UInt16(max(1, min(65535, config.port)))
             // PstRotator: bind the local source port to dest+1, as CardSat does.
             let localPort: UInt16? = (config.proto == .pstRotator && port < 65535) ? port + 1 : nil
@@ -352,7 +382,7 @@ final class RotatorController: ObservableObject {
             parked = true
             flipActive = false
             mode = .parked
-            await sendTarget(az: normalizeAz(Double(config.parkAz)), el: Double(config.parkEl))
+            await sendTarget(az: Double(config.parkAz), el: parkElevation)
             statusText = "Parked"
         }
     }
@@ -369,7 +399,7 @@ final class RotatorController: ObservableObject {
             statusText = String(format: "Tracking %@ · el %.0f°", name, look.el)
         } else if config.belowHorizon == .park {
             parked = true
-            await sendTarget(az: normalizeAz(Double(config.parkAz)), el: Double(config.parkEl))
+            await sendTarget(az: Double(config.parkAz), el: parkElevation)
             statusText = "\(name) below horizon · parked"
         } else {
             statusText = "\(name) below horizon · holding"
@@ -381,7 +411,8 @@ final class RotatorController: ObservableObject {
         parked = false; flipActive = false; az450PreCommit = false
         let elMax = config.flipEnabled ? 180.0 : 90.0
         let (a, e) = mechanical(az: az, el: el, flip: false)
-        await sendTarget(az: normalizeAz(a), el: min(elMax, max(0, e)))
+        // An explicit bearing: no seam hysteresis (it would hold a jog just across North).
+        await sendTarget(az: normalizeAz(a), el: min(elMax, max(config.minCommandEl, e)), seamHold: false)
         statusText = config.azimuthOnly ? String(format: "Manual · az %.0f°", az)
                                         : String(format: "Manual · az %.0f° el %.0f°", az, el)
     }
@@ -393,17 +424,7 @@ final class RotatorController: ObservableObject {
             let s = FeatureEngine.sunMoon(site: site, at: date)
             return (s.sunAzimuth, s.sunElevation)
         }
-        let jd = date.julianDate
-        let moon = FeatureEngine.moonSolution(jd)
-        let d2r = Double.pi / 180
-        let lst = FeatureEngine.gmstRadians(jd) + site.longitude * d2r
-        let r = FeatureEngine.earthRadiusKm + site.altitudeMeters / 1000
-        let cosLat = cos(site.latitude * d2r)
-        let v = Vector(moon.vector.x * moon.distanceKm - r * cosLat * cos(lst),
-                       moon.vector.y * moon.distanceKm - r * cosLat * sin(lst),
-                       moon.vector.z * moon.distanceKm - r * sin(site.latitude * d2r))
-        let look = FeatureEngine.vectorToAltAz(v, site: site, julianDay: jd)
-        return (look.azimuth, look.elevation)
+        return FeatureEngine.moonTopocentricLook(site: site, at: date)
     }
 
     // MARK: Engaged-satellite lock
@@ -459,7 +480,7 @@ final class RotatorController: ObservableObject {
     /// target is set back to `.satellite`.
     func pointManually(azimuth: Double, elevation: Double) {
         let elMax = config.flipEnabled ? 180.0 : 90.0
-        target = .fixed(azimuth: wrap360(azimuth), elevation: min(elMax, max(0, elevation)))
+        target = .fixed(azimuth: wrap360(azimuth), elevation: min(elMax, max(config.minCommandEl, elevation)))
     }
 
     /// Jog from the manual target (or, entering manual, from where the antenna is).
@@ -503,7 +524,12 @@ final class RotatorController: ObservableObject {
         Task {
             let err = await withLink { () async -> String? in
                 guard let t = self.transport else { return CATError.notConnected.localizedDescription }
-                do { try await self.tx(t, bytes); return nil } catch { return error.localizedDescription }
+                do {
+                    try await self.tx(t, bytes)
+                    // GRBL stays in feed hold until reset: the next move resets it first.
+                    if self.config.proto == .antRunner { self.grblHeld = true }
+                    return nil
+                } catch { return error.localizedDescription }
             }
             txSeq += 1
             lastTx = "STOP #\(txSeq): \(err ?? "ok")"
@@ -536,24 +562,45 @@ final class RotatorController: ObservableObject {
     /// (rotctld/TCP, BLE serial) send only on movement: re-issuing an unchanged
     /// SET buys nothing and can make some controllers restart an in-progress move.
     /// A failed send is retried (`RotatorSendGate`'s backoff) on any transport.
-    private func sendTarget(az: Double, el: Double) async {
-        let send = sendGate.shouldSend(az: az, el: el, deadband: Double(config.deadbandDeg),
+    ///
+    /// The mechanical azimuth (after declination) first goes through the end-stop guard,
+    /// so it never leaves the configured range and, with `seamHold`, holds on the
+    /// antenna's current side of the seam until the target is clearly past it.
+    private func sendTarget(az: Double, el: Double, seamHold: Bool = true) async {
+        let dec = declination
+        let mechAz = RotatorAzGuard.resolve(az - dec, previous: sentAz, range: config.azRange,
+                                            hysteresis: seamHold ? seamHysteresis : 0)
+        let guardedAz = mechAz + dec                    // as a true bearing, for the gate and display
+        let send = sendGate.shouldSend(az: guardedAz, el: el, deadband: Double(config.deadbandDeg),
                                        azimuthOnly: config.azimuthOnly,
                                        keepaliveSec: config.proto == .pstRotator ? Self.keepaliveSec : nil,
                                        now: Date())
-        if send { await command(az: az, el: el) }
+        if send { await command(az: guardedAz, el: el, mechAz: mechAz) }
     }
 
-    private func command(az: Double, el: Double) async {
-        let sendAz = az - declination
+    /// The park elevation as commanded: below the horizon only where allowed (SPID).
+    private var parkElevation: Double { max(config.minCommandEl, Double(config.parkEl)) }
+
+    /// Hysteresis past the azimuth seam before swinging round: a few degrees, and never
+    /// inside the deadband.
+    private var seamHysteresis: Double {
+        max(RotatorAzGuard.seamHysteresisDeg, Double(config.deadbandDeg) + 1)
+    }
+
+    /// `az` is the true bearing (for display and the deadband); `mechAz` the position
+    /// actually sent (after declination and the end-stop guard).
+    private func command(az: Double, el: Double, mechAz: Double) async {
         let generation = motionGeneration
-        let err = await sendPoint(az: sendAz, el: el, generation: generation)
-        // Stopped while this point waited for the link: it was dropped, not sent.
+        let result = await sendPointResult(az: mechAz, el: el, generation: generation)
+        // Stopped (or superseded by a newer point) while this point waited for the link:
+        // it was dropped, not sent.
+        if case .dropped = result { return }
         guard generation == motionGeneration else { return }
         commandedAz = az; commandedEl = el          // the requested target, as a true bearing
         txSeq += 1
         let now = Date()
-        if let err {
+        switch result {
+        case .failed(let err):
             // Keep the deadband reference (and `sentAz`/`sentEl`) at the last point that
             // actually went out, so the loop retries this target after the backoff.
             sendGate.recordFailure(now: now)
@@ -564,12 +611,25 @@ final class RotatorController: ObservableObject {
                                  category: "rotator")
             }
             pointRetrying = true
-        } else {
+        case .rejected(let why):
+            // The controller got it and said no (GRBL error:n / ALARM): resending the same
+            // line would only be refused again, so it becomes the reference like a
+            // delivered point and is not retried; the next real move is sent as usual.
+            sendGate.recordSuccess(az: az, el: el, now: now)
+            lastTx = "TX #\(txSeq): rejected (\(why))"
+            if pointRetrying { pointRetrying = false }
+        case .sent, .dropped:
             sendGate.recordSuccess(az: az, el: el, now: now)
             lastTx = "TX #\(txSeq): ok"
-            sentAz = sendAz; sentEl = max(0, el)
+            sentAz = mechAz; sentEl = max(config.minCommandEl, el)
             if pointRetrying { pointRetrying = false }
         }
+    }
+
+    /// The point frame for the configured protocol and options.
+    private func pointFrame(az: Double, el: Double) -> [UInt8] {
+        RotatorCodec.point(config.proto, az: az, el: el, azimuthOnly: config.azimuthOnly,
+                           negativeEl: config.minCommandEl < 0, feed: config.grblFeed)
     }
 
     /// Send a mechanical position (offsets/declination already applied). Returns nil on
@@ -577,16 +637,28 @@ final class RotatorController: ObservableObject {
     /// point is dropped — returning nil, sending nothing — if `stopMotion()` ran while it
     /// waited for the link.
     private func sendPoint(az: Double, el: Double, generation: Int? = nil) async -> String? {
-        await withLink { () async -> String? in
-            if let generation, generation != self.motionGeneration { return nil }
-            if self.config.proto == .spid, self.canReadReplies { return await self.spidCommand(az: az, el: el) }
-            guard let t = self.transport else { return CATError.notConnected.localizedDescription }
-            var err: String?
-            for datagram in RotatorCodec.pointDatagrams(self.config.proto, az: az, el: el, azimuthOnly: self.config.azimuthOnly) {
-                do { try await self.tx(t, datagram) }
-                catch { err = error.localizedDescription }
+        await sendPointResult(az: az, el: el, generation: generation).errorText
+    }
+
+    private func sendPointResult(az: Double, el: Double, generation: Int? = nil) async -> PointResult {
+        // GS-232 coalescing: take a ticket now; after the command gap only the newest
+        // queued point goes out.
+        let ticket = pacer.enqueue()
+        return await withLink { () async -> PointResult in
+            if let generation, generation != self.motionGeneration { return .dropped }
+            if self.config.proto == .gs232 {
+                await self.waitCommandGap()
+                if !self.pacer.isLatest(ticket) { return .dropped }
+                if let generation, generation != self.motionGeneration { return .dropped }
             }
-            return err
+            if self.config.proto.isSPID, self.canReadReplies {
+                let err = await self.spidCommand(az: az, el: el)
+                return err.map { .failed($0) } ?? .sent
+            }
+            if self.config.proto == .antRunner { return await self.grblCommand(az: az, el: el) }
+            guard let t = self.transport else { return .failed(CATError.notConnected.localizedDescription) }
+            do { try await self.tx(t, self.pointFrame(az: az, el: el)); return .sent }
+            catch { return .failed(error.localizedDescription) }
         }
     }
 
@@ -607,8 +679,63 @@ final class RotatorController: ObservableObject {
 
     /// Send, tapping the monitor.
     private func tx(_ t: CATTransport, _ bytes: [UInt8]) async throws {
+        let paced = config.proto == .gs232
+        if paced { await waitCommandGap() }
         if monitorEnabled { monitor(true, bytes) }
         try await t.send(bytes)
+        if paced { pacer.didSend(at: Date()) }
+    }
+
+    /// GS-232: wait out the configured minimum gap since the last command (any command:
+    /// point, position query or stop), for slow interfaces that drop back-to-back input.
+    private func waitCommandGap() async {
+        let ms = min(max(config.gs232GapMs, RotatorConfig.gs232GapRange.lowerBound), RotatorConfig.gs232GapRange.upperBound)
+        let wait = pacer.delay(gapSec: Double(ms) / 1000, now: Date())
+        if wait > 0 { await Self.gcdDelay(wait) }
+    }
+
+    // MARK: AntRunner (GRBL)
+
+    static let grblSoftReset: [UInt8] = [0x18]
+    /// GRBL reboots its parser after a soft reset and prints its banner; let it settle.
+    private static let grblResetSettleSec = 1.0
+
+    /// One GRBL move line, waiting for its `ok`. A held controller (after Stop's feed
+    /// hold) is soft-reset first: that flushes the held move, keeps the position, and
+    /// leaves it ready for the new one. An `error:n`/`ALARM` reply is a rejection —
+    /// logged once per distinct reply, never resent — and silence is treated as sent
+    /// (GRBL withholds `ok` while its planner is full), so neither produces a second
+    /// command; a dead link shows up in the position read-back instead.
+    private func grblCommand(az: Double, el: Double) async -> PointResult {
+        guard let t = transport else { return .failed(CATError.notConnected.localizedDescription) }
+        if grblHeld {
+            do { try await tx(t, Self.grblSoftReset) } catch { return .failed(error.localizedDescription) }
+            await Self.gcdDelay(Self.grblResetSettleSec)
+            grblHeld = false
+        }
+        _ = await rx(t, maxWait: 0)                          // drop the banner / a stale ok
+        do { try await tx(t, pointFrame(az: az, el: el)) }
+        catch { return .failed(error.localizedDescription) }
+        let deadline = Date().addingTimeInterval(1.0)
+        var buf: [UInt8] = []
+        while deadline.timeIntervalSinceNow > 0 {
+            buf += await rx(t, maxWait: deadline.timeIntervalSinceNow)
+            switch RotatorCodec.grblReply(buf) {
+            case .ok?:
+                grblLastRejection = nil
+                return .sent
+            case .rejected(let why)?:
+                if grblLastRejection != why {
+                    grblLastRejection = why
+                    ODLog.shared.log(String(format: "AntRunner: move az %.1f el %.1f rejected (%@)", az, el, why),
+                                     category: "rotator")
+                }
+                return .rejected(why)
+            case nil:
+                if buf.count > 256 { return .sent }          // chatter, not a reply: don't resend
+            }
+        }
+        return .sent
     }
 
     /// Read, tapping the monitor.
@@ -629,7 +756,7 @@ final class RotatorController: ObservableObject {
     /// delay, then logs. Returns nil on success, else the error text for the Home card.
     private func spidCommand(az: Double, el: Double) async -> String? {
         guard let t = transport else { return CATError.notConnected.localizedDescription }
-        let set = RotatorCodec.point(.spid, az: az, el: el)
+        let set = pointFrame(az: az, el: el)              // the same Rot2Prog frame on serial or TCP
         let retries = 3
         var lastError = "no valid SPID reply"
         for attempt in 0...retries {
@@ -775,7 +902,7 @@ final class RotatorController: ObservableObject {
     private func monitor(_ outgoing: Bool, _ bytes: [UInt8]) {
         monitorSeq += 1
         monitorLines.append(RotatorMonitorLine(id: monitorSeq, date: Date(), outgoing: outgoing,
-                                               text: Self.render(bytes, binary: config.proto == .spid)))
+                                               text: Self.render(bytes, binary: config.proto.isSPID)))
         if monitorLines.count > Self.monitorCap { monitorLines.removeFirst(monitorLines.count - Self.monitorCap) }
     }
 
@@ -1110,7 +1237,7 @@ extension RotatorController {
         // becomes the reference for stall detection and the deadband.
         if ok {
             sendGate.recordSuccess(az: az, el: el, now: Date())
-            sentAz = az; sentEl = max(0, el)
+            sentAz = az; sentEl = max(config.minCommandEl, el)
             if pointRetrying { pointRetrying = false }
         }
         return ok

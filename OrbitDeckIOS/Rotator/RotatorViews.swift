@@ -14,7 +14,7 @@ struct RotatorSettingsView: View {
         Form {
             Section {
                 Toggle("Enable rotator control", isOn: $rot.config.enabled)
-                Text(verbatim: "Point your az/el rotator at the selected satellite over a BLE serial adapter (\(RotatorProtocolKind.serialFamilies)) or a network connection (\(RotatorProtocolKind.networkFamilies)). Bluetooth Classic (SPP) adapters are not supported on iOS. Green Heron RT-21 Az/El needs two independent serial links (one per axis), which a single BLE adapter can't drive, so it isn't offered.")
+                Text(verbatim: "Point your az/el rotator at the selected satellite over a BLE serial adapter (\(RotatorProtocolKind.serialFamilies)) or a network connection (\(RotatorProtocolKind.networkFamilies)). Bluetooth Classic (SPP) adapters are not supported on iOS.")
                     .font(.caption).foregroundStyle(ODTheme.muted)
             }
 
@@ -27,8 +27,8 @@ struct RotatorSettingsView: View {
                         .pickerStyle(.menu).labelsHidden()
                     }
                     .onChange(of: rot.config.proto) { _, p in
-                        // Sensible default port when switching to a network protocol.
-                        if p.isNetwork { rot.config.port = p.defaultPort }
+                        // Sensible default port / serial rate when switching protocol.
+                        if p.isNetwork { rot.config.port = p.defaultPort } else { rot.config.baud = p.defaultBaud }
                     }
 
                     if rot.config.proto.isSerial {
@@ -54,6 +54,24 @@ struct RotatorSettingsView: View {
                         if rot.config.proto == .gs232 {
                             Toggle("Azimuth-only controller", isOn: b(\.gs232AzOnly))
                             Text("For GS-232 controllers without an elevation axis: sends the azimuth-only M command instead of W. Flip mode is unavailable.")
+                                .font(.caption).foregroundStyle(ODTheme.muted)
+                            Stepper(value: b(\.gs232GapMs), in: RotatorConfig.gs232GapRange, step: 50) {
+                                Text(verbatim: rot.config.gs232GapMs == 0 ? "Command gap: off" : "Command gap: \(rot.config.gs232GapMs) ms")
+                            }
+                            Text("Minimum time between GS-232 commands, for slow controller interfaces that miss back-to-back commands. Only the latest position is sent after the gap.")
+                                .font(.caption).foregroundStyle(ODTheme.muted)
+                        }
+                        if rot.config.proto.azimuthOnlyHardware {
+                            Text(rot.config.proto == .rt21
+                                 ? "Azimuth only. An RT-21 Az/El uses a second RT-21, on its own serial port, for elevation; OrbitDeck drives the azimuth controller. To drive both, run Hamlib rotctld on a computer and choose rotctld. Factory rate: 4800 baud."
+                                 : "Azimuth only (DCU-1 has no elevation axis). Factory rate: 4800 baud.")
+                                .font(.caption).foregroundStyle(ODTheme.muted)
+                        }
+                        if rot.config.proto == .antRunner {
+                            Stepper(value: b(\.grblFeed), in: 100...20000, step: 100) {
+                                Text(verbatim: "Feed rate: \(rot.config.grblFeed)°/min")
+                            }
+                            Text("AntRunner's GRBL firmware moves X (azimuth) and Y (elevation) in degrees. Its own maximum rate setting still caps the speed. Stop sends a feed hold; the next move resets the controller first.")
                                 .font(.caption).foregroundStyle(ODTheme.muted)
                         }
                     } else {
@@ -137,8 +155,13 @@ struct RotatorSettingsView: View {
                     Stepper(value: b(\.parkAz), in: 0...450) {
                         Text(verbatim: "Park azimuth: \(rot.config.parkAz)°")
                     }
-                    Stepper(value: b(\.parkEl), in: 0...180) {
+                    Stepper(value: b(\.parkEl), in: parkElLowerBound...180) {
                         Text(verbatim: "Park elevation: \(rot.config.parkEl)°")
+                    }
+                    if rot.config.proto.isSPID {
+                        Toggle("Allow park below horizon", isOn: b(\.spidNegativeEl))
+                        Text("MD-01/02 controllers can point below 0° elevation. When on, the park elevation can go down to \(RotatorConfig.spidMinElevation)°; the controller's own elevation limits still apply. Tracking never goes below the horizon.")
+                            .font(.caption).foregroundStyle(ODTheme.muted)
                     }
                     Text("Offsets are added to the commanded bearing for alignment. On LOS or disconnect the rotator parks here.")
                         .font(.caption).foregroundStyle(ODTheme.muted)
@@ -164,6 +187,7 @@ struct RotatorSettingsView: View {
         switch rot.config.proto {
         case .rotctld: "Hamlib rotctld TCP server (default port 4533)."
         case .urc: "OZ9AAR URC controller, TCP/JSON (default port 1111)."
+        case .spidNet: "SPID MD-01/02 Ethernet port: Rot2Prog frames over TCP (default port 23)."
         default: "PstRotator UDP (default port 12000)."
         }
     }
@@ -174,6 +198,10 @@ struct RotatorSettingsView: View {
         case .saebrtrack: "SAEBRTrack has no safe position query, so the actual position isn't shown."
         default: "Read-back polls the controller about once a second and flags a stall when the antenna doesn't follow."
         }
+    }
+
+    private var parkElLowerBound: Int {
+        rot.config.proto.isSPID && rot.config.spidNegativeEl ? RotatorConfig.spidMinElevation : 0
     }
 
     private func b<T>(_ key: WritableKeyPath<RotatorConfig, T>) -> Binding<T> {
