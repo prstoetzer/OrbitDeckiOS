@@ -253,29 +253,41 @@ private struct PassActivityContent: View {
     }
 }
 
-/// The Smart Stack layout (Apple Watch, CarPlay): name, the live countdown and
-/// the pass progress — no more than a watch face fits. Every line has a shorter
-/// fallback, since the smallest watches are much narrower than the preview.
+/// The Smart Stack layout (Apple Watch, CarPlay): name, the live countdown, the
+/// pass progress and when/how high. The slot is small — 152×69.5 pt on a 40 mm
+/// watch up to 198×81.5 pt on an Ultra — and 1.2 (1) stacked all four rows in
+/// about 90 pt, so most watches cut off the name and the bottom line. Rows now
+/// drop out instead, least important first: the progress bar, then the caption.
+/// The name and countdown always show.
 private struct PassSmallView: View {
     let shown: ShownPass
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        ViewThatFits(in: .vertical) {
+            rows(bar: true, caption: true)
+            rows(bar: false, caption: true)
+            rows(bar: false, caption: false)
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+
+    private func rows(bar: Bool, caption: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 4) {
                 Image(systemName: "antenna.radiowaves.left.and.right")
                     .foregroundStyle(shown.pass == nil || shown.stale ? Color.secondary : Color.cyan)
                 Text(shown.pass.map { PassPhase.shortName($0.satellite) } ?? "OrbitDeck")
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.6)
+                    .minimumScaleFactor(0.7)
             }
             .font(.headline)
             if let pass = shown.pass {
                 // An arrow says which event the timer runs to: rising (AOS) or
-                // setting (LOS). "in 8:00" alone read like an AOS countdown during
-                // a pass. The timer gets the line to itself (a watch is too narrow
-                // for "AOS 14:05Z in 3:20:00"), and the clock time it runs to
-                // stays on the line below, so the pair still reads true once the
-                // timer stops at 0:00.
+                // setting (LOS). The clock time it runs to is on the caption, so
+                // the pair still reads true once the timer stops at 0:00.
                 HStack(alignment: .firstTextBaseline, spacing: 3) {
                     Image(systemName: shown.phase == .up ? "arrow.down.right" : "arrow.up.right")
                         .font(.caption2.weight(.bold))
@@ -287,29 +299,32 @@ private struct PassSmallView: View {
                     .font(.title3.monospacedDigit().weight(.semibold))
                     .foregroundStyle(shown.timerColor)
                 }
-                if let window = shown.window {
+                if bar, let window = shown.window {
                     ProgressView(timerInterval: window, countsDown: false) { EmptyView() } currentValueLabel: { EmptyView() }
                         .tint(shown.stale ? .secondary : .orange)
+                        .padding(.vertical, 2)
                 }
-                Group {
-                    if shown.stale {
-                        ViewThatFits(in: .horizontal) {
-                            PassStaleHint()
-                            Label("Open app", systemImage: "arrow.clockwise")
-                                .labelStyle(.titleAndIcon)
-                            Image(systemName: "arrow.clockwise")
-                        }
-                    } else {
-                        ViewThatFits(in: .horizontal) {
-                            Text("\(shown.countdownLabel) · max \(Int(pass.maxElevation.rounded()))°")
-                            Text(shown.countdownLabel)
-                            Text("\(shown.phase == .up ? "LOS" : "AOS") \(PassPhase.bareClock(shown.target ?? pass.aos, utc: shown.utc))")
+                if caption {
+                    Group {
+                        if shown.stale {
+                            ViewThatFits(in: .horizontal) {
+                                PassStaleHint()
+                                Label("Open app", systemImage: "arrow.clockwise")
+                                    .labelStyle(.titleAndIcon)
+                                Image(systemName: "arrow.clockwise")
+                            }
+                        } else {
+                            ViewThatFits(in: .horizontal) {
+                                Text("\(shown.countdownLabel) · \(Int(pass.maxElevation.rounded()))°")
+                                Text(shown.countdownLabel)
+                                Text("\(shown.phase == .up ? "LOS" : "AOS") \(PassPhase.bareClock(shown.target ?? pass.aos, utc: shown.utc))")
+                            }
                         }
                     }
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
                 }
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
             } else {
                 ViewThatFits(in: .horizontal) {
                     Text("Open OrbitDeck to plan more")
@@ -321,7 +336,6 @@ private struct PassSmallView: View {
                 .lineLimit(1)
             }
         }
-        .padding(8)
     }
 }
 
@@ -872,3 +886,42 @@ private extension OrbitDeckPassAttributes.ContentState {
                                                   [("SO-50", nil, 200, 212, 31), ("ISS (ZARYA)", nil, 665, 676, 40)])
     OrbitDeckPassAttributes.ContentState.preview(.favorite, utc: false, [("AO-91", nil, -3, 9, 18)])
 }
+
+#if DEBUG
+/// Previews only (not in the widget bundle): the Smart Stack layout at the real
+/// Apple Watch slot sizes — HIG: 152×69.5 pt on 40 mm, 198×81.5 pt on Ultra —
+/// on the system's dark tile. Xcode has no preview kind for the small family, so
+/// this draws it inside the Lock Screen presentation. iPhone fonts run slightly
+/// larger than the watch's, so a fit here is a fit on the watch.
+private struct SmartStackPreviewActivity: Widget {
+    var body: some WidgetConfiguration {
+        ActivityConfiguration(for: OrbitDeckPassAttributes.self) { context in
+            HStack(alignment: .top, spacing: 8) {
+                ForEach([CGSize(width: 152, height: 69.5), CGSize(width: 198, height: 81.5)], id: \.width) { size in
+                    PassSmallView(shown: ShownPass(context.state, at: .now, stale: context.isStale))
+                        .frame(width: size.width, height: size.height)
+                        .background(Color(white: 0.17), in: ContainerRelativeShape())
+                        .clipShape(RoundedRectangle(cornerRadius: 16))
+                }
+            }
+            .padding(8)
+            .environment(\.colorScheme, .dark)
+            .activityBackgroundTint(.black)
+        } dynamicIsland: { _ in
+            DynamicIsland { DynamicIslandExpandedRegion(.center) { EmptyView() } }
+                compactLeading: { EmptyView() } compactTrailing: { EmptyView() } minimal: { EmptyView() }
+        }
+    }
+}
+
+#Preview("Smart Stack sizes", as: .content, using: OrbitDeckPassAttributes()) {
+    SmartStackPreviewActivity()
+} contentStates: {
+    OrbitDeckPassAttributes.ContentState.preview(.priority, utc: true, [("ISS (ZARYA)", nil, 15, 25, 54)])
+    OrbitDeckPassAttributes.ContentState.preview(.favorite, utc: false, [("SO-50", nil, -2, 8, 31)])
+    OrbitDeckPassAttributes.ContentState.preview(.favorite, utc: false, [("TEVEL2-9 (RADFXSAT-2)", nil, 200, 215, 72)])
+    OrbitDeckPassAttributes.ContentState(satellite: "SO-50", aos: .now.addingTimeInterval(-900),
+                                         los: .now.addingTimeInterval(-300), maxElevation: 31,
+                                         switchAt: nil, source: .favorite, inPass: true, utc: false, passes: [])
+}
+#endif

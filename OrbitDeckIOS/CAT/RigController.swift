@@ -459,7 +459,7 @@ final class RigController: ObservableObject {
                         ODLog.shared.log("connect failed [\(statuses[i].radioName)]: \(errorText)", category: "cat")
                         if statuses[i].transport == .bleicom,
                            err as? IComBLESerialTransport.BLEError == .accessNotGranted {
-                            statuses[i].hint = "Hint: If you are pairing your Icom radio via Bluetooth for the first time, go to Menu > Set > Bluetooth Set > Pairing Reception and then try to connect again."
+                            statuses[i].hint = "Hint: Pairing for the first time, or since updating to OrbitDeck 1.2? On the radio, delete any old “ORBITDECK APP” entry, go to Menu > Set > Bluetooth Set > Pairing Reception and then try to connect again."
                         }
                     } else {
                         statuses[i].connected = true
@@ -2165,7 +2165,7 @@ final class RigController: ObservableObject {
             let hint: String
             switch slot.transport {
             case .ble: hint = "Make sure the adapter is powered, in range, and not connected to another app. Choose it again in the BLE adapter picker if needed."
-            case .bleicom: hint = "On the radio: Menu ▸ Set ▸ Bluetooth Set ▸ Pairing Reception, then run the test again."
+            case .bleicom: hint = "On the radio: Menu ▸ Set ▸ Bluetooth Set ▸ Pairing Reception, then run the test again. Since OrbitDeck 1.2 the radio lists this phone by its name (usually IPHONE); delete any old “ORBITDECK APP” entry first."
             case .network: hint = "Check the radio's IP address, control port (50001), Network Control and the User1 login."
             case .rigctld: hint = "Check the host and port and that rigctld is running and reachable on your network."
             }

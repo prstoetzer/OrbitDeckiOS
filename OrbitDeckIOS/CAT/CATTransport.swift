@@ -312,6 +312,12 @@ extension BLESerialTransport: CBCentralManagerDelegate, CBPeripheralDelegate {
 /// IC-705 BLE example. Thread-safety is hand-managed with a dedicated queue + lock,
 /// so the type is `@unchecked Sendable`.
 final class IComBLESerialTransport: NSObject, CATTransport, @unchecked Sendable {
+    /// The 16-byte name the radio lists for this phone: the phone's name as
+    /// printable upper-case ASCII (other scripts transliterated, anything else a
+    /// space, runs of spaces collapsed), cut or space-padded to exactly 16 bytes;
+    /// "IPHONE" when nothing usable is left. Signing in as the phone (this name and
+    /// the radio's CoreBluetooth identifier) lets every app on the phone that uses
+    /// this sign-in share the radio's single per-phone pairing.
     static func deviceName(from phoneName: String) -> String {
         let latin = phoneName.applyingTransform(StringTransform("Any-Latin; Latin-ASCII"), reverse: false) ?? phoneName
         let printable = latin.unicodeScalars.map { (0x20...0x7E).contains($0.value) ? Character($0) : " " }

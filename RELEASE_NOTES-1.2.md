@@ -11,6 +11,7 @@ Builds so far: 1.2 (1), in progress. The build each item landed in is shown in b
 - **Apple Watch app** — your next passes on your wrist, with live countdowns, AOS/max/LOS details and a sky plot that follows the satellite during the pass. Uses the same satellites as the Live Activity (auto-switch priorities, else favorites). [1]
 - **AMSAT's new orbital-data address** — elements now come from orbdata.amsat.org, AMSAT's new home for its twice-daily bulletins. Nothing to change on your side. [1]
 - **Live Activity fixes** — readable in Light Mode, no more cut-off times or names in the Dynamic Island on narrow islands, and a clearer Apple Watch Smart Stack layout. [1]
+- **IC-705 / IC-905 Bluetooth** — OrbitDeck now shares the radio's single per-phone pairing with other apps on the same iPhone. After updating, delete the old "ORBITDECK APP" entry on the radio and pair once more (Pairing Reception). [1]
 - **iPhone Duo and narrow screens** — drop-down menus, pass lists and detail cards adapt to the folded and unfolded displays instead of squeezing or shrinking text. [1]
 
 ---
@@ -25,7 +26,12 @@ Builds so far: 1.2 (1), in progress. The build each item landed in is shown in b
 - **Lock Screen in Light Mode** — the activity now uses the system background with semantic text colors instead of a 75% black tint under hard-coded white text, whose secondary lines (times, "Then …", the "in" label) disappeared wherever the tint wasn't drawn. Accent uses a deeper teal on light backgrounds. [1]
 - **Compact island on limited width** (iPhone Duo, landscape, two activities) — the AOS/LOS time drops "Z"/AM-PM, then the arrow, instead of truncating to "19…". [1]
 - **Expanded island** — a long name ("TEVEL2-9 (RADFXSAT-2)") falls back to its short form instead of truncating. [1]
+- **Smart Stack fits every watch size** — the tile stacked name, countdown, progress bar and caption in about 90 pt, but the Smart Stack slot is 69.5 pt tall on a 40 mm watch (81.5 pt on Ultra), so most watches cut off the name and the bottom line. Rows now drop out instead, least important first (progress bar, then caption); name and countdown always show, also at the largest text sizes. Verified at the 40 mm and Ultra slot sizes with a DEBUG-only preview widget. [1]
 - **Smart Stack (Apple Watch, CarPlay)** — a rise/set arrow replaces "in", which read like an AOS countdown during a pass; the stale and "no more passes" hints have shorter fallbacks instead of "Open OrbitDeck to upd…"; the AOS/LOS line falls back to a shorter clock. [1]
+
+## Rig control
+
+- **IC-705 / IC-905 built-in Bluetooth shares one pairing** (PR #10, Filip Melik) — the radio keeps only one app pairing per phone and silently drops a second app's sign-in. OrbitDeck now signs in as the phone: ID = the radio's CoreBluetooth identifier (the same for every app on the phone), name = the phone's name as 16 printable upper-case ASCII bytes (usually `IPHONE`). **Existing pairings must be redone once**: delete "ORBITDECK APP" on the radio, open Pairing Reception, connect. The connect error hint and the self-test hint say so; `docs/catcontrol.html` updated. Tests: `IcomBLEDeviceNameTests`. [1]
 
 ## Layout: drop-downs, iPhone Duo and narrow screens
 
