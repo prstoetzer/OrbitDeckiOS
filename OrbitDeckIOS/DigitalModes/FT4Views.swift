@@ -176,10 +176,9 @@ struct HomeFT4Card: View {
     @FocusState private var messageFocused: Bool
     /// Band Activity filter: "all", or "me" (calling me, my transmissions and my echoes).
     @AppStorage(FT4Settings.decodeFilterKey) private var decodeFilter = "all"
-    /// Calls and 4-character grids already in the log (for the "new" shading), rebuilt
-    /// only when the log changes — not on every waterfall refresh.
-    @State private var workedCalls: Set<String> = []
-    @State private var workedGrids: Set<String> = []
+    /// Mark stations already in the log: off, worked on any satellite, or on this one.
+    @AppStorage(FT4Settings.workedBeforeKey) private var workedBefore = WorkedIndex.Scope.off.rawValue
+    @AppStorage(FT4Settings.callAlertKey) private var callAlert = false
     let satellite: SatelliteRecord
 
     /// Why FT4 can't start on the current transponder (FM-only), or nil.
@@ -259,23 +258,8 @@ struct HomeFT4Card: View {
                 }
                 .font(.subheadline).tint(ODTheme.accent)
             }
-            .onAppear { setupLogging(); rebuildWorked() }
-            .onChange(of: qso.qsos.count) { _, _ in rebuildWorked() }
+            .onAppear { setupLogging() }
         }
-    }
-
-    /// Calls and VUCC grids (first 4 characters) already in the log. Read-only.
-    private func rebuildWorked() {
-        var calls = Set<String>(), grids = Set<String>()
-        for q in qso.qsos {
-            let c = q.call.uppercased().trimmingCharacters(in: .whitespaces)
-            if !c.isEmpty { calls.insert(c) }
-            for g in q.grid.uppercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }) {
-                let g4 = String(g.prefix(4))
-                if FT4Engine.isGrid(g4) { grids.insert(g4) }
-            }
-        }
-        workedCalls = calls; workedGrids = grids
     }
 
     private func noticeBanner(_ text: String, systemImage: String) -> some View {
@@ -530,12 +514,14 @@ struct HomeFT4Card: View {
                         decodeFilterPicker.fixedSize()
                         legendSwatch(Self.newCallShade, "new")
                         legendSwatch(Self.newGridShade, "grid")
+                        workedLegend
                     }
                     VStack(alignment: .leading, spacing: 4) {
                         decodeFilterPicker
                         HStack(spacing: 8) {
                             legendSwatch(Self.newCallShade, "new")
                             legendSwatch(Self.newGridShade, "grid")
+                            workedLegend
                         }
                     }
                 }
@@ -547,8 +533,14 @@ struct HomeFT4Card: View {
 
             // Its own Equatable view: re-rendered only when the rows or their shading
             // inputs change, not on every publish from the card's other observed objects.
-            FT4DecodeList(items: Array(filteredDecodes.suffix(60)), workedCalls: workedCalls,
-                          workedGrids: workedGrids, ownCall: ft4.ownCall, pounceTargets: ft4.pounceTargets,
+            // The log's worked index is cached in QSOStore and rebuilt only when the log
+            // changes, so this is set lookups, not a pass over the log per refresh.
+            let worked = qso.workedIndex
+            let scope = WorkedIndex.Scope(rawValue: workedBefore) ?? .off
+            FT4DecodeList(items: Array(filteredDecodes.suffix(60)), workedCalls: worked.calls,
+                          workedGrids: worked.grids,
+                          workedBefore: worked.calls(in: scope, satellite: satellite.name),
+                          ownCall: ft4.ownCall, pounceTargets: ft4.pounceTargets,
                           blockList: ft4.cqBlockList, ft4: ft4)
                 .equatable()
 
@@ -592,6 +584,17 @@ struct HomeFT4Card: View {
             Text(label).font(.system(size: 9)).foregroundStyle(ODTheme.muted)
         }
         .fixedSize()
+    }
+
+    /// The "worked before" key, shown only while that marking is on.
+    @ViewBuilder private var workedLegend: some View {
+        if (WorkedIndex.Scope(rawValue: workedBefore) ?? .off) != .off {
+            HStack(spacing: 2) {
+                Image(systemName: "checkmark").font(.system(size: 8, weight: .bold)).foregroundStyle(ODTheme.muted)
+                Text("worked").font(.system(size: 9)).foregroundStyle(ODTheme.muted)
+            }
+            .fixedSize()
+        }
     }
 
     private func legendDot(_ c: Color, _ label: String) -> some View {
@@ -772,6 +775,17 @@ struct HomeFT4Card: View {
             Toggle("Slot lines with UTC time", isOn: $ft4.waterfallSlotLines).font(.caption)
             Toggle("Subtract decoded signals (find weaker ones)", isOn: $ft4.subtraction).font(.caption)
             Toggle("Hide decodes with |DT| over 1.5 s", isOn: $ft4.dtFilter).font(.caption)
+            HStack {
+                Text("Mark worked stations").font(.caption)
+                Spacer()
+                Picker("Mark worked stations", selection: $workedBefore) {
+                    ForEach(WorkedIndex.Scope.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
+                }
+                .pickerStyle(.menu).font(.caption).fixedSize()
+            }
+            Toggle("Sound when someone calls me", isOn: $callAlert).font(.caption)
+            Text("Worked stations get a check mark and dimmed text (from the log, on any satellite or only this one). The call sound plays at most once a slot and once per caller every two minutes, follows the ring/silent switch, and is skipped whenever the phone's audio could reach the radio (a USB interface or the built-in microphone), so it needs Icom network audio.")
+                .font(.caption2).foregroundStyle(ODTheme.muted)
             if ft4.isRunning, !ft4.decoderDiagnostics.isEmpty {
                 Text(ft4.decoderDiagnostics).font(.caption2.monospacedDigit()).foregroundStyle(ODTheme.muted)
             }
@@ -891,6 +905,13 @@ struct HomeFT4Card: View {
             // DATA on outside an active FT4 session.
             ODLog.shared.log("FT4 start: data-mode pref=\(ft4DataMode) rigConnected=\(rig.connected)", category: "ft4")
             rig.setDigitalDataMode(rig.connected && ft4DataMode)
+            // The call-alert sound may play only when the phone's output isn't the radio's
+            // TX audio: Icom network audio with no USB interface (a USB interface or the
+            // phone-mic fallback carries the phone's sound to the radio, and VOX would key).
+            ft4.callAlertSoundIsSafe = { [weak audio, weak rig] in
+                guard let audio, let rig else { return false }
+                return !audio.usbConnected && rig.icomAudioTransport != nil
+            }
             ft4.start(source: source, myCall: myCall, myGrid: store.operatorGrid6, satellite: satellite.name)
         } else {
             ft4.errorText = "No audio interface available."
@@ -2817,6 +2838,8 @@ private struct FT4DecodeList: View, @MainActor Equatable {
     let items: [FT4DecodedMessage]
     let workedCalls: Set<String>
     let workedGrids: Set<String>
+    /// Calls to mark "worked before" (empty when that marking is off).
+    let workedBefore: Set<String>
     let ownCall: String
     let pounceTargets: String
     let blockList: [String]
@@ -2825,6 +2848,7 @@ private struct FT4DecodeList: View, @MainActor Equatable {
     static func == (a: Self, b: Self) -> Bool {
         a.items.map(\.id) == b.items.map(\.id) && a.ownCall == b.ownCall && a.pounceTargets == b.pounceTargets
             && a.blockList == b.blockList && a.workedCalls == b.workedCalls && a.workedGrids == b.workedGrids
+            && a.workedBefore == b.workedBefore
     }
 
     var body: some View {
@@ -2871,6 +2895,9 @@ private struct FT4DecodeList: View, @MainActor Equatable {
         // "New" shading for received stations not yet in the log: a new grid (VUCC) wins
         // over a new call. Our own messages and echoes are never shaded.
         var shade: Color = .clear
+        // "Worked before" (when on): the sender is already in the log for the chosen
+        // scope — a check badge and slightly dimmed text, never over a call to me.
+        var workedB4 = false
         if d.kind == .received, let f, !ft4.isFromMe(d.text) {
             let sender = f.de.isEmpty || f.de == "<...>" ? "" : f.de.uppercased()
             if FT4Engine.isGrid(f.extra), !workedGrids.contains(String(f.extra.uppercased().prefix(4))) {
@@ -2879,7 +2906,9 @@ private struct FT4DecodeList: View, @MainActor Equatable {
                       !sender.split(separator: "/").contains(where: { workedCalls.contains(String($0)) }) {
                 shade = HomeFT4Card.newCallShade
             }
+            workedB4 = !sender.isEmpty && WorkedIndex.contains(workedBefore, call: sender)
         }
+        let dim = workedB4 && !toMe ? 0.6 : 1.0
         let target = d.kind == .received && isTarget(f)
         // WSJT-X row: time · dB · DT · freq · message, monospaced and aligned.
         let db = d.kind == .sent ? " TX" : String(format: "%3d", d.snr)
@@ -2892,10 +2921,15 @@ private struct FT4DecodeList: View, @MainActor Equatable {
                 Text(String(format: "%4d", Int(d.freqHz))).foregroundStyle(color.opacity(0.7))
                 Text(d.text).foregroundStyle(color).lineLimit(1).minimumScaleFactor(0.6)
                 Spacer(minLength: 0)
+                if workedB4 {
+                    Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(ODTheme.muted)
+                        .accessibilityLabel("Worked before")
+                }
                 if target { rowTag("Target", .orange) }
                 if d.deep { rowTag("deep", .cyan) } else if d.subtracted { rowTag("sub", .gray) }
             }
             .font(.system(size: 12, weight: (toMe || isCQ) ? .semibold : .regular).monospaced())
+            .opacity(dim)
             .padding(.vertical, 3)
             .background(shade)
             .contentShape(Rectangle())

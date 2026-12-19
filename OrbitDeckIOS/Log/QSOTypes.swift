@@ -48,6 +48,24 @@ struct QSORecord: Identifiable, Codable, Sendable, Equatable {
     var state = ""
     var memoFile: String?
     var lotwConfirmed = false
+    // Added in 1.2 (tolerant decoding below). `satMode` is an explicit ADIF SAT_MODE
+    // (from an import or the editor); empty means "derive it from the frequencies" on
+    // export (see `ADIF.satMode`). The award references are the operator's own
+    // (MY_POTA_REF / MY_SOTA_REF / MY_WWFF_REF) and the worked station's (POTA_REF /
+    // SOTA_REF / WWFF_REF); empty means none. A POTA ref may be a comma-separated list.
+    var satMode = ""
+    var myPotaRef = ""
+    var mySotaRef = ""
+    var myWwffRef = ""
+    var potaRef = ""
+    var sotaRef = ""
+    var wwffRef = ""
+
+    /// SAT_MODE as exported: the stored one, else derived from the uplink/downlink bands.
+    var effectiveSatMode: String {
+        let stored = satMode.trimmingCharacters(in: .whitespaces)
+        return stored.isEmpty ? ADIF.satMode(ulHz: ulHz, dlHz: dlHz) : stored
+    }
 
     /// Worked-station grids split for VUCC (comma/slash/space separated).
     var gridList: [String] {
@@ -72,6 +90,9 @@ struct QSORecord: Identifiable, Codable, Sendable, Equatable {
             || myGrid != old.myGrid || myCall != old.myCall || name != old.name || dxcc != old.dxcc
             || country != old.country || state != old.state || notes != old.notes
             || uplinkMode != old.uplinkMode || downlinkMode != old.downlinkMode
+            || satMode != old.satMode || myPotaRef != old.myPotaRef || mySotaRef != old.mySotaRef
+            || myWwffRef != old.myWwffRef || potaRef != old.potaRef || sotaRef != old.sotaRef
+            || wwffRef != old.wwffRef
         return adifChanged ? [.cloudlog] : []
     }
 }
@@ -151,6 +172,21 @@ struct LoggingConfig: Codable, Sendable, Equatable {
     var cloudlog = CloudlogConfig()
     var hasLoTWCredential = false   // a .p12 has been imported into the app
     var qrzNameLookup = true        // fill empty names from QRZ (only when credentials are set)
+    // Added in 1.2. Show the POTA/SOTA/WWFF fields in the QSO editor (off keeps it short),
+    // and the operator's own references applied to every new QSO (set once for an
+    // activation, cleared afterwards).
+    var showAwardRefs = false
+    var myPotaRef = ""
+    var mySotaRef = ""
+    var myWwffRef = ""
+
+    /// Fill a new QSO's empty own-reference fields from the defaults above.
+    func applyDefaultRefs(to q: inout QSORecord) {
+        func clean(_ s: String) -> String { s.trimmingCharacters(in: .whitespaces).uppercased() }
+        if q.myPotaRef.isEmpty { q.myPotaRef = clean(myPotaRef) }
+        if q.mySotaRef.isEmpty { q.mySotaRef = clean(mySotaRef) }
+        if q.myWwffRef.isEmpty { q.myWwffRef = clean(myWwffRef) }
+    }
 
     /// Default report for a mode: RS (59) for voice, RST (599) for CW and data,
     /// and empty for the WSJT modes, which log a dB report instead.
@@ -216,6 +252,7 @@ extension QSORecord {
         case id, utc, call, sat, mode, dlHz, ulHz, myGrid, myCall, rstSent, rstRcvd, grid, notes, uploaded
         case uplinkMode, downlinkMode, name, dxcc, country
         case state, memoFile, lotwConfirmed
+        case satMode, myPotaRef, mySotaRef, myWwffRef, potaRef, sotaRef, wwffRef
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CK.self)
@@ -241,12 +278,20 @@ extension QSORecord {
         q.state = c.value(String.self, .state, q.state)
         q.memoFile = (try? c.decodeIfPresent(String.self, forKey: .memoFile)) ?? nil
         q.lotwConfirmed = c.value(Bool.self, .lotwConfirmed, q.lotwConfirmed)
+        q.satMode = c.value(String.self, .satMode, q.satMode)
+        q.myPotaRef = c.value(String.self, .myPotaRef, q.myPotaRef)
+        q.mySotaRef = c.value(String.self, .mySotaRef, q.mySotaRef)
+        q.myWwffRef = c.value(String.self, .myWwffRef, q.myWwffRef)
+        q.potaRef = c.value(String.self, .potaRef, q.potaRef)
+        q.sotaRef = c.value(String.self, .sotaRef, q.sotaRef)
+        q.wwffRef = c.value(String.self, .wwffRef, q.wwffRef)
         self = q
     }
 }
 
 extension LoggingConfig {
-    enum CK: String, CodingKey { case enabled, myCall, defaultRst, station, cloudlog, hasLoTWCredential, qrzNameLookup }
+    enum CK: String, CodingKey { case enabled, myCall, defaultRst, station, cloudlog, hasLoTWCredential, qrzNameLookup
+        case showAwardRefs, myPotaRef, mySotaRef, myWwffRef }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CK.self)
         var s = LoggingConfig()
@@ -257,6 +302,58 @@ extension LoggingConfig {
         s.cloudlog = c.value(CloudlogConfig.self, .cloudlog, s.cloudlog)
         s.hasLoTWCredential = c.value(Bool.self, .hasLoTWCredential, s.hasLoTWCredential)
         s.qrzNameLookup = c.value(Bool.self, .qrzNameLookup, s.qrzNameLookup)
+        s.showAwardRefs = c.value(Bool.self, .showAwardRefs, s.showAwardRefs)
+        s.myPotaRef = c.value(String.self, .myPotaRef, s.myPotaRef)
+        s.mySotaRef = c.value(String.self, .mySotaRef, s.mySotaRef)
+        s.myWwffRef = c.value(String.self, .myWwffRef, s.myWwffRef)
         self = s
+    }
+}
+
+// MARK: - Award references (POTA / SOTA / WWFF)
+
+/// Light format checks for the award reference fields. The editor and Log settings
+/// show a warning for a reference that doesn't look right but never block saving:
+/// the programs add prefixes and formats over time.
+enum AwardRef {
+    enum Program: String, CaseIterable, Sendable { case pota = "POTA", sota = "SOTA", wwff = "WWFF" }
+
+    /// POTA `US-1234`, `K-1234`, `VE-0001` (4 or 5 digits), optionally with a location
+    /// (`K-0059@US-ME`); a comma-separated list (a two-fer) checks each part.
+    /// SOTA `W4C/CM-001`, `G/LD-001`. WWFF `KFF-1234`, `DLFF-0001`. Empty is fine.
+    static func isPlausible(_ raw: String, _ program: Program) -> Bool {
+        let s = raw.trimmingCharacters(in: .whitespaces).uppercased()
+        guard !s.isEmpty else { return true }
+        switch program {
+        case .pota:
+            let parts = s.split(separator: ",", omittingEmptySubsequences: false)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+            return parts.allSatisfy { matches($0, #"^[A-Z0-9]{1,4}-[0-9]{4,5}(@[A-Z0-9]{1,4}-[A-Z0-9]{1,3})?$"#) }
+        case .sota:
+            return matches(s, #"^[A-Z0-9]{1,4}/[A-Z0-9]{2}-[0-9]{3}$"#)
+        case .wwff:
+            return matches(s, #"^[A-Z0-9]{1,3}FF-[0-9]{4}$"#)
+        }
+    }
+
+    /// A short warning for an implausible reference, or nil.
+    static func warning(_ raw: String, _ program: Program) -> String? {
+        guard !isPlausible(raw, program) else { return nil }
+        switch program {
+        case .pota: return "Doesn't look like a POTA park (e.g. US-1234 or K-1234)."
+        case .sota: return "Doesn't look like a SOTA summit (e.g. W4C/CM-001)."
+        case .wwff: return "Doesn't look like a WWFF reference (e.g. KFF-1234)."
+        }
+    }
+
+    /// Stored form: trimmed, uppercased, no spaces around list commas.
+    static func normalized(_ raw: String) -> String {
+        raw.uppercased().split(separator: ",", omittingEmptySubsequences: true)
+            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            .joined(separator: ",")
+    }
+
+    private static func matches(_ s: String, _ pattern: String) -> Bool {
+        s.range(of: pattern, options: .regularExpression) != nil
     }
 }

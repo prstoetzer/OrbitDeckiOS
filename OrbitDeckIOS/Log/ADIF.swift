@@ -29,6 +29,33 @@ enum ADIF {
         }
     }
 
+    /// The satellite-mode letter for a frequency in MHz (the AMSAT/ADIF convention):
+    /// H 15 m, A 10 m, V 2 m, U 70 cm, L 23 cm, S 13 cm, C 6 cm, X 3 cm, K 1.2 cm.
+    static func satBandLetter(mhz: Double) -> String? {
+        switch mhz {
+        case 21...21.45:    return "H"
+        case 28...29.7:     return "A"
+        case 144...148:     return "V"
+        case 420...450:     return "U"
+        case 1240...1300:   return "L"
+        case 2300...2450:   return "S"
+        case 5650...5925:   return "C"
+        case 10000...10500: return "X"
+        case 24000...24250: return "K"
+        default:            return nil
+        }
+    }
+
+    /// ADIF SAT_MODE derived from the uplink and downlink frequencies, written as
+    /// uplink/downlink letters ("V/U" = 2 m up, 70 cm down; "U/V"; "L/S"; QO-100 "S/X"),
+    /// or "" when either frequency is missing or outside the satellite bands.
+    static func satMode(ulHz: Int64, dlHz: Int64) -> String {
+        guard ulHz > 0, dlHz > 0,
+              let up = satBandLetter(mhz: Double(ulHz) / 1e6),
+              let down = satBandLetter(mhz: Double(dlHz) / 1e6) else { return "" }
+        return "\(up)/\(down)"
+    }
+
     // MARK: Export
 
     static func export(_ records: [QSORecord]) -> String {
@@ -54,6 +81,7 @@ enum ADIF {
         if let adifSub { r += field("SUBMODE", adifSub) }
         if !q.sat.isEmpty { r += field("SAT_NAME", LoTWSatName.resolve(q.sat)) }
         r += field("PROP_MODE", "SAT")
+        r += field("SAT_MODE", q.effectiveSatMode)
         if ulM > 0 { r += field("FREQ", String(format: "%.4f", ulM)); r += field("BAND", band(mhz: ulM)) }
         if dlM > 0 { r += field("FREQ_RX", String(format: "%.4f", dlM)); r += field("BAND_RX", band(mhz: dlM)) }
         if !q.rstSent.isEmpty { r += field("RST_SENT", q.rstSent) }
@@ -68,6 +96,13 @@ enum ADIF {
         if !q.country.isEmpty { r += field("COUNTRY", q.country) }
         if !q.state.isEmpty { r += field("STATE", q.state) }
         if q.lotwConfirmed { r += field("LOTW_QSL_RCVD", "Y") }
+        // Award references (ADIF 3.1.4+ POTA, SOTA and WWFF fields).
+        r += field("MY_POTA_REF", q.myPotaRef)
+        r += field("MY_SOTA_REF", q.mySotaRef)
+        r += field("MY_WWFF_REF", q.myWwffRef)
+        r += field("POTA_REF", q.potaRef)
+        r += field("SOTA_REF", q.sotaRef)
+        r += field("WWFF_REF", q.wwffRef)
         // ADIF has no per-leg mode fields, so cross-mode legs go in app-defined
         // fields (MODE above stays the primary). Only explicitly set legs are written.
         if let up = q.uplinkMode, !up.isEmpty { r += field(Self.appUplinkMode, up) }
@@ -190,6 +225,16 @@ enum ADIF {
         q.lotwConfirmed = ["Y", "V"].contains((f["lotw_qsl_rcvd"] ?? "").trimmingCharacters(in: .whitespaces).uppercased())
         q.uplinkMode = f[appUplinkMode.lowercased()].flatMap { $0.isEmpty ? nil : $0.uppercased() }
         q.downlinkMode = f[appDownlinkMode.lowercased()].flatMap { $0.isEmpty ? nil : $0.uppercased() }
+        // Kept only when it differs from what the frequencies give, so re-exporting a
+        // file this app wrote doesn't freeze a derived mode the operator can't see.
+        let satMode = (f["sat_mode"] ?? "").trimmingCharacters(in: .whitespaces).uppercased()
+        q.satMode = satMode == ADIF.satMode(ulHz: q.ulHz, dlHz: q.dlHz) ? "" : satMode
+        q.myPotaRef = AwardRef.normalized(f["my_pota_ref"] ?? "")
+        q.mySotaRef = AwardRef.normalized(f["my_sota_ref"] ?? "")
+        q.myWwffRef = AwardRef.normalized(f["my_wwff_ref"] ?? "")
+        q.potaRef = AwardRef.normalized(f["pota_ref"] ?? "")
+        q.sotaRef = AwardRef.normalized(f["sota_ref"] ?? "")
+        q.wwffRef = AwardRef.normalized(f["wwff_ref"] ?? "")
         return q
     }
 
