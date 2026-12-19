@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>FlexRadio SmartSDR — OrbitDeck for iOS</title>
+    <meta name="description" content="Doppler-tune a FlexRadio FLEX-6000/8000 or Aurora radio from OrbitDeck for iOS over your local network with the SmartSDR API: slices and antennas, full duplex for cross-band satellites, PTT, CWX keying and CTCSS.">
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <header class="site-header">
+        <nav class="nav">
+            <a class="brand" href="index.html"><span class="dot"></span>OrbitDeck</a>
+            <a class="navlink" href="index.html">Home</a>
+            <a class="navlink" href="documentation.html">Documentation</a>
+            <a class="navlink" href="tinybasic.html">Tiny BASIC</a>
+            <a class="navlink" href="catcontrol.html" aria-current="page">Rig Control</a>
+            <a class="navlink" href="rotator.html">Rotator</a>
+            <a class="navlink" href="logging.html">Logging</a>
+            <a class="navlink" href="digitalmodes.html">Digital Modes</a>
+            <a class="navlink" href="source.html">Source</a>
+            <a class="navlink" href="privacy.html">Privacy</a>
+        </nav>
+    </header>
+
+    <section class="container">
+        <p><a href="catcontrol.html">&larr; Rig Control</a></p>
+        <h1>FlexRadio SmartSDR</h1>
+        <p class="section-intro">New in 1.2: OrbitDeck drives FlexRadio's SmartSDR radios directly over your local network, with no PC in the loop. It tunes a downlink slice and an uplink slice through the pass, keys the transmitter, sends CW through CWX and sets CTCSS, using the same tuning options as every other radio.</p>
+
+        <div class="doc">
+            <aside class="toc">
+                <h4>Contents</h4>
+                <a href="#models">Supported models</a>
+                <a href="#network">Network &amp; the radio's IP</a>
+                <a href="#setup">Setting it up</a>
+                <a href="#slices">Slices &amp; antennas</a>
+                <a href="#duplex">Full duplex</a>
+                <a href="#operating">Operating</a>
+                <a href="#audio">Audio (no DAX)</a>
+                <a href="#troubleshooting">Troubleshooting</a>
+            </aside>
+
+            <div class="doc-body">
+                <h2 id="models">Supported models</h2>
+                <p>The <strong>FlexRadio (SmartSDR)</strong> section of the Radio list has the FLEX-6300, FLEX-6400 / 6400M, FLEX-6500, FLEX-6600 / 6600M, FLEX-6700, FLEX-8400 / 8400M, FLEX-8600 / 8600M, and the Aurora AU-510 and AU-520. They all use the SmartSDR TCP API on port&nbsp;<strong>4992</strong>.</p>
+                <div class="note">FlexRadio support was built from the SmartSDR API documentation and tested against a simulated radio, and hasn't been tried on every model yet. If something misbehaves, capture a <a href="catcontrol.html#diagnostics">CAT monitor</a> trace and send it with your report.</div>
+
+                <h2 id="network">Network &amp; the radio's IP</h2>
+                <p>Control is <strong>local network only</strong>: the iPhone or iPad and the radio must be on the same network (SmartLink remote access isn't supported). Grant OrbitDeck <strong>Local Network</strong> permission when iOS asks.</p>
+                <p><strong>Enter the radio's IP address.</strong> FlexRadios announce themselves with a broadcast that iOS only passes to apps holding a special Apple network entitlement, which OrbitDeck hasn't been granted yet. The settings screen listens for radios and lists any it hears, but on most phones nothing will appear, so type the IP. SmartSDR shows it in <strong>Radio Setup &rarr; Network</strong>, and your router lists it too. Giving the radio a fixed (reserved) address on your router saves retyping it.</p>
+
+                <h2 id="setup">Setting it up</h2>
+                <ol>
+                    <li>Open <strong>Settings &rarr; Rig control &rarr; CAT / rig control</strong>, turn on <strong>Enable CAT control</strong> and <strong>Use this radio</strong>.</li>
+                    <li>Pick your model under <strong>FlexRadio (SmartSDR)</strong> in the <strong>Radio</strong> menu. The <strong>Connection</strong> becomes <strong>FlexRadio SmartSDR (LAN)</strong>.</li>
+                    <li>Choose what it <strong>Controls</strong>: <strong>Uplink + downlink (two slices)</strong>, downlink only or uplink only. A FlexRadio can also be one leg of a <a href="catcontrol.html#stations">two-radio station</a>.</li>
+                    <li>Enter the <strong>Radio IP address</strong>; the <strong>Port</strong> is 4992.</li>
+                    <li>Optionally choose the slices and antennas (below), then connect. The status row shows the connection state.</li>
+                </ol>
+
+                <h2 id="slices">Slices &amp; antennas</h2>
+                <ul>
+                    <li><strong>Downlink slice</strong> and <strong>Uplink (TX) slice</strong>: <strong>Automatic</strong> or Slice A–H. Automatic uses the radio's transmit slice for the uplink and another open slice for the downlink, and opens any that are missing; slices OrbitDeck opened are closed again when you disconnect.</li>
+                    <li><strong>Receive antenna</strong> and <strong>Transmit antenna</strong>: <strong>Leave as set</strong>, or one of the radio's antennas (ANT1, ANT2, RX_A, RX_B, XVTA, XVTB; the list follows what the radio reports once connected).</li>
+                    <li><strong>SmartSDR station (optional)</strong>: OrbitDeck works with the slices of the SmartSDR or Maestro station named here, or the first one it finds.</li>
+                </ul>
+
+                <h2 id="duplex">Full duplex</h2>
+                <p>For a cross-band satellite OrbitDeck turns on the radio's <strong>full duplex</strong>, so the downlink slice keeps receiving while the uplink slice transmits and you hear your own signal. Your own setting is restored when you disconnect. Same-band satellites run half duplex.</p>
+
+                <h2 id="operating">Operating</h2>
+                <ul>
+                    <li><strong>Doppler</strong>: both slices are tuned through the pass, with your per-satellite calibration, transverter LO, deadbands and predictive lead as for any radio (see <a href="catcontrol.html#tuning">Tuning options</a>).</li>
+                    <li><strong>Follow the dial</strong>: OrbitDeck reads the slices' frequencies back, so <a href="catcontrol.html#onetrule">Follow radio tuning</a> and <a href="catcontrol.html#iso">RX isofrequency</a> work when you tune the slice in SmartSDR or on a Maestro.</li>
+                    <li><strong>PTT</strong>: FT4, packet, MCW and remote voice key the radio over the network, with the usual <a href="catcontrol.html#safety">transmit safety</a> rules.</li>
+                    <li><strong>CW</strong>: CW text is sent with the radio's CWX keyer (see <a href="cwkeyer.html">Sending CW</a>). Turn on break-in (QSK or delay) on the radio.</li>
+                    <li><strong>CTCSS</strong>: per-satellite uplink tones are set on the uplink slice.</li>
+                </ul>
+
+                <h2 id="audio">Audio (no DAX)</h2>
+                <p>OrbitDeck controls the radio over the network but doesn't carry its audio: <strong>DAX isn't supported</strong>. FT4, SSTV, packet, the CW decoder and pass recording need the radio's audio connected to the iPhone another way, for example a USB audio interface on the radio's line output and input (see <a href="digitalmodes.html#audio">Digital Modes</a>).</p>
+
+                <h2 id="troubleshooting">Troubleshooting</h2>
+                <ul>
+                    <li><strong>The radio isn't listed</strong>: expected on most phones (see <a href="#network">above</a>). Type its IP address.</li>
+                    <li><strong>Can't connect</strong>: check the IP, that the phone is on the same network (not a guest network with client isolation, a VPN or cellular), and that Local Network permission is on in <strong>iOS Settings &rarr; Privacy &amp; Security &rarr; Local Network</strong>.</li>
+                    <li><strong>The wrong slice moves</strong>: choose the slices explicitly instead of Automatic, or name your SmartSDR station.</li>
+                    <li><strong>No receive audio while transmitting</strong>: the satellite is same-band, which runs half duplex.</li>
+                </ul>
+            </div>
+        </div>
+    </section>
+
+    <footer class="site-footer">
+        <div class="container">
+            <span>&copy; 2026 Paul Stoetzer, N8HM</span>
+            <span>
+                <a href="index.html">Home</a> &nbsp;·&nbsp;
+                <a href="documentation.html">Documentation</a> &nbsp;·&nbsp;
+                <a href="https://www.amsat.org" rel="noopener">Support AMSAT</a>
+            </span>
+        </div>
+    </footer>
+</body>
+</html>

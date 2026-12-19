@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Documentation — OrbitDeck for iOS</title>
-    <meta name="description" content="Documentation for OrbitDeck for iOS 1.1: setting up your station, the Home cards, automatic satellite switching, the pass timeline, the Live Activity, rig and rotator control, digital modes, logging, weather, activations, AMSAT status, tools, backup and restore.">
+    <meta name="description" content="Documentation for OrbitDeck for iOS 1.2: setting up your station, the Home cards, automatic satellite switching, the pass timeline, the Live Activity, the Apple Watch app, the Moon and EME, rig and rotator control, digital modes, logging, weather, activations, AMSAT status, tools, backup and restore.">
     <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -25,7 +25,7 @@
 
     <section class="container">
         <h1>Documentation</h1>
-        <p class="section-intro">This guide covers OrbitDeck for iOS 1.1. OrbitDeck is organized as a menu of screens grouped into Live, Passes, Analysis, Operating Tools, Sky &amp; Space, and Catalog &amp; Configuration. Rig control, the rotator, digital modes and logging each have their own detailed page, linked from the sections below.</p>
+        <p class="section-intro">This guide covers OrbitDeck for iOS 1.2 (<a href="index.html#whats-new">what's new</a>). OrbitDeck is organized as a menu of screens grouped into Live, Passes, Analysis, Operating Tools, Sky &amp; Space, and Catalog &amp; Configuration. Rig control, the rotator, digital modes and logging each have their own detailed page, as do <a href="cwkeyer.html">sending CW</a>, <a href="flexradio.html">FlexRadio</a>, the <a href="moon.html">Moon &amp; EME</a> and the <a href="watch.html">Apple Watch</a> app, linked from the sections below.</p>
 
         <div class="doc">
             <aside class="toc">
@@ -37,14 +37,18 @@
                 <a href="#grids">Grid squares &amp; VUCC</a>
                 <a href="#location">Location, DXCC &amp; subdivisions</a>
                 <a href="#times">Units, times &amp; display</a>
+                <a href="#layout">Narrow screens &amp; iPhone Duo</a>
                 <a href="#catalog">Satellites &amp; catalog</a>
+                <a href="#notices">Satellite notices</a>
                 <a href="#passes">Passes &amp; tracking</a>
                 <a href="#home">The Home screen</a>
                 <a href="#home-cards">Home station cards</a>
                 <a href="#timeline">Pass timeline</a>
                 <a href="#autoswitch">Automatic switching</a>
                 <a href="#liveactivity">Live Activity</a>
+                <a href="#watch">Apple Watch</a>
                 <a href="#radio">Radio &amp; Doppler</a>
+                <a href="#moon">Moon &amp; EME</a>
                 <a href="#catcontrol">Rig control (CAT)</a>
                 <a href="#rotator">Rotator control</a>
                 <a href="#servers">Network servers</a>
@@ -143,6 +147,9 @@
                     <li><strong>Keep screen awake on Home</strong> — prevents auto-lock while Home is showing, so you can leave it up as a live display during a pass. Independently of this option, the screen also stays awake automatically on any screen while FT4, SSTV, packet, the CW decoder or a pass recording is running, and is released when the last one stops.</li>
                 </ul>
 
+                <h2 id="layout">Narrow screens &amp; iPhone Duo</h2>
+                <p>OrbitDeck adapts to the width it has, from a narrow iPhone or the folded iPhone Duo to the unfolded Duo, iPad split view and Stage Manager windows. Instead of squeezing or shrinking text, a drop-down menu moves under its label when both don't fit on one line, a value too wide for its row moves under its label at full size, Home's live tiles go from four across to two by two, and controls such as the frequency step buttons, the FT4 decode filter and the favorites pass timeline wrap onto a second row. Folding or unfolding re-lays out the current screen at once.</p>
+
                 <h2 id="catalog">Satellites &amp; catalog</h2>
                 <p>The <strong>Satellites</strong> screen lists the catalog and lets you mark favorites. Satellites recently heard on the AMSAT status board are marked in the list. The <strong>New Launches</strong> screen surfaces recently launched objects (including six-digit NORAD IDs).</p>
                 <p>Choose your element source in <strong>Settings &rarr; GP element source</strong>:</p>
@@ -151,6 +158,14 @@
                     <li><strong>CelesTrak</strong> — select a group such as the amateur satellites set. OrbitDeck honors CelesTrak's limit of one download per dataset every two hours; the limit applies to each group separately, so switching groups fetches the new group right away.</li>
                     <li><strong>Custom</strong> — a URL to your own OMM JSON (it must start with <code>https://</code>).</li>
                 </ul>
+                <h3 id="notices">Satellite notices</h3>
+                <p>OrbitDeck flags satellites that may not be worth listening for. Notices show as a badge next to the satellite in the lists and as a banner on the Radio screen, Next Passes and Pass Detail:</p>
+                <ul>
+                    <li><strong>SatNOGS</strong>: the satellite is listed as dead, re-entered or not launched yet, or all (or some) of its transmitters are marked inactive or flagged invalid.</li>
+                    <li><strong>AMSAT status</strong>: no "Heard" reports on the AMSAT status board in the last few hours, although stations reported it.</li>
+                    <li><strong>My note</strong>: your own operating note ("Mode B this week", "Off until the 20th"). On the Satellites screen, touch and hold a satellite and choose <strong>Add Note</strong> (or <strong>Edit Note</strong>); the Radio screen and Pass Detail banners also have <strong>Add operating note</strong> / <strong>Edit my note</strong>. Pick a severity (Info, Warning or Inactive) and, optionally, the dates it applies from and until. Notes are saved with your settings and included in a backup.</li>
+                </ul>
+                <p>Per-satellite transmit timing lives with the satellite too: the packet <strong>TX delay</strong> and FT4 <strong>TX audio delay</strong> can each be set for one satellite with <strong>Use for &lt;satellite&gt; only</strong> (see <a href="digitalmodes.html#packet-txd">Digital Modes</a>).</p>
                 <h3>Adding satellites and elements</h3>
                 <p>The <strong>Add</strong> menu on the Satellites screen offers <strong>Search CelesTrak Online</strong>, <strong>Add Manual Satellite</strong>, <strong>Manual Transponders</strong>, <strong>Import Elements (OMM / TLE)</strong>, <strong>Imported Elements</strong> and <strong>Cache all transponders (SatNOGS)</strong>. You can also recover elements from a state vector on the <strong>Tools</strong> screen.</p>
                 <ul>
@@ -164,8 +179,8 @@
                     <li><strong>Home</strong> — live look angles, the next qualifying pass, and your favorites' upcoming passes (see <a href="#home">The Home screen</a>).</li>
                     <li><strong>Track</strong> — a real-time polar sky plot; toggle north-up or compass-up. AOS/LOS and the live position are shown as small direction-of-travel arrows.</li>
                     <li><strong>Daily Schedule</strong> — every favorite's passes grouped by day and ordered by AOS. It opens snapped to the next pass, keeps a week of past days above, and fills in as it computes.</li>
-                    <li><strong>Next Passes</strong> and <strong>Pass Detail</strong> — pass lists with polar plots and elevation-vs-time profiles; Pass Detail colors the profile by whether the satellite is sunlit or in eclipse.</li>
-                    <li><strong>Ground Track</strong> — the sub-point path with a live heading marker and a geographically accurate footprint (the true 0&deg;-elevation boundary), plus your favorites' footprints.</li>
+                    <li><strong>Next Passes</strong> and <strong>Pass Detail</strong> — pass lists with polar plots and elevation-vs-time profiles; Pass Detail colors the profile by whether the satellite is sunlit or in eclipse. <strong>Show Moon rise and set</strong> adds the Moon's windows for the next 10 days (see <a href="moon.html">Moon &amp; EME</a>).</li>
+                    <li><strong>Ground Track</strong> — the sub-point path with a live heading marker and a geographically accurate footprint (the true 0&deg;-elevation boundary), plus your favorites' footprints. The <strong>Moon</strong> button adds the sub-lunar point and the area that sees the Moon.</li>
                     <li><strong>Pass Progression</strong> — passes across the coming days.</li>
                     <li><strong>Sky Radar</strong> — every favorite plotted on one all-sky chart, each in its own color (the same color it has on the map, globe and timelines).</li>
                     <li><strong>Grid Finder</strong> (Live) — a high-precision GPS tool that guides you onto a Maidenhead grid line or corner with a compass arrow and a proximity map, for VUCC roving.</li>
@@ -262,7 +277,7 @@
                     <li><strong>Before AOS</strong> — a countdown beside the AOS clock time it counts to, the AOS/LOS times and directions, the maximum elevation, and "Then &hellip;" for the following pass.</li>
                     <li><strong>During the pass</strong> — an "Up for" timer counting down to LOS beside the LOS time, and a progress bar through the pass.</li>
                     <li><strong>Dynamic Island</strong> — the compact view shows the satellite and the AOS clock time (the LOS time during the pass); the expanded view has the full countdown. When several Live Activities share the island, OrbitDeck's minimal view is a ring that fills from AOS to LOS.</li>
-                    <li><strong>Apple Watch</strong> — on a paired watch that shows Live Activities in its Smart Stack, a compact layout with the name, the live countdown, pass progress and maximum elevation.</li>
+                    <li><strong>Apple Watch</strong> — on a paired watch that shows Live Activities in its Smart Stack, a compact layout with the name and the live countdown, plus pass progress and a caption when the slot has room. The <a href="watch.html">OrbitDeck watch app</a> has the full pass list.</li>
                 </ul>
                 <p>Because the countdowns sit next to the clock times they count to, every layout stays correct through AOS and LOS without the app redrawing it.</p>
                 <h3>Which satellite</h3>
@@ -279,6 +294,9 @@
                 <h3>Tapping it</h3>
                 <p>Tap the Live Activity (on the Lock Screen or in the Dynamic Island) to open OrbitDeck on Home with that satellite selected.</p>
 
+                <h2 id="watch">Apple Watch</h2>
+                <p>New in 1.2, OrbitDeck includes an Apple Watch app (watchOS 10 or later) with your next passes and live countdowns, and a pass detail with AOS/max/LOS and a sky plot that follows the satellite during the pass. The iPhone plans the passes for the same satellites as the Live Activity and sends them to the watch, which keeps working from the last copy away from the phone. The Live Activity also appears in the watch's Smart Stack. See the <a href="watch.html">Apple Watch page</a>.</p>
+
                 <h2 id="radio">Radio &amp; Doppler</h2>
                 <p>The <strong>Radio</strong> screen provides:</p>
                 <ul>
@@ -290,12 +308,15 @@
                 <p>The <strong>Calibrations</strong> screen (Catalog &amp; Configuration) is a bulk editor: an editable downlink/uplink table for every satellite, favorites first and searchable, with CSV import and export for entering many calibrations at once.</p>
                 <p>On Home, the <strong>Live Doppler</strong> card carries the SSB | CW switch, passband tuning and the no-CAT HOLD/TUNE calculator described under <a href="#home-cards">Home station cards</a>.</p>
 
+                <h2 id="moon">Moon &amp; EME</h2>
+                <p>New in 1.2: Next Passes can list Moon rise and set with a Moon detail sheet, the ground track can show where the Moon is overhead, and the Radio screen's <strong>Moon (EME)</strong> card tunes the radio for EME echo Doppler (<strong>Track Moon</strong>, own echo or fixed RX) and can point the rotator at the Moon. See the <a href="moon.html">Moon &amp; EME page</a>.</p>
+
                 <h2 id="catcontrol">Rig control (CAT)</h2>
-                <p>OrbitDeck Doppler-tunes your transceiver over a Bluetooth&nbsp;LE serial adapter, an Icom network (Wi-Fi) connection, the IC-705/IC-905's built-in Bluetooth, or a Hamlib <strong>rigctld</strong> server — one full-duplex radio, one radio using split VFOs, or two radios (including a satellite rig as one leg, such as an IC-821 on the uplink and an IC-705 on the downlink). It follows your dial (the "One True Rule"), picks receive modes from the transponder, sets per-satellite CTCSS and data modes for FT4 and packet, and leaves the radio clean on disconnect.</p>
+                <p>OrbitDeck Doppler-tunes your transceiver over a Bluetooth&nbsp;LE serial adapter, an Icom network (Wi-Fi) connection, the IC-705/IC-905's built-in Bluetooth, a <a href="flexradio.html">FlexRadio SmartSDR</a> radio on your network, or a Hamlib <strong>rigctld</strong> server — one full-duplex radio, one radio using split VFOs, or two radios (including a satellite rig as one leg, such as an IC-821 on the uplink and an IC-705 on the downlink). It follows your dial (the "One True Rule"), picks receive modes from the transponder, sets per-satellite CTCSS and data modes for FT4 and packet, and leaves the radio clean on disconnect. New in 1.2: <a href="cwkeyer.html">CW sending</a> through the radio's keyer (Icom, Kenwood, FlexRadio) or as MCW audio, opt-in <a href="catcontrol.html#iso">RX isofrequency (ISO)</a> Doppler, and EME tracking.</p>
                 <p>Configure it in <strong>Settings &rarr; Rig control &rarr; CAT / rig control</strong> and operate it from the Home <strong>Rig control (CAT)</strong> card. CAT works only while OrbitDeck is in the foreground. See the <a href="catcontrol.html">Rig Control page</a> for supported radios, adapters and tuning options.</p>
 
                 <h2 id="rotator">Rotator control</h2>
-                <p>OrbitDeck steers an az/el antenna rotator to follow the pass — GS-232 (including azimuth-only controllers), Easycomm&nbsp;I/II/III, SPID and SAEBRTrack over a Bluetooth&nbsp;LE serial adapter, or rotctld (Hamlib), PstRotator and OZ9AAR URC over the network. It pre-positions before AOS, leads the bird to cover mechanical lag, parks on LOS, and handles flip mode and 0–360 / &minus;180…+180 / 0–450° ranges with alignment offsets, magnetic correction, a deadband and minimum-elevation gating. If a pointing command fails, it is retried every 2–10 seconds.</p>
+                <p>OrbitDeck steers an az/el antenna rotator to follow the pass — GS-232 (including azimuth-only controllers), Easycomm&nbsp;I/II/III, SPID, SAEBRTrack, Hy-Gain DCU-1, Green Heron RT-21 (azimuth) and AntRunner (GRBL) over a Bluetooth&nbsp;LE serial adapter, or rotctld (Hamlib), PstRotator, OZ9AAR URC and SPID MD-01/02 over the network. It pre-positions before AOS, leads the bird to cover mechanical lag, parks on LOS, and never drives a 0–360° rotator across its North stop, handles flip mode and 0–360 / &minus;180…+180 / 0–450° ranges with alignment offsets, magnetic correction, a deadband and minimum-elevation gating. If a pointing command fails, it is retried every 2–10 seconds.</p>
                 <p>In <strong>Settings &rarr; Rotator control &rarr; Antenna rotator</strong>, <strong>Control &amp; diagnostics</strong> has <strong>Manual control</strong>, <strong>Self-test</strong>, <strong>Monitor</strong> and <strong>Read back position</strong> (where the protocol supports it). The <strong>Target</strong> selector on the Home rotator card points at the Satellite, the Sun, the Moon or a manual bearing, for sun-noise checks and EME. See the <a href="rotator.html">Rotator page</a>.</p>
 
                 <h2 id="servers">Network servers (rigctld &amp; rotctld)</h2>
@@ -326,14 +347,14 @@
                     <li><strong>Log integrity</strong> — save errors are shown in a banner, and a log file that can't be read is moved aside (renamed <code>&lt;name&gt;.corrupt-&lt;timestamp&gt;.json</code>) rather than overwritten.</li>
                     <li><strong>Honest uploads</strong> — a Cloudlog/Wavelog upload counts only if the server reports every QSO imported; otherwise nothing is marked uploaded and the server's messages are shown. Cloudlog/Wavelog URLs must use https, except http to a server on your local network (with a warning that the key is sent unencrypted).</li>
                 </ul>
-                <p>See the <a href="logging.html">Logging &amp; Uploads page</a>.</p>
+                <p>New in 1.2: ADIF <code>SAT_MODE</code>, POTA/SOTA/WWFF references with <strong>Show award references</strong>, more LoTW satellite-name mappings (QMR-KWT-2 &rarr; RS95S and others), and the <a href="logging.html#explorer">Audio Explorer</a> for pass recordings. See the <a href="logging.html">Logging &amp; Uploads page</a>.</p>
 
                 <h2 id="digitalmodes">Digital modes &amp; audio</h2>
                 <p>With a USB audio interface, an Icom network-audio radio, or (for most features) the built-in microphone, OrbitDeck can:</p>
                 <ul>
-                    <li><strong>Decode CW</strong> with the DeepCW neural decoder or the Classic decoder, alongside recording, FT4 and SSTV.</li>
-                    <li><strong>Work packet and APRS</strong> through satellites and the ISS with the built-in 1200/9600 baud modems or a KISS TNC over Bluetooth&nbsp;LE or TCP, with an APRS map, a per-pass log, alerts and an optional receive-only satgate.</li>
-                    <li><strong>Work full-duplex FT4</strong> on linear transponders with signal subtraction, a deep re-decode, DT filtering, a TX watchdog and Tune.</li>
+                    <li><strong>Decode CW</strong> with the DeepCW neural decoder or the Classic decoder, alongside recording, FT4 and SSTV, and <a href="cwkeyer.html">send CW</a> from macros and a live keyboard.</li>
+                    <li><strong>Work packet and APRS</strong> through satellites and the ISS with the built-in 1200/9600 baud modems or a KISS TNC over Bluetooth&nbsp;LE or TCP, with an APRS map, a per-pass log, alerts and an optional receive-only satgate, and rebuild <a href="digitalmodes.html#ssdv">SSDV pictures</a> sent by packet satellites.</li>
+                    <li><strong>Work full-duplex FT4</strong> on linear transponders with signal subtraction, a deep re-decode, DT filtering, a TX watchdog and Tune, worked-station marks and an optional sound when someone calls you.</li>
                     <li><strong>Decode SSTV</strong>, including Martin M3/M4 and Scottie S3/S4, with automatic start and stop by elevation and a gallery with Photos export.</li>
                     <li><strong>Record a pass</strong> and take voice memos.</li>
                 </ul>
@@ -369,7 +390,7 @@
                 </ul>
 
                 <h2 id="analysis">Orbital analysis</h2>
-                <p>The Analysis group includes orbital elements and derived quantities (J2 nodal and apsidal rates, beta angle, eclipse fraction, local time of the ascending node), equator crossings, Sun/Moon transits, illumination, orbital zones, conjunctions, AO-7 mode timing, mutual-visibility windows, and workable grids, states and DXCC entities. <strong>Orbital Analysis</strong> also shows the <strong>Element set &amp; launch</strong> details: the element-set number, the epoch age and the satellite's launch siblings. <strong>Orbital History</strong> charts archival elements from Space-Track if you provide credentials.</p>
+                <p>The Analysis group includes orbital elements and derived quantities (J2 nodal and apsidal rates, beta angle, eclipse fraction, local time of the ascending node), equator crossings, Sun/Moon transits, illumination, orbital zones, conjunctions, AO-7 mode timing, mutual-visibility windows (<strong>Mutual Windows</strong> searches up to 60 days ahead), and workable grids, states and DXCC entities. <strong>Orbital Analysis</strong> also shows the <strong>Element set &amp; launch</strong> details: the element-set number, the epoch age and the satellite's launch siblings. <strong>Orbital History</strong> charts archival elements from Space-Track if you provide credentials.</p>
                 <p>On <strong>AO-7 Mode</strong>, the phase uncertainty reflects disagreeing reports rather than showing zero.</p>
 
                 <h2 id="spacewx">Space weather &amp; propagation</h2>

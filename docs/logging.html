@@ -36,6 +36,7 @@
                 <a href="#editor">New QSO &amp; the editor</a>
                 <a href="#fields">What's logged</a>
                 <a href="#fill">DXCC, QRZ name &amp; state</a>
+                <a href="#awardrefs">POTA, SOTA &amp; WWFF</a>
                 <a href="#memos">Voice memos</a>
                 <a href="#awards">Awards</a>
                 <a href="#lotw">LoTW upload</a>
@@ -46,6 +47,7 @@
                 <a href="#pdf">PDF log report</a>
                 <a href="#safety">Log file safety</a>
                 <a href="#recordings">Recordings &amp; FT4 activity</a>
+                <a href="#explorer">Audio Explorer</a>
                 <a href="#reports">Station reports</a>
                 <a href="#privacy">Permissions &amp; privacy</a>
             </aside>
@@ -58,6 +60,7 @@
                     <li><strong>QRZ</strong>: fill in names and US states from QRZ (needs your QRZ XML username and password in Settings).</li>
                     <li><strong>LoTW station location</strong> and <strong>LoTW certificate</strong> (see <a href="#lotw">LoTW upload</a>).</li>
                     <li><strong>Cloudlog / Wavelog</strong>: instance URL, station profile ID and API key (see <a href="#cloudlog">Cloudlog / Wavelog</a>).</li>
+                    <li><strong>POTA / SOTA / WWFF</strong>: <strong>Show award references</strong> and your own default references (see <a href="#awardrefs">POTA, SOTA &amp; WWFF</a>).</li>
                 </ul>
                 <p>Every contact is stored on the device as JSON. Each QSO remembers which services it has been sent to, so a normal upload never sends it twice.</p>
 
@@ -84,17 +87,19 @@
                 <p><strong>New QSO</strong> opens the same editor used to change a logged contact, prefilled from the selected satellite and transponder like the Home card. The editor has:</p>
                 <ul>
                     <li><strong>Contact</strong>: call, name, labeled <strong>RST sent</strong> and <strong>RST rcvd</strong>, the worked station's grid(s), state, <strong>Time (UTC)</strong> (the date and time picker is in UTC, whatever your device's time zone), country and DXCC entity.</li>
-                    <li><strong>Satellite</strong>: satellite name, mode, optional separate uplink and downlink modes, and the downlink and uplink frequencies in <strong>Hz</strong>.</li>
+                    <li><strong>Satellite</strong>: satellite name, mode, optional separate uplink and downlink modes, <strong>Sat mode</strong>, and the downlink and uplink frequencies in <strong>Hz</strong>.</li>
                     <li><strong>Station</strong>: your call and grid, and notes.</li>
+                    <li><strong>Award references</strong> (with <strong>Show award references</strong> on): <em>My POTA park</em>, <em>My SOTA summit</em>, <em>My WWFF ref</em>, <em>Their POTA park</em>, <em>Their SOTA summit</em> and <em>Their WWFF ref</em>.</li>
                     <li><strong>Uploads</strong>: <em>Uploaded to LoTW</em>, <em>Uploaded to Cloudlog</em> and <em>Confirmed in LoTW</em> toggles.</li>
                 </ul>
                 <p>Mode menus offer the common satellite modes (SSB, USB, LSB, FM, CW, AM, FT4, FT8, PKT, SSTV, DATA); free text is allowed too. The State field has a menu of US states.</p>
 
                 <h2 id="fields">What's logged</h2>
-                <p>Each QSO holds the worked call, satellite, mode, uplink and downlink frequencies, RST sent and received, the worked station's grid (several grids for a rover or a grid-line/corner contact, for VUCC), name, US state (or other primary subdivision), DXCC entity and country, your call and grid, the UTC time and notes. Satellite names are normalized to the correct <strong>LoTW SAT_NAME</strong> automatically (e.g. an in-app name like <code>FOX-1B (AO-91)</code> logs as <code>AO-91</code>).</p>
+                <p>Each QSO holds the worked call, satellite, mode, uplink and downlink frequencies, RST sent and received, the worked station's grid (several grids for a rover or a grid-line/corner contact, for VUCC), name, US state (or other primary subdivision), DXCC entity and country, your call and grid, the UTC time and notes. Satellite names are normalized to the correct <strong>LoTW SAT_NAME</strong> automatically (e.g. an in-app name like <code>FOX-1B (AO-91)</code> logs as <code>AO-91</code>). Names that differ from LoTW's list are mapped too, for example <code>QMR-KWT-2</code> &rarr; <code>RS95S</code>, HADES-D / HADES-R / HADES-ICM &rarr; <code>SO-121</code> / <code>SO-124</code> / <code>SO-125</code>, GreenCube &rarr; <code>IO-117</code>, the Tevel satellites, and the Fox birds by their OSCAR numbers.</p>
                 <ul>
                     <li><strong>RST by mode.</strong> The <em>Default RST</em> in Log settings is used as given for voice (59); CW and data modes add the tone digit (599). FT4 and FT8 log a dB report instead, so their RST starts empty.</li>
                     <li><strong>Separate uplink and downlink modes.</strong> For a cross-mode contact (e.g. FM up, SSB down) set the uplink or downlink mode; leave them blank when they match. <em>Mode</em> stays the primary: it's what LoTW and ADIF <code>MODE</code> use. When SatNOGS lists a different uplink mode for the transponder, it's filled in for you.</li>
+                    <li><strong>Sat mode.</strong> ADIF <code>SAT_MODE</code> (e.g. <code>V/U</code> or <code>U/V</code>) is worked out from the uplink and downlink bands. Type one in <strong>Sat mode</strong> to override it.</li>
                 </ul>
 
                 <h2 id="fill">DXCC, QRZ name &amp; state</h2>
@@ -104,6 +109,14 @@
                     <li>From <strong>Awards</strong>, <strong>Fill <em>n</em> missing US state(s) from QRZ</strong> queues every US contact that has no state yet; they fill in at one lookup per second.</li>
                 </ul>
                 <div class="note">A QRZ fill counts as an edit: if it adds a name or state to a QSO already sent to Cloudlog, that QSO's Cloudlog mark is cleared so the completed record is sent again.</div>
+
+                <h2 id="awardrefs">POTA, SOTA &amp; WWFF references</h2>
+                <p>For activations, turn on <strong>Show award references</strong> in <strong>Log settings &rarr; POTA / SOTA / WWFF</strong>. The QSO editor then has your own and the other station's references:</p>
+                <ul>
+                    <li><strong>POTA</strong> parks like <code>US-1234</code> (several parks separated by commas), <strong>SOTA</strong> summits like <code>W4C/CM-001</code>, and <strong>WWFF</strong> references like <code>KFF-1234</code>.</li>
+                    <li><strong>Default my reference.</strong> <em>My POTA park</em>, <em>My SOTA summit</em> and <em>My WWFF ref</em> set in Log settings are added to every new QSO, FT4 included. Set them for an activation and clear them afterwards.</li>
+                    <li>They're exported and imported in ADIF (<code>MY_POTA_REF</code>, <code>POTA_REF</code>, <code>MY_SOTA_REF</code>, <code>SOTA_REF</code>, <code>MY_WWFF_REF</code>, <code>WWFF_REF</code>).</li>
+                </ul>
 
                 <h2 id="memos">Voice memos</h2>
                 <p>Tap <strong>Voice memo</strong> (on Home's Pass recording card, or the microphone button on the Log screen) and speak a note, for example the calls you worked while your hands were busy. A memo can run up to 2 minutes. When you stop, the clip is saved with your recordings and a <strong>QSO stub</strong> is added to the log with the UTC time, satellite, mode and frequencies, but no callsign.</p>
@@ -161,7 +174,7 @@
                 </ul>
 
                 <h2 id="adif">ADIF import/export</h2>
-                <p><strong>Export ADIF</strong> shares your whole log (completed QSOs) to any app. Exports use the satellite ADIF conventions: <code>PROP_MODE=SAT</code>, <code>SAT_NAME</code>, uplink&rarr;<code>FREQ</code>/<code>BAND</code>, downlink&rarr;<code>FREQ_RX</code>/<code>BAND_RX</code>, <code>GRIDSQUARE</code> plus <code>VUCC_GRIDS</code> for several grids, and <code>NAME</code>, <code>STATE</code>, <code>DXCC</code>, <code>COUNTRY</code> and <code>LOTW_QSL_RCVD</code> where known. FT4 is written as <code>MODE=MFSK</code> with <code>SUBMODE=FT4</code>. Field lengths are counted in bytes, so names with accents and other non-ASCII characters export correctly. Separate uplink and downlink modes travel in OrbitDeck's own application fields.</p>
+                <p><strong>Export ADIF</strong> shares your whole log (completed QSOs) to any app. Exports use the satellite ADIF conventions: <code>PROP_MODE=SAT</code>, <code>SAT_NAME</code>, uplink&rarr;<code>FREQ</code>/<code>BAND</code>, downlink&rarr;<code>FREQ_RX</code>/<code>BAND_RX</code>, <code>GRIDSQUARE</code> plus <code>VUCC_GRIDS</code> for several grids, and <code>NAME</code>, <code>STATE</code>, <code>DXCC</code>, <code>COUNTRY</code> and <code>LOTW_QSL_RCVD</code> where known, <code>SAT_MODE</code>, and the POTA, SOTA and WWFF references. FT4 is written as <code>MODE=MFSK</code> with <code>SUBMODE=FT4</code>. Field lengths are counted in bytes, so names with accents and other non-ASCII characters export correctly. Separate uplink and downlink modes travel in OrbitDeck's own application fields.</p>
                 <p><strong>Import ADIF</strong> reads an <code>.adi</code> file and merges it as described under <a href="#confirm">LoTW confirmations</a>: matching QSOs are updated, the rest are added. The importer is hardened against malformed files: impossible field lengths, a file truncated mid-value, and out-of-range or non-numeric frequencies are handled without losing the records that are readable.</p>
 
                 <h2 id="pdf">PDF log report</h2>
@@ -175,7 +188,15 @@
                 </ul>
 
                 <h2 id="recordings">Recordings &amp; FT4 activity</h2>
-                <p>With an audio interface connected (see <a href="digitalmodes.html">Digital Modes</a>), the Home <strong>Pass recording</strong> card records the received audio to a compressed AAC <code>.m4a</code> tagged with the satellite and time. Recordings and voice memos appear on the Log screen with playback and share. The <strong>FT4 traffic log</strong> keeps every FT4 decode and transmission for later review and can be shared as text.</p>
+                <p>With an audio interface connected (see <a href="digitalmodes.html">Digital Modes</a>), the Home <strong>Pass recording</strong> card records the received audio to a compressed AAC <code>.m4a</code> tagged with the satellite and time. Recordings and voice memos appear on the Log screen with playback and share; tap one to open it in the <a href="#explorer">Audio Explorer</a>. The <strong>FT4 traffic log</strong> keeps every FT4 decode and transmission for later review and can be shared as text.</p>
+
+                <h2 id="explorer">Audio Explorer</h2>
+                <p>Tap a pass recording or voice memo on the Log screen (or touch and hold it and choose <strong>Explore</strong>) to open the <strong>Audio Explorer</strong>:</p>
+                <ul>
+                    <li>A <strong>waveform</strong> of the whole recording. Pinch or drag to zoom and scroll, <strong>Fit</strong> shows it all again, and the <strong>Spectrogram</strong> switch adds a frequency view. The first time, OrbitDeck analyzes the audio (<em>Analyzing audio…</em>) and saves the result beside the recording, so it opens instantly next time.</li>
+                    <li><strong>Playback</strong> with 5- and 15-second skips back and forward, and the <strong>UTC time at the playhead</strong>, so you can find exactly when a call was heard.</li>
+                    <li><strong>Markers</strong>: <strong>AOS</strong>, <strong>TCA</strong> and <strong>LOS</strong> are drawn for a pass recording (predicted from the satellite's current elements and your station), and <strong>Add marker at …</strong> adds your own at the playhead to note a call, a decode or a fade. Tap a marker to jump to it; its menu renames or deletes it.</li>
+                </ul>
 
                 <h2 id="reports">Station reports</h2>
                 <p>The <strong>Exports</strong> screen (Operating Tools) has a <strong>Station &amp; outreach reports</strong> card, all shared through the share sheet so you can print them:</p>

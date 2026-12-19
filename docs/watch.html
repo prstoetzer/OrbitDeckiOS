@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Apple Watch — OrbitDeck for iOS</title>
+    <meta name="description" content="OrbitDeck on Apple Watch: your next satellite passes with live countdowns, a pass detail with a sky plot that follows the satellite, and the next pass in the Smart Stack, all planned by OrbitDeck on your iPhone.">
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <header class="site-header">
+        <nav class="nav">
+            <a class="brand" href="index.html"><span class="dot"></span>OrbitDeck</a>
+            <a class="navlink" href="index.html">Home</a>
+            <a class="navlink" href="documentation.html" aria-current="page">Documentation</a>
+            <a class="navlink" href="tinybasic.html">Tiny BASIC</a>
+            <a class="navlink" href="catcontrol.html">Rig Control</a>
+            <a class="navlink" href="rotator.html">Rotator</a>
+            <a class="navlink" href="logging.html">Logging</a>
+            <a class="navlink" href="digitalmodes.html">Digital Modes</a>
+            <a class="navlink" href="source.html">Source</a>
+            <a class="navlink" href="privacy.html">Privacy</a>
+        </nav>
+    </header>
+
+    <section class="container">
+        <p><a href="documentation.html">&larr; Documentation</a></p>
+        <h1>Apple Watch</h1>
+        <p class="section-intro">New in 1.2: OrbitDeck comes with an Apple Watch app that shows your next passes on your wrist, with live countdowns and a sky plot that follows the satellite during the pass. Your iPhone plans the passes and sends them to the watch, which keeps working from the last copy when the phone is out of reach.</p>
+
+        <div class="doc">
+            <aside class="toc">
+                <h4>Contents</h4>
+                <a href="#install">Installing</a>
+                <a href="#list">The pass list</a>
+                <a href="#detail">Pass detail &amp; sky plot</a>
+                <a href="#which">Which satellites</a>
+                <a href="#sync">How it stays up to date</a>
+                <a href="#smartstack">Smart Stack</a>
+                <a href="#troubleshooting">Troubleshooting</a>
+            </aside>
+
+            <div class="doc-body">
+                <h2 id="install">Installing</h2>
+                <p>The watch app is part of the iPhone app; there's nothing separate to buy or download. It needs watchOS 10 or later. If your watch installs apps automatically, OrbitDeck appears on it after the iPhone app updates; otherwise open the <strong>Watch</strong> app on your iPhone, find OrbitDeck under <strong>Available Apps</strong> and tap <strong>Install</strong>.</p>
+
+                <h2 id="list">The pass list</h2>
+                <p>Opening <strong>OrbitDeck</strong> on the watch shows the next passes (up to 12, about a day for a few favorites), each with the satellite, its rise time (&uarr;) or, during the pass, its set time (&darr;), the maximum elevation, and a live countdown: green to AOS, orange to LOS while the satellite is up. A pass switches to its LOS countdown at AOS and drops off the list when it sets.</p>
+                <p>At the bottom, a footer shows your station's name, when the list was <strong>Updated</strong>, and whether it follows your <strong>Auto-switch priorities</strong> or your <strong>Favorites</strong>. Times follow the UTC or local setting on your iPhone.</p>
+
+                <h2 id="detail">Pass detail &amp; sky plot</h2>
+                <p>Tap a pass for its detail:</p>
+                <ul>
+                    <li>The <strong>AOS in</strong> / <strong>LOS in</strong> countdown first (<em>Pass ended</em> after LOS).</li>
+                    <li>A polar <strong>sky plot</strong> of the pass with North at the top. During the pass a marker follows the satellite, with its live <strong>AZ</strong> and <strong>EL</strong> worked out on the watch from the track the iPhone sent.</li>
+                    <li>The facts: <strong>AOS</strong> time and direction, <strong>Max</strong> elevation and when, <strong>LOS</strong> time and direction, and the pass <strong>Length</strong>.</li>
+                </ul>
+                <p>Outside a pass the detail screen stays still, and in Always On it updates once a minute, to save the battery.</p>
+
+                <h2 id="which">Which satellites</h2>
+                <p>The watch shows the same satellites as the <a href="documentation.html#liveactivity">Live Activity</a>: with <a href="documentation.html#autoswitch">automatic switching</a> on, the passes of your priority satellites; otherwise the passes of your favorites (the selected satellite if you have no favorites). Your station location and the minimum elevation from Settings &rarr; Pass prediction apply, as on the iPhone. Moon windows aren't sent to the watch.</p>
+
+                <h2 id="sync">How it stays up to date</h2>
+                <ul>
+                    <li>The iPhone replans the watch's passes when you change favorites or priorities, your station or the orbital elements, when the first pass on the list sets, and at least every 30 minutes while OrbitDeck runs.</li>
+                    <li>When you open the watch app and the iPhone is in reach, it asks for a fresh copy (at most once a minute). <strong>Refresh</strong> always asks.</li>
+                    <li>Without the iPhone, the watch keeps showing the last passes it received, and the countdowns keep running.</li>
+                    <li>The iPhone does all the orbit work; the watch only draws it. With no paired watch, or no OrbitDeck on it, the iPhone sends nothing.</li>
+                    <li>A factory reset on the iPhone clears the watch too.</li>
+                </ul>
+
+                <h2 id="smartstack">Smart Stack</h2>
+                <p>With the <a href="documentation.html#liveactivity">Live Activity</a> on, a paired watch that shows iPhone Live Activities (watchOS 11 or later) also shows the next pass in its Smart Stack: the satellite's name and a live countdown, plus a progress bar and a caption when there's room. On a small watch or at large text sizes the progress bar and then the caption are left out, so the name and countdown always fit.</p>
+
+                <h2 id="troubleshooting">Troubleshooting</h2>
+                <ul>
+                    <li><strong>No passes yet</strong>: open OrbitDeck on the iPhone, make sure you have favorites (or auto-switch priorities), then tap <strong>Refresh</strong> on the watch.</li>
+                    <li><strong>No more planned passes</strong>: the watch has used up its last copy. Open OrbitDeck on the iPhone, or bring the watch in range and tap <strong>Refresh</strong>.</li>
+                    <li><strong>The list looks old</strong>: check the <strong>Updated</strong> time. iOS decides when a closed iPhone app may run, so open OrbitDeck on the iPhone now and then before a day of passes.</li>
+                </ul>
+            </div>
+        </div>
+    </section>
+
+    <footer class="site-footer">
+        <div class="container">
+            <span>&copy; 2026 Paul Stoetzer, N8HM</span>
+            <span>
+                <a href="index.html">Home</a> &nbsp;·&nbsp;
+                <a href="documentation.html">Documentation</a> &nbsp;·&nbsp;
+                <a href="https://www.amsat.org" rel="noopener">Support AMSAT</a>
+            </span>
+        </div>
+    </footer>
+</body>
+</html>

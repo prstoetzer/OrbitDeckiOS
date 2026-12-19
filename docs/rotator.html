@@ -102,8 +102,8 @@
                 <h2 id="setup">Setting it up</h2>
                 <ol>
                     <li>Open <strong>Settings &rarr; Rotator control &rarr; Antenna rotator</strong> and turn on <strong>Enable rotator control</strong>.</li>
-                    <li>Choose the <strong>Protocol</strong>. Network protocols reveal a Host and Port; serial protocols reveal the BLE adapter picker and serial rate (and, for GS-232, <strong>Azimuth-only controller</strong>).</li>
-                    <li>For a network rotator, enter the daemon's <strong>Host / IP</strong> and <strong>Port</strong>; the default fills in automatically (4533 for rotctld, 12000 for PstRotator, 1111 for OZ9AAR URC). For a serial rotator, tap <strong>BLE adapter</strong>, pick your adapter from the scan, and set <strong>Serial rate</strong> to match the controller.</li>
+                    <li>Choose the <strong>Protocol</strong>. Network protocols reveal a Host and Port; serial protocols reveal the BLE adapter picker and serial rate (and, for GS-232, <strong>Azimuth-only controller</strong> and <strong>Command gap</strong>; for AntRunner, <strong>Feed rate</strong>).</li>
+                    <li>For a network rotator, enter the daemon's <strong>Host / IP</strong> and <strong>Port</strong>; the default fills in automatically (4533 for rotctld, 12000 for PstRotator, 1111 for OZ9AAR URC, 23 for SPID MD-01/02 over TCP). For a serial rotator, tap <strong>BLE adapter</strong>, pick your adapter from the scan, and set <strong>Serial rate</strong> to match the controller.</li>
                     <li>Set the pointing, alignment and park options as needed, then tap <strong>Done</strong>. After connecting, the <a href="#selftest">self-test</a> confirms the link and movement.</li>
                 </ol>
 
@@ -123,7 +123,7 @@
                 <ul>
                     <li><strong>Satellite</strong>: normal tracking of the selected satellite.</li>
                     <li><strong>Sun</strong>: for sun-noise checks of your system's G/T and antenna pointing.</li>
-                    <li><strong>Moon</strong>: for EME. The Moon's position is corrected for parallax (up to about 1°, which matters with a narrow beam).</li>
+                    <li><strong>Moon</strong>: for EME. The Moon's position is corrected for parallax (up to about 1°, which matters with a narrow beam). The Radio screen's <strong>Moon (EME)</strong> card can set this target for you with <strong>Point the rotator at the Moon too</strong>, while the radio tracks the echo Doppler; see <a href="moon.html#rotator">Moon &amp; EME</a>.</li>
                     <li><strong>Manual</strong>: hold a fixed bearing, starting from where the antenna is now; jog or type a new one in <a href="#manual">Manual control</a>.</li>
                 </ul>
                 <p><strong>Sun/Moon below horizon</strong> (in <strong>Control &amp; diagnostics</strong> settings) chooses what happens while the Sun or Moon is down: <strong>Park</strong> (go to park and wait for it to rise) or <strong>Hold last bearing</strong>. Any target other than Satellite pauses satellite tracking until you set it back.</p>
@@ -170,7 +170,7 @@
                 <ul>
                     <li><strong>Azimuth offset / Elevation offset</strong>: a fixed correction added to every command to compensate for a mast or controller that isn't perfectly aligned.</li>
                     <li><strong>Send magnetic bearings</strong>: if your controller is set up to magnetic north rather than true north, OrbitDeck subtracts the local magnetic declination so the antenna still points at the true bearing.</li>
-                    <li><strong>Park azimuth / Park elevation</strong>: where the antenna goes on loss of signal, between passes, on <a href="#stopall">Stop all</a>, and when you disconnect.</li>
+                    <li><strong>Park azimuth / Park elevation</strong>: where the antenna goes on loss of signal, between passes, on <a href="#stopall">Stop all</a>, and when you disconnect. The park position is sent once rather than repeated while the antenna waits. For SPID controllers (serial or TCP), <strong>Allow park below horizon</strong> lets the park elevation go down to &minus;30°.</li>
                 </ul>
 
                 <h2 id="flip">Flip &amp; azimuth ranges</h2>

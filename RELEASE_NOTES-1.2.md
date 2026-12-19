@@ -1,6 +1,6 @@
 # OrbitDeck 1.2 — change log since 1.1 (working notes)
 
-Running log of everything added or changed since **1.1 (5)**, for the 1.2 App Store notes and the website/documentation update. The website (`docs/`) has been updated only for the AMSAT feed move so far; the watch app and layout changes still need documenting.
+Running log of everything added or changed since **1.1 (5)**, for the 1.2 App Store notes and the website/documentation update. The website (`docs/`) and the in-app Help now cover everything below (new pages: `watch.html`, `cwkeyer.html`, `flexradio.html`, `moon.html`; a "What's new in 1.2" section on the home page).
 
 Builds so far: 1.2 (1), in progress. The build each item landed in is shown in brackets.
 
@@ -80,7 +80,6 @@ Builds so far: 1.2 (1), in progress. The build each item landed in is shown in b
 - CAT sheet (folded): "Follow selection while connected" and "Follow radio tuning (One / True Rule)" wrap inside a narrow label.
 - Watch: the template test targets (`OrbitDeckWatch Watch AppTests`, `…UITests`) only hold Xcode's placeholder tests — fill or delete them in Xcode. Payload logic is covered by `WatchPayloadTests` in the iPhone tests.
 - Watch: complication / Smart Stack widget for the next pass; opening the watch app from the Live Activity (`WKSupportsLiveActivityLaunchAttributeTypes`).
-- Website: document the watch app and the layout changes; new screenshots (watch, iPhone Duo).
-- Website/help: document CW keying, ISO Doppler, Moon/EME, FlexRadio, new rotators, SSDV, Audio Explorer, notices.
+- Website: new screenshots (watch, iPhone Duo, CW keyer, Moon card).
 - Hardware/on-air verification needed for all new radio, rotator, modem and SSDV paths (none tested on real equipment yet).
 - FlexRadio discovery needs the `com.apple.developer.networking.multicast` entitlement (request from Apple) — manual IP until then.
