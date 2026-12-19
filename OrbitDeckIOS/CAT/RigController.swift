@@ -1232,15 +1232,15 @@ final class RigController: ObservableObject {
         let dt = max(0.02, nowTick.timeIntervalSince(lastTickTime))
         let rxSlew = lastTickRxReal == 0 ? 0 : abs(Double(rxReal - lastTickRxReal)) / dt
         let txSlew = lastTickTxReal == 0 || txReal == 0 ? 0 : abs(Double(txReal - lastTickTxReal)) / dt
-        let slewHzPerSec = targets.iso ? max(rxSlew, txSlew) : rxSlew
+        // The faster driven leg sets the slew (with ISO the parked RX barely moves and the
+        // uplink carries both legs' Doppler, so the uplink governs there too).
+        let slewHzPerSec = DopplerWriteGate.slew(rxHzPerSec: rxSlew, txHzPerSec: txSlew,
+                                                 mode: targets.mode, hasUplink: hasUplink)
         lastTickRxReal = rxReal; lastTickTxReal = txReal; lastTickTime = nowTick
         // Ramp from the base deadband (slew ≤ 15 Hz/s) down to a floor (slew ≥ 35 Hz/s).
         // The floor is base/2 but never below 25 Hz and never ABOVE the base (so the tight
         // linear deadband is left alone; the coarse FM deadband is the one that benefits).
-        let baseDb = Double(deadband)
-        let floorDb = min(baseDb, max(25.0, baseDb / 2.0))
-        let ramp = min(1.0, max(0.0, (slewHzPerSec - 15.0) / 20.0))
-        deadband = Int64(baseDb - (baseDb - floorDb) * ramp)
+        deadband = DopplerWriteGate.adaptiveDeadband(base: deadband, slewHzPerSec: slewHzPerSec)
 
         // Throttled diagnostics (every ~5 s): confirms the loop is driving and shows the
         // target dials, so a "connected but nothing moves" report is answerable.
@@ -1266,6 +1266,15 @@ final class RigController: ObservableObject {
         let settleUp = settling && followLeg == .uplink
         let driveDownMode = mode.drivesDownlink
         let driveUp = mode.drivesUplink && !cwSendingHold
+        // Companion-leg rule: when one leg is due, the other goes out too once it has
+        // drifted `DopplerWriteGate.companionHz`, so the legs stay on the same Doppler point.
+        let swapSplit = links.contains { $0.leg == .both && !$0.txHold && $0.split && splitNeedsSwap($0) }
+        let uplinkOnlyAroundTX = links.contains { $0.txHold }
+        let gate = DopplerWriteGate.thresholds(
+            deadband: deadband,
+            uplinkDeadband: swapSplit ? max(deadband, Int64(config.tuning.splitUplinkDeadbandHz)) : nil,
+            rxDeltaHz: rxRig - lastSentRx, txDeltaHz: txRig - lastSentTx, drivesDownlink: driveDownMode,
+            drivesUplink: driveUp && hasUplink && !uplinkOnlyAroundTX, uplinkDeferred: uplinkDeferTicks > 0)
         for link in links {
             // CW keyer sending: the uplink holds still; so does a downlink on the same VFO
             // (split, the FT-847 hold, a single-VFO radio). A full-duplex satellite radio's
@@ -1275,18 +1284,19 @@ final class RigController: ObservableObject {
             case .both where link.txHold:
                 // FT-847 same-band hold: the main VFO tracks the downlink; the uplink is
                 // written only around a transmission (keyUplink/unkeyUplink). Leave it alone while keyed.
-                if driveDown, !pttKeyed, !settleDown, abs(rxRig - lastSentRx) >= deadband {
+                if driveDown, !pttKeyed, !settleDown, abs(rxRig - lastSentRx) >= gate.rx {
                     await sendFreq(link, leg: .downlink, hz: rxRig, mode: dlMode); lastSentRx = rxRig
                 }
             case .both:
                 // Downlink first (CardSat driveDownlink), then uplink.
                 let followUplink = follow && followLeg == .uplink
-                let dlMoved = driveDown && abs(rxRig - lastSentRx) >= deadband
+                let dlMoved = driveDown && abs(rxRig - lastSentRx) >= gate.rx
                 if dlMoved, !settleDown { await sendFreq(link, leg: .downlink, hz: rxRig, mode: dlMode); lastSentRx = rxRig }
                 // Split rigs that swap VFOs to reach VFO B move the receiver on every uplink
-                // write, so give their uplink a wider deadband (never narrower than normal).
+                // write, so give their uplink a wider deadband (never narrower than normal)
+                // and no companion writes.
                 let ulDeadband = (link.split && splitNeedsSwap(link))
-                    ? max(deadband, Int64(config.tuning.splitUplinkDeadbandHz)) : deadband
+                    ? max(deadband, Int64(config.tuning.splitUplinkDeadbandHz)) : gate.tx
                 if driveUp, hasUplink, !settleUp, abs(txRig - lastSentTx) >= ulDeadband {
                     if followUplink {
                         // OTR-uplink: write the uplink immediately (no defer) and LEAVE
@@ -1309,9 +1319,9 @@ final class RigController: ObservableObject {
                     }
                 }
             case .downlink:
-                if driveDown, !settleDown, abs(rxRig - lastSentRx) >= deadband { await sendFreq(link, leg: .downlink, hz: rxRig, mode: dlMode); lastSentRx = rxRig }
+                if driveDown, !settleDown, abs(rxRig - lastSentRx) >= gate.rx { await sendFreq(link, leg: .downlink, hz: rxRig, mode: dlMode); lastSentRx = rxRig }
             case .uplink:
-                if driveUp, hasUplink, !settleUp, abs(txRig - lastSentTx) >= deadband { await sendFreq(link, leg: .uplink, hz: txRig, mode: ulMode); lastSentTx = txRig }
+                if driveUp, hasUplink, !settleUp, abs(txRig - lastSentTx) >= gate.tx { await sendFreq(link, leg: .uplink, hz: txRig, mode: ulMode); lastSentTx = txRig }
             }
         }
         // Feed-forward the current downlink residual (commanded target vs last-sent dial)

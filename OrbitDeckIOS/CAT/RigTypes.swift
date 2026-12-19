@@ -1372,6 +1372,45 @@ struct DopplerTargets: Equatable, Sendable {
     var heardOffsetHz: Double? = nil
 }
 
+/// Doppler write thresholds per tick, kept apart from the radio I/O so they can be tested.
+enum DopplerWriteGate {
+    /// When one leg is written, the other goes out too once it has drifted this far, so
+    /// both legs sit on the same point of the Doppler curve (matches OscarWatch-Tracker's
+    /// companion-leg rule) instead of each waiting for its own, coarser deadband.
+    static let companionHz: Int64 = 10
+
+    /// The slew (Hz/s) the adaptive deadband reacts to: the faster of the legs this tick
+    /// actually drives. On a U/v bird the 435 MHz uplink slews ~3× faster than the
+    /// 145 MHz downlink, so watching the downlink alone left the uplink on the coarse
+    /// deadband near TCA.
+    static func slew(rxHzPerSec: Double, txHzPerSec: Double, mode: CATTuneMode, hasUplink: Bool) -> Double {
+        max(mode.drivesDownlink ? rxHzPerSec : 0, mode.drivesUplink && hasUplink ? txHzPerSec : 0)
+    }
+
+    /// The adaptive deadband: the base value at slew ≤ 15 Hz/s, ramping down to
+    /// max(25 Hz, base/2) — never above the base — at slew ≥ 35 Hz/s.
+    static func adaptiveDeadband(base: Int64, slewHzPerSec: Double) -> Int64 {
+        let baseDb = Double(base)
+        let floorDb = min(baseDb, max(25.0, baseDb / 2.0))
+        let ramp = min(1.0, max(0.0, (slewHzPerSec - 15.0) / 20.0))
+        return Int64(baseDb - (baseDb - floorDb) * ramp)
+    }
+
+    /// Per-leg thresholds for this tick: each leg uses the deadband, dropping to
+    /// `companionHz` when the other leg is due (or a deferred uplink write is pending).
+    /// `uplinkDeadband` is what actually triggers an uplink write (wider on split rigs
+    /// that swap VFOs); pass `drivesUplink: false` when the uplink is only written around
+    /// transmissions (FT-847 hold), so a never-written uplink can't keep the downlink busy.
+    static func thresholds(deadband: Int64, uplinkDeadband: Int64? = nil, rxDeltaHz: Int64, txDeltaHz: Int64,
+                           drivesDownlink: Bool, drivesUplink: Bool, uplinkDeferred: Bool) -> (rx: Int64, tx: Int64) {
+        let rxDue = drivesDownlink && abs(rxDeltaHz) >= deadband
+        let txDue = drivesUplink && abs(txDeltaHz) >= max(deadband, uplinkDeadband ?? deadband)
+        let companion = min(deadband, companionHz)
+        return (rx: txDue ? companion : deadband,
+                tx: rxDue || uplinkDeferred ? companion : deadband)
+    }
+}
+
 /// The Doppler loop's target computation, kept apart from the radio I/O so the
 /// strategies can be checked without a radio.
 enum DopplerPlanner {
