@@ -4833,10 +4833,17 @@ final class PacketEngine: ObservableObject {
 
     // MARK: Receive
 
+    /// Other receivers of every decoded frame, from any modem or the KISS TNC (the
+    /// SSDV picture receiver).
+    private var frameObservers: [(AX25Frame) -> Void] = []
+
+    func addFrameObserver(_ observer: @escaping (AX25Frame) -> Void) { frameObservers.append(observer) }
+
     private func received(_ frame: AX25Frame) {
         // Half duplex: ignore what the receiver picks up while we transmit (a phone
         // mic or a monitoring radio hears our own audio) and during turnaround.
         if Date() < rxBlankedUntil, !isFullDuplex(for: store?.selectedSatellite) { return }
+        for observer in frameObservers { observer(frame) }
         let aprs = APRS.parse(frame.infoText, destination: frame.destination.call)
         var entry = PacketLogEntry(date: Date(), direction: .received, frame: frame, aprs: aprs,
                                    text: Self.displayText(frame: frame, aprs: aprs))
