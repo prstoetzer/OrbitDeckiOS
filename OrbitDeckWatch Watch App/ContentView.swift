@@ -265,9 +265,9 @@ private struct LiveSection: View {
                 Text("Pass ended").foregroundStyle(.secondary)
             }
             if inPass, let look = pass.look(at: now) {
-                SkyPlot(pass: pass, look: look)
+                SkyPlot(pass: pass, look: look, now: now)
+                    .aspectRatio(1, contentMode: .fit)
                     .frame(maxWidth: .infinity)
-                    .frame(height: 110)
                 HStack {
                     Fact(title: "AZ", value: "\(Int(look.azimuth.rounded()))° \(WatchFormat.compass(look.azimuth))")
                     Spacer(minLength: 4)
@@ -314,35 +314,96 @@ private struct FactRow: View {
     }
 }
 
-/// A small sky plot drawn in one Canvas pass: north up, horizon at the rim,
-/// zenith in the center, the pass track and a dot where the satellite is now.
+/// The sky plot, drawn in one Canvas pass: north up, horizon at the rim, zenith in
+/// the center. Elevation rings at 0/30/60°, cardinal points and 30° azimuth ticks;
+/// the track already flown solid, the rest dashed; AOS (green), max (white) and LOS
+/// (red) markers; the satellite as a haloed dot with a line from the center.
 private struct SkyPlot: View {
     let pass: OrbitDeckWatchPayload.Pass
     let look: (azimuth: Double, elevation: Double)
+    let now: Date
 
     var body: some View {
         Canvas { context, size in
-            let radius = min(size.width, size.height) / 2 - 6
+            let radius = min(size.width, size.height) / 2 - 9
             let center = CGPoint(x: size.width / 2, y: size.height / 2)
-            context.stroke(Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius,
-                                                  width: radius * 2, height: radius * 2)),
-                           with: .color(.gray.opacity(0.6)), lineWidth: 1)
-            context.stroke(Path(ellipseIn: CGRect(x: center.x - radius / 2, y: center.y - radius / 2,
-                                                  width: radius, height: radius)),
-                           with: .color(.gray.opacity(0.3)), lineWidth: 1)
-            context.draw(Text("N").font(.system(size: 9, weight: .bold)).foregroundStyle(.gray),
-                         at: CGPoint(x: center.x, y: center.y - radius - 1))
-            var track = Path()
-            let count = min(pass.trackOffsets.count, pass.trackAzimuths.count, pass.trackElevations.count)
-            for i in 0..<count {
-                let p = Self.point(az: Double(pass.trackAzimuths[i]) / 10, el: Double(pass.trackElevations[i]) / 10,
-                                   center: center, radius: radius)
-                if i == 0 { track.move(to: p) } else { track.addLine(to: p) }
+            func at(_ az: Double, _ el: Double) -> CGPoint { Self.point(az: az, el: el, center: center, radius: radius) }
+            func ring(_ el: Double) -> Path {
+                let r = radius * CGFloat((90 - el) / 90)
+                return Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2))
             }
-            context.stroke(track, with: .color(.cyan.opacity(0.6)), lineWidth: 2)
-            let dot = Self.point(az: look.azimuth, el: look.elevation, center: center, radius: radius)
-            context.fill(Path(ellipseIn: CGRect(x: dot.x - 5, y: dot.y - 5, width: 10, height: 10)),
-                         with: .color(.orange))
+
+            // Grid: horizon, 30° and 60° rings, cross-hairs, 30° ticks.
+            context.fill(ring(0), with: .color(.white.opacity(0.06)))
+            context.stroke(ring(0), with: .color(.gray.opacity(0.7)), lineWidth: 1)
+            for el in [30.0, 60.0] {
+                context.stroke(ring(el), with: .color(.gray.opacity(0.35)), style: StrokeStyle(lineWidth: 0.75, dash: [2, 2]))
+            }
+            var cross = Path()
+            cross.move(to: at(0, 0)); cross.addLine(to: at(180, 0))
+            cross.move(to: at(90, 0)); cross.addLine(to: at(270, 0))
+            context.stroke(cross, with: .color(.gray.opacity(0.25)), lineWidth: 0.5)
+            var ticks = Path()
+            for az in stride(from: 0.0, to: 360, by: 30) where az.truncatingRemainder(dividingBy: 90) != 0 {
+                ticks.move(to: at(az, 0)); ticks.addLine(to: at(az, 8))
+            }
+            context.stroke(ticks, with: .color(.gray.opacity(0.6)), lineWidth: 1)
+            for el in [30.0, 60.0] {
+                context.draw(Text("\(Int(el))").font(.system(size: 7)).foregroundStyle(.gray),
+                             at: at(45, el), anchor: .bottomLeading)
+            }
+            for (label, az) in [("N", 0.0), ("E", 90), ("S", 180), ("W", 270)] {
+                let r = radius + 5
+                let a = az * .pi / 180
+                context.draw(Text(label).font(.system(size: 8, weight: .bold))
+                                .foregroundStyle(label == "N" ? Color.red : Color.gray),
+                             at: CGPoint(x: center.x + r * CGFloat(sin(a)), y: center.y - r * CGFloat(cos(a))))
+            }
+
+            // Track: split at the satellite's position into flown (solid) and to come (dashed).
+            let count = min(pass.trackOffsets.count, pass.trackAzimuths.count, pass.trackElevations.count)
+            guard count > 0 else { return }
+            let t = now.timeIntervalSince(pass.aos)
+            let samples = (0..<count).map { i in
+                (t: Double(pass.trackOffsets[i]),
+                 p: at(Double(pass.trackAzimuths[i]) / 10, Double(pass.trackElevations[i]) / 10),
+                 el: Double(pass.trackElevations[i]) / 10)
+            }
+            let dot = at(look.azimuth, look.elevation)
+            var flown = Path(), ahead = Path()
+            flown.move(to: samples[0].p)
+            for s in samples where s.t < t { flown.addLine(to: s.p) }
+            flown.addLine(to: dot)
+            ahead.move(to: dot)
+            for s in samples where s.t >= t { ahead.addLine(to: s.p) }
+            context.stroke(ahead, with: .color(.cyan.opacity(0.45)), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, dash: [3, 3]))
+            context.stroke(flown, with: .color(.cyan), style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+
+            // AOS, max and LOS markers.
+            func marker(_ p: CGPoint, _ color: Color, _ size: CGFloat) {
+                context.fill(Path(ellipseIn: CGRect(x: p.x - size / 2, y: p.y - size / 2, width: size, height: size)),
+                             with: .color(color))
+            }
+            marker(samples[0].p, .green, 6)
+            marker(samples[count - 1].p, .red, 6)
+            if let top = samples.max(by: { $0.el < $1.el }) {
+                var diamond = Path()
+                diamond.move(to: CGPoint(x: top.p.x, y: top.p.y - 3.5))
+                diamond.addLine(to: CGPoint(x: top.p.x + 3.5, y: top.p.y))
+                diamond.addLine(to: CGPoint(x: top.p.x, y: top.p.y + 3.5))
+                diamond.addLine(to: CGPoint(x: top.p.x - 3.5, y: top.p.y))
+                diamond.closeSubpath()
+                context.fill(diamond, with: .color(.white.opacity(0.85)))
+            }
+
+            // Where to point: a line from the zenith and the satellite with a halo.
+            var pointer = Path()
+            pointer.move(to: center); pointer.addLine(to: dot)
+            context.stroke(pointer, with: .color(.orange.opacity(0.5)), lineWidth: 1)
+            marker(dot, .orange.opacity(0.3), 16)
+            marker(dot, .orange, 9)
+            context.stroke(Path(ellipseIn: CGRect(x: dot.x - 4.5, y: dot.y - 4.5, width: 9, height: 9)),
+                           with: .color(.white), lineWidth: 1)
         }
         .accessibilityElement()
         .accessibilityLabel("Satellite at azimuth \(Int(look.azimuth.rounded())) degrees, \(WatchFormat.spokenCompass(look.azimuth)), elevation \(Int(look.elevation.rounded())) degrees")
@@ -420,6 +481,13 @@ enum WatchFormat {
 #if DEBUG
 #Preview("Sample passes") {
     ContentView().environmentObject(WatchStore(preview: WatchStore.samplePayload()))
+}
+
+#Preview("Sky plot") {
+    let pass = WatchStore.samplePayload().passes[0]
+    let now = Date.now
+    SkyPlot(pass: pass, look: pass.look(at: now) ?? (0, 0), now: now)
+        .aspectRatio(1, contentMode: .fit)
 }
 
 #Preview("Pass in progress") {
