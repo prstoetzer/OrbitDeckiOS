@@ -2317,7 +2317,13 @@ final class WatchSyncService: NSObject, ObservableObject {
     /// Replan and send when the candidates, site or elements change, the first
     /// listed pass has ended, or the last copy is half an hour old.
     func syncIfNeeded(force: Bool = false) async {
-        while let running = inFlight { await running.value }
+        // Wait for a sync already running. Clear it here too: awaiting a finished
+        // task doesn't suspend, so leaving it set until its own caller resumes
+        // would spin this loop on the main actor forever.
+        while let running = inFlight {
+            await running.value
+            if inFlight == running { inFlight = nil }
+        }
         let task = Task { await self.sync(force: force, now: .now) }
         inFlight = task
         await task.value
