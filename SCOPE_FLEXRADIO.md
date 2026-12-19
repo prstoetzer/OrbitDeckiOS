@@ -1,6 +1,10 @@
 # Scope — FlexRadio control (SmartSDR TCP API)
 
-Status: **scoping only, no code written.** Target: a future 0.9.x/1.0.
+Status: **implemented** (CAT control only) in `OrbitDeckIOS/CAT/` — `FlexProtocol`/`FlexRadioState`
+(CATCodec.swift), `FlexTransport`/`FlexDiscovery` (CATTransport.swift), the FlexRadio extension of
+`RigController` and `FlexRadioSlotFields` (CATViews.swift). Broadcast discovery needs Apple's multicast
+entitlement, which the app doesn't hold, so manual IP entry is the dependable path. Needs validation on
+real hardware.
 
 This scopes adding **FlexRadio** rig control to OrbitDeck for iOS so an operator can
 Doppler-tune a FLEX‑6000/8000 series radio for satellite work. It builds directly on

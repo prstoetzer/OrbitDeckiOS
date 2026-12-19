@@ -344,7 +344,27 @@ final class RigController: ObservableObject {
         /// The self-test's short-lived link: its rigctld state lives in `selfTestInline`,
         /// never in the live links' bookkeeping.
         var selfTest = false
+        /// FlexRadio: the slices carrying the downlink and the uplink (set at engage).
+        var flexRx: Int?
+        var flexTx: Int?
     }
+
+    /// What a connected FlexRadio link is doing, for the Rig Control settings screen.
+    struct FlexLinkInfo: Sendable, Equatable {
+        var summary: String
+        var rxAntennas: [String]
+        var txAntennas: [String]
+        var slices: [FlexSlice]
+    }
+    /// FlexRadio links' state by link index (0 = Radio 1). Kept after a disconnect so the
+    /// antenna pickers still offer the radio's antennas.
+    @Published private(set) var flexInfo: [Int: FlexLinkInfo] = [:]
+    /// Slices OrbitDeck created on a FlexRadio (by link index), removed on disconnect.
+    private var flexCreatedSlices: [Int: [Int]] = [:]
+    /// The radio's own full-duplex setting before OrbitDeck changed it (by link index).
+    private var flexDuplexRestore: [Int: Bool] = [:]
+    /// Why a FlexRadio link couldn't be set up at engage (fails the connection).
+    private var flexEngageError: String?
 
     /// Links whose uplink CTCSS encoder OrbitDeck turned on (by `LiveLink.index`), so it
     /// is turned off again on a non-tone transponder and on an operator disconnect.
@@ -496,7 +516,20 @@ final class RigController: ObservableObject {
             }
 
             if statuses.allSatisfy({ $0.connected }) {
+                flexEngageError = nil
                 await engageOnce()
+                if let problem = flexEngageError {
+                    connecting = false; connected = false
+                    errorText = problem
+                    statusText = "Connection failed."
+                    if let i = links.firstIndex(where: { $0.spec.family == .flex }), i < statuses.count {
+                        statuses[i].connected = false; statuses[i].error = problem
+                    }
+                    ODLog.shared.log("FlexRadio engage failed: \(problem)", category: "cat")
+                    await sendFlexExit()
+                    await teardown()
+                    return
+                }
                 // An unkey that couldn't be sent when the link dropped (the radio may still
                 // be latched in transmit): send it now, before anything else drives the radio.
                 // After engageOnce, which learns a rigctld server's VFO syntax for `T 0`.
@@ -540,6 +573,11 @@ final class RigController: ObservableObject {
             let which = config.twoRadios ? "Radio \(i + 1)" : "the radio"
             return "Choose a BLE device for \(which) in Rig Control settings."
         }
+        for i in active where config.slots[i].spec?.family == .flex
+            && config.slots[i].host.trimmingCharacters(in: .whitespaces).isEmpty {
+            let which = config.twoRadios ? "Radio \(i + 1)" : "the FlexRadio"
+            return "Enter the IP address of \(which) in Rig Control settings (or pick it from the radios found on your network)."
+        }
         if ble.count == 2, config.slots[0].bleIdentifier == config.slots[1].bleIdentifier {
             return "Radio 1 and Radio 2 are set to the same BLE device. Each radio needs its own adapter (or its own built-in Bluetooth)."
         }
@@ -582,6 +620,7 @@ final class RigController: ObservableObject {
             await sendKenwoodSatExit()
             await sendSplitExit()
             await sendIcomSatExit()
+            await sendFlexExit()
             await teardown()
             statusText = "Not connected."
         }
@@ -723,6 +762,7 @@ final class RigController: ObservableObject {
         // A reconnect re-engages and re-records what it turns on.
         toneLinks.removeAll(); satModeLinks.removeAll()
         rigctldInline.removeAll(); rigctldCurrentVFO.removeAll()
+        flexCreatedSlices.removeAll(); flexDuplexRestore.removeAll()
         atPassbandEdge = false
     }
 
@@ -772,6 +812,11 @@ final class RigController: ObservableObject {
     }
 
     private func makeTransport(_ slot: RigSlot, spec: RadioSpec, index: Int) -> CATTransport {
+        // A FlexRadio only speaks SmartSDR, whatever transport an older config names.
+        if spec.family == .flex || slot.transport == .flex {
+            let port = UInt16(slot.port == 0 || slot.port == 50001 || slot.port == 4532 ? Int(FlexProtocol.port) : min(65535, max(1, slot.port)))
+            return FlexTransport(host: slot.host, port: port)
+        }
         switch slot.transport {
         case .network:
             let pass = OrbitSecretStore.get(index == 0 ? .rigPassword0 : .rigPassword1)
@@ -788,6 +833,8 @@ final class RigController: ObservableObject {
             // plain line-oriented TCP protocol. Default Hamlib NET port is 4532.
             let port = UInt16(slot.port == 0 ? 4532 : min(65535, max(1, slot.port)))
             return RotatorNetworkTransport(host: slot.host, port: port, udp: false)
+        case .flex:
+            return FlexTransport(host: slot.host)     // handled above
         }
     }
 
@@ -798,6 +845,12 @@ final class RigController: ObservableObject {
         for index in links.indices {
             let link = links[index]
             let addr = civAddr(link)
+            if link.spec.family == .flex {
+                let (engaged, problem) = await flexEngage(link)
+                links[index] = engaged
+                if let problem, flexEngageError == nil { flexEngageError = problem }
+                continue
+            }
             if link.split { links[index].directVFOB = await engageSplit(link); continue }
             // CardSat's YaesuRig::begin() sends CAT-ON on connect for both the
             // FT-847 (full-duplex) and the FT-736R. Mono FT-817-family legs don't.
@@ -1321,6 +1374,7 @@ final class RigController: ObservableObject {
     /// hold instead: satellite mode off, main VFO on the downlink, uplink only when keyed.
     private func reconcileLayout(tp: TransponderRecord) async {
         let sameBand = tp.uplinkCenter > 0 && abs(tp.uplinkCenter - tp.downlinkCenter) < 10_000_000
+        await flexReconcileDuplex(tp: tp)
         for i in links.indices where links[i].leg == .both && links[i].slot.transport != .rigctld {
             let spec = links[i].spec
             let forced = !config.twoRadios && links[i].slot.splitVFO && spec.supportsSplit
@@ -1480,6 +1534,9 @@ final class RigController: ObservableObject {
             await rigctldSend(link, "f", leg: leg)
             let data = await readReply(link, maxWait: 0.5)
             return CATCodec.rigctldParseFreq(data)
+        case .flex:
+            // Event-driven: the slice's frequency from its latest status (no radio traffic).
+            return flexSliceFrequency(link, leg: leg)
         }
     }
 
@@ -1581,6 +1638,7 @@ final class RigController: ObservableObject {
     /// Whether the radio is transmitting right now, where we can ask it (CI-V `1C 00`).
     /// Catches a hand-keyed PTT / TNC, which `pttKeyed` can't see. nil = can't tell.
     private func radioTransmitting(_ link: LiveLink) async -> Bool? {
+        if link.spec.family == .flex { return (link.transport as? FlexTransport)?.state.transmitting }
         guard link.spec.family == .civ, link.spec.civHasPTT else { return nil }
         let addr = civAddr(link)
         _ = await readReply(link, maxWait: 0.02)
@@ -1763,6 +1821,9 @@ final class RigController: ObservableObject {
             // Full-duplex single radio: VFOA/VFOB (VFO mode) or the split/TX VFO. A
             // standalone leg (two-radio station) uses the current VFO.
             await rigctldSend(link, "F", leg: leg, String(u))
+        case .flex:
+            guard let n = flexSlice(link, leg: leg) else { return true }
+            await sendRaw(link, Array(FlexProtocol.tune(slice: n, hz: hz).utf8))
         }
         return true
     }
@@ -1802,6 +1863,10 @@ final class RigController: ObservableObject {
             // Hamlib PKTUSB/PKTLSB/PKTFM when the data path is wanted (works on any
             // Hamlib-supported radio that has a data mode).
             await rigctldSend(link, "M", leg: leg, CATCodec.rigctldModeArgs(mode, data: wantData))
+        case .flex:
+            // No DAX audio path here, so always the plain (voice/CW) modes.
+            guard let n = flexSlice(link, leg: leg) else { return }
+            await sendRaw(link, Array(FlexProtocol.setMode(slice: n, mode).utf8))
         }
     }
 
@@ -1845,6 +1910,9 @@ final class RigController: ObservableObject {
             frames = []
         case .kenwoodBase:
             frames = CATCodec.kwTone(on: on, toneHz: toneHz, zeroBased: link.spec.kenwoodToneZeroBased)
+        case .flex:
+            // The uplink (transmit) slice carries the tone.
+            frames = flexSlice(link, leg: .uplink).map { [Array(FlexProtocol.tone(slice: $0, on: on, hz: toneHz).utf8)] } ?? []
         default:
             frames = []
         }
@@ -1937,6 +2005,7 @@ final class RigController: ObservableObject {
         case .yaesuBinary, .yaesuFT736: return CATCodec.yaesuPTT(on: on)
         case .kenwoodBase: return CATCodec.kwPTT(on: on)
         case .rigctld: return CATCodec.rigctldLine("T", vfo: rigctldInline.contains(link.index) ? "currVFO" : nil, on ? "1" : "0")
+        case .flex: return Array(FlexProtocol.xmit(on).utf8)
         default: return nil
         }
     }
@@ -2195,6 +2264,11 @@ final class RigController: ObservableObject {
             guard let mwLine = mwText.split(whereSeparator: \.isNewline).first,
                   let mw = Double(mwLine.trimmingCharacters(in: .whitespaces)), mw > 0 else { return nil }
             return mw / 1000
+        case .flex:
+            // `transmit rfpower=` is 0–100 % of the radio's maximum (100 W; Aurora 500 W).
+            guard let flex = link.transport as? FlexTransport,
+                  let pct = flex.state.transmit["rfpower"].flatMap(Double.init), (0...100).contains(pct) else { return nil }
+            return pct / 100 * (link.spec.id.hasPrefix("AU-") ? 500 : 100)
         default:
             return nil
         }
@@ -2275,9 +2349,18 @@ final class RigController: ObservableObject {
             case .bleicom: hint = "On the radio: Menu ▸ Set ▸ Bluetooth Set ▸ Pairing Reception, then run the test again. Since OrbitDeck 1.2 the radio lists this phone by its name (usually IPHONE); delete any old “ORBITDECK APP” entry first."
             case .network: hint = "Check the radio's IP address, control port (50001), Network Control and the User1 login."
             case .rigctld: hint = "Check the host and port and that rigctld is running and reachable on your network."
+            case .flex: hint = "Check the FlexRadio's IP address, that it's powered on and on the same network as this iPhone, and that Local Network access is allowed for OrbitDeck in iOS Settings."
             }
             add("Connect", false, error.localizedDescription, hint: hint)
             await transport.disconnect()
+            return
+        }
+
+        if spec.family == .flex {
+            await flexSelfTest(link) { add($0, $1, $2, hint: $3) }
+            await transport.disconnect()
+            let failed = selfTestSteps.contains { $0.passed == false }
+            ODLog.shared.log("self-test \(spec.name): \(failed ? "FAILED" : "passed")", category: "cat")
             return
         }
 
@@ -2313,6 +2396,8 @@ final class RigController: ObservableObject {
                 return "No reply. Check the B.B. Link pairing and that band B is in VFO mode."
             case .rigctld:
                 return "No frequency from rigctld. Check that rigctld can talk to the radio (try rigctl f on that computer)."
+            case .flex:
+                return "No slice status from the radio. Open SmartSDR or a Maestro so the radio has a slice."
             }
         }()
 
@@ -2419,6 +2504,185 @@ final class RigController: ObservableObject {
     }
 }
 
+// MARK: - FlexRadio (SmartSDR)
+
+/// The FlexRadio side of the controller: slice setup at engage, the cross-band full-duplex
+/// switch, read-back from slice status, the exit sequence and the self-test. A FlexRadio
+/// link carries the downlink on a receive slice and the uplink on the transmit slice; the
+/// tuning loop, deadbands, follow-the-dial and PTT are the same as for every other rig.
+extension RigController {
+    /// The slice a leg lives on for `link` (nil = not set up).
+    private func flexSlice(_ link: LiveLink, leg: RigRole) -> Int? {
+        switch link.leg {
+        case .both: return leg == .uplink ? link.flexTx : link.flexRx
+        case .downlink: return link.flexRx
+        case .uplink: return link.flexTx
+        }
+    }
+
+    /// A leg's frequency from its slice's latest status (rig units).
+    private func flexSliceFrequency(_ link: LiveLink, leg: RigRole) -> UInt64? {
+        guard let flex = link.transport as? FlexTransport, let n = flexSlice(link, leg: leg),
+              let s = flex.state.slices[n], s.inUse, s.frequencyHz > 0 else { return nil }
+        return UInt64(s.frequencyHz)
+    }
+
+    /// Send a command and wait for its reply, logging a refusal (and recording both in the
+    /// CAT monitor when it's on).
+    @discardableResult
+    private func flexCommand(_ link: LiveLink, _ command: String, timeout: TimeInterval = 2) async -> FlexTransport.Reply? {
+        guard let flex = link.transport as? FlexTransport else { return nil }
+        if CATMonitor.shared.enabled { CATMonitor.shared.record(monitorLabel(link), tx: true, Array(command.utf8), family: .flex) }
+        let reply = await flex.command(command, timeout: timeout)
+        if CATMonitor.shared.enabled {
+            let text = reply.map { "R|\(String(format: "%08X", $0.status))|\($0.message)" } ?? "(no reply)"
+            CATMonitor.shared.record(monitorLabel(link), tx: false, Array(text.utf8), family: .flex)
+        }
+        if let reply, !reply.ok {
+            ODLog.shared.log("FlexRadio refused \"\(command)\": \(String(format: "0x%08X", reply.status)) \(reply.message)", category: "cat")
+        } else if reply == nil {
+            ODLog.shared.log("FlexRadio: no reply to \"\(command)\"", category: "cat")
+        }
+        return reply
+    }
+
+    /// Where a slice OrbitDeck creates should start: the current transponder's leg center
+    /// (rig units), or the Moon frequency.
+    private func flexSeedHz(_ leg: RigRole) -> Int64? {
+        let xvtr = leg == .uplink ? config.tuning.xvtrUplinkHz : config.tuning.xvtrDownlinkHz
+        if moonTarget { return config.tuning.emeFrequencyHz > 0 ? config.tuning.emeFrequencyHz - xvtr : nil }
+        guard let sat = trackedSatellite, let tp = transponder(for: sat) else { return nil }
+        let real = leg == .uplink ? tp.uplinkCenter : tp.downlinkCenter
+        return real > 0 ? real - xvtr : nil
+    }
+
+    /// Engage a FlexRadio: subscribe to its state, bind to the SmartSDR/Maestro station,
+    /// pick (or create) the downlink and uplink slices, set their antennas and make the
+    /// uplink slice the transmitter. Returns the link with its slices, or why it failed.
+    private func flexEngage(_ link: LiveLink) async -> (LiveLink, String?) {
+        var link = link
+        guard let flex = link.transport as? FlexTransport else { return (link, nil) }
+        for s in FlexProtocol.subscriptions { await flexCommand(link, s) }
+        await pace(300)      // the initial status burst
+        // SmartSDR v2+: a non-GUI client works on a GUI client's slices once bound to it.
+        let guis = flex.state.guiClients
+        if guis.isEmpty {
+            ODLog.shared.log("FlexRadio: no SmartSDR/Maestro station connected — OrbitDeck manages its own slices", category: "cat")
+        } else {
+            let want = link.slot.flexStation.trimmingCharacters(in: .whitespaces)
+            let pick = guis.first { !want.isEmpty && $0.station.caseInsensitiveCompare(want) == .orderedSame } ?? guis[0]
+            let bound = await flexCommand(link, FlexProtocol.clientBind(pick.id))?.ok == true
+            ODLog.shared.log("FlexRadio: bind to \(pick.program) \(pick.station) — \(bound ? "bound" : "not accepted")", category: "cat")
+            await pace(200)
+        }
+        let listed = await flexCommand(link, FlexProtocol.sliceList).map { FlexProtocol.sliceIndices($0.message) } ?? []
+        let st = flex.state
+        let available = Array(Set(listed + st.activeSlices.map(\.index))).sorted()
+        let plan = FlexProtocol.planSlices(leg: link.leg, available: available, txSlice: st.txSlice?.index,
+                                           wantRx: link.slot.flexRxSlice, wantTx: link.slot.flexTxSlice)
+        var rx = plan.rx, tx = plan.tx
+        var created: [Int] = []
+        let rxAnt = link.slot.flexRxAntenna, txAnt = link.slot.flexTxAntenna
+        func create(_ leg: RigRole) async -> Int? {
+            let reply = await flexCommand(link, FlexProtocol.createSlice(hz: flexSeedHz(leg), antenna: rxAnt.isEmpty ? nil : rxAnt, mode: nil), timeout: 4)
+            guard let reply, reply.ok, let n = FlexProtocol.sliceIndices(reply.message).first else { return nil }
+            created.append(n)
+            return n
+        }
+        let failure = "The FlexRadio didn't open a slice for OrbitDeck. Open SmartSDR or a Maestro so the radio has a panadapter (or open two slices there and choose them here), then connect again."
+        if plan.createRx {
+            guard let n = await create(.downlink) else { flexCreatedSlices[link.index] = created; return (link, failure) }
+            rx = n
+        }
+        if plan.createTx {
+            guard let n = await create(.uplink) else { flexCreatedSlices[link.index] = created; return (link, failure) }
+            tx = n
+        }
+        flexCreatedSlices[link.index] = created
+        if let rx, !rxAnt.isEmpty { await flexCommand(link, FlexProtocol.setRxAntenna(slice: rx, rxAnt)) }
+        if let tx, !txAnt.isEmpty { await flexCommand(link, FlexProtocol.setTxAntenna(slice: tx, txAnt)) }
+        if let tx { await flexCommand(link, FlexProtocol.setTX(slice: tx)) }
+        link.flexRx = rx; link.flexTx = tx
+        await pace(150)
+        let after = flex.state
+        func describe(_ n: Int?, _ role: String, ant: (FlexSlice) -> String) -> String? {
+            guard let n else { return nil }
+            let antenna = after.slices[n].map(ant) ?? ""
+            let made = created.contains(n) ? ", opened by OrbitDeck" : ""
+            return "\(role) slice \(FlexProtocol.sliceLetter(n))\(antenna.isEmpty ? "" : " on \(antenna)")\(made)"
+        }
+        let parts = [describe(rx, "Downlink", ant: \.rxAnt), describe(tx, "uplink", ant: \.txAnt)].compactMap { $0 }
+        let summary = parts.joined(separator: " · ")
+        flexInfo[link.index] = FlexLinkInfo(summary: summary, rxAntennas: after.rxAntennas, txAntennas: after.txAntennas,
+                                            slices: after.activeSlices)
+        ODLog.shared.log("FlexRadio \(link.spec.name) (API \(after.version)): \(summary)", category: "cat")
+        return (link, nil)
+    }
+
+    /// Cross-band transponder on a FlexRadio carrying both legs: full duplex on, so the
+    /// downlink slice keeps receiving while the uplink slice transmits. Back off (only if
+    /// OrbitDeck turned it on) for a same-band or receive-only transponder.
+    private func flexReconcileDuplex(tp: TransponderRecord) async {
+        let want = tp.uplinkCenter > 0 && abs(tp.uplinkCenter - tp.downlinkCenter) >= 10_000_000
+        for link in links where link.spec.family == .flex && link.leg == .both {
+            guard let flex = link.transport as? FlexTransport else { continue }
+            let current = flex.state.fullDuplexEnabled
+            guard current != want else { continue }
+            if !want, flexDuplexRestore[link.index] == nil { continue }     // the operator's own setting
+            if flexDuplexRestore[link.index] == nil { flexDuplexRestore[link.index] = current ?? false }
+            let ok = await flexCommand(link, FlexProtocol.fullDuplex(want))?.ok == true
+            ODLog.shared.log("FlexRadio full duplex \(want ? "ON (cross-band)" : "OFF (same band)")\(ok ? "" : " — not accepted")", category: "cat")
+        }
+    }
+
+    /// Operator disconnect: restore the radio's full-duplex setting and close the slices
+    /// OrbitDeck opened (PTT is released before this, by the shutdown unkey).
+    private func sendFlexExit() async {
+        for link in links where link.spec.family == .flex {
+            if let restore = flexDuplexRestore[link.index] {
+                await flexCommand(link, FlexProtocol.fullDuplex(restore))
+            }
+            for n in flexCreatedSlices[link.index] ?? [] {
+                await flexCommand(link, FlexProtocol.removeSlice(n))
+                ODLog.shared.log("disconnect: FlexRadio slice \(FlexProtocol.sliceLetter(n)) closed", category: "cat")
+            }
+        }
+        flexDuplexRestore.removeAll(); flexCreatedSlices.removeAll()
+    }
+
+    /// The self-test on a FlexRadio: what the radio reports, read without changing anything.
+    private func flexSelfTest(_ link: LiveLink, add: (String, Bool?, String, String?) -> Void) async {
+        guard let flex = link.transport as? FlexTransport else { return }
+        for s in FlexProtocol.subscriptions { await flexCommand(link, s) }
+        await pace(500)
+        let st = flex.state
+        add("SmartSDR", true, "API \(st.version.isEmpty ? "version not reported" : st.version), client handle \(String(format: "0x%08X", st.handle ?? 0)).", nil)
+        let guis = st.guiClients
+        add("Station", nil, guis.isEmpty
+            ? "No SmartSDR or Maestro is connected; OrbitDeck opens its own slices if the radio lets it."
+            : "Connected: " + guis.map { "\($0.program) \($0.station)".trimmingCharacters(in: .whitespaces) }.joined(separator: ", "), nil)
+        let slices = st.activeSlices
+        if slices.isEmpty {
+            add("Slices", false, "The radio reported no open slices.",
+                "Open SmartSDR or a Maestro and open a slice, or let OrbitDeck open its slices when it connects.")
+        } else {
+            add("Slices", true, slices.map { s in
+                "\(FlexProtocol.sliceLetter(s.index)) \(ODFormat.frequency(s.frequencyHz)) \(s.mode)\(s.tx ? " (TX)" : "")"
+            }.joined(separator: " · "), nil)
+            let s = slices[0]
+            add("Read frequency", s.frequencyHz > 0, s.frequencyHz > 0 ? ODFormat.frequency(s.frequencyHz) : "Not reported.", nil)
+            add("Read mode", FlexProtocol.rigMode(s.mode) != nil ? true : nil, s.mode.isEmpty ? "Not reported." : s.mode, nil)
+        }
+        if !st.rxAntennas.isEmpty || !st.txAntennas.isEmpty {
+            add("Antennas", nil, "Receive: \(st.rxAntennas.joined(separator: ", ")). Transmit: \(st.txAntennas.joined(separator: ", ")).", nil)
+        }
+        let duplex = st.fullDuplexEnabled
+        add("Full duplex", nil, duplex.map { $0 ? "On." : "Off — OrbitDeck turns it on for cross-band satellites." } ?? "Not reported.", nil)
+        add("Audio", nil, "OrbitDeck controls the radio only: DAX audio isn't supported, so FT4, SSTV and packet need the radio's audio brought to this iPhone another way.", nil)
+        flexInfo[link.index] = FlexLinkInfo(summary: "", rxAntennas: st.rxAntennas, txAntennas: st.txAntennas, slices: slices)
+    }
+}
+
 // MARK: - CAT monitor
 
 /// Bounded live record of every CAT frame (TX and RX, per link) for the CAT monitor
@@ -2442,7 +2706,7 @@ final class CATMonitor: ObservableObject {
 
     func record(_ link: String, tx: Bool, _ bytes: [UInt8], family: RigFamily) {
         let decode = CATCodec.describe(bytes, family: family)
-        let ascii = family == .kenwoodBase || family == .kenwoodHandheld || family == .rigctld
+        let ascii = family == .kenwoodBase || family == .kenwoodHandheld || family == .rigctld || family == .flex
         // ASCII protocols read better as text; binary ones get the hex plus the decode.
         let body = ascii ? decode : (decode.isEmpty ? CATCodec.hex(bytes) : "\(CATCodec.hex(bytes))  | \(decode)")
         lines.append("\(stamp.string(from: Date())) \(tx ? "TX" : "RX") \(link)  \(body)")
@@ -2750,7 +3014,12 @@ extension RigController {
     /// frames went out.
     func cwSendText(_ text: String) async -> Bool {
         guard connected, let link = keyableLink, let dialect = link.spec.cwKeyer else { return false }
-        let frames = dialect == .civ ? CATCodec.civSendCW(addr: civAddr(link), text: text) : CATCodec.kwSendCW(text: text)
+        let frames: [[UInt8]]
+        switch dialect {
+        case .civ: frames = CATCodec.civSendCW(addr: civAddr(link), text: text)
+        case .kenwood: frames = CATCodec.kwSendCW(text: text)
+        case .flex: frames = FlexProtocol.cwxSend(text).map { Array($0.utf8) }
+        }
         guard !frames.isEmpty else { return true }
         return await serverWithBus {
             var ok = true
@@ -2772,8 +3041,12 @@ extension RigController {
     /// Set the keyer speed (Icom 14 0C, 6–48 WPM; Kenwood KS). True when sent.
     func cwSetSpeed(_ wpm: Int) async -> Bool {
         guard connected, let link = keyableLink, let dialect = link.spec.cwKeyer else { return false }
-        let frame = dialect == .civ ? CATCodec.civSetKeyerSpeed(addr: civAddr(link), wpm: wpm)
-                                    : CATCodec.kwSetKeyerSpeed(wpm: wpm, range: link.spec.kenwoodKeyerWPMRange)
+        let frame: [UInt8]
+        switch dialect {
+        case .civ: frame = CATCodec.civSetKeyerSpeed(addr: civAddr(link), wpm: wpm)
+        case .kenwood: frame = CATCodec.kwSetKeyerSpeed(wpm: wpm, range: link.spec.kenwoodKeyerWPMRange)
+        case .flex: frame = Array(FlexProtocol.cwxSpeed(wpm).utf8)
+        }
         let ok = await serverWithBus { await sendRawChecked(link, frame) }
         ODLog.shared.log("CW keyer speed \(wpm) WPM → \(link.spec.name)\(ok ? "" : " (not sent)")", category: "cat")
         return ok
@@ -2784,8 +3057,12 @@ extension RigController {
     /// forced release still reaches the radio before the links close.
     func cwStopNow() {
         guard let link = keyableLink, let dialect = link.spec.cwKeyer else { return }
-        let frames: [[UInt8]] = dialect == .civ ? [CATCodec.civStopCW(addr: civAddr(link))]
-                                                : [CATCodec.kwStopCW, CATCodec.kwPTT(on: false)]
+        let frames: [[UInt8]]
+        switch dialect {
+        case .civ: frames = [CATCodec.civStopCW(addr: civAddr(link))]
+        case .kenwood: frames = [CATCodec.kwStopCW, CATCodec.kwPTT(on: false)]
+        case .flex: frames = [Array(FlexProtocol.cwxClear.utf8)]
+        }
         ODLog.shared.log("CW keyer stop → \(link.spec.name)", category: "cat")
         Task { for f in frames { await sendRaw(link, f) } }
     }

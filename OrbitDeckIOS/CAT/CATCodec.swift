@@ -526,13 +526,20 @@ enum CATCodec {
     static let civCWCharacters: Set<Character> = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 /?.-,:'()=+\"@")
     /// Characters the Kenwood keyer takes in KY (the common subset).
     static let kwCWCharacters: Set<Character> = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 /?.-,=+")
+    /// Characters SmartSDR's CWX keyer takes in `cwx send` (letters, digits, common punctuation).
+    static let flexCWCharacters: Set<Character> = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 /?.-,:'()=+@")
     static let civCWChunk = 30
     static let kwCWChunk = 24
 
     /// `text` folded to what `dialect`'s keyer can send: uppercased, line breaks and tabs
     /// as spaces, anything else outside its character set dropped.
     static func cwSendable(_ text: String, dialect: CWKeyerDialect) -> String {
-        let allowed = dialect == .civ ? civCWCharacters : kwCWCharacters
+        let allowed: Set<Character>
+        switch dialect {
+        case .civ: allowed = civCWCharacters
+        case .kenwood: allowed = kwCWCharacters
+        case .flex: allowed = flexCWCharacters
+        }
         var out = ""
         for ch in text.uppercased() {
             let c: Character = (ch.isNewline || ch == "\t") ? " " : ch
@@ -713,7 +720,7 @@ enum CATCodec {
             guard bytes.count == 5 else { return bytes.count == 1 ? String(format: "status %02X", bytes[0]) : "reply" }
             let op = bytes[4]
             return String(format: "opcode %02X", op) + (yaesuOpName(op).map { " (\($0))" } ?? "")
-        case .kenwoodBase, .kenwoodHandheld, .rigctld:
+        case .kenwoodBase, .kenwoodHandheld, .rigctld, .flex:
             return String(decoding: bytes, as: UTF8.self)
                 .replacingOccurrences(of: "\r", with: "⏎").replacingOccurrences(of: "\n", with: "⏎")
         }
@@ -771,5 +778,467 @@ enum CATCodec {
         switch m {
         case .lsb: "PKTLSB"; case .fm, .fmn: "PKTFM"; default: "PKTUSB"
         }
+    }
+}
+
+// MARK: - FlexRadio SmartSDR TCP/IP API
+//
+// FLEX-6000/8000 series and Aurora radios are driven over a plain-text TCP link on port
+// 4992 (FlexRadio's public "SmartSDR TCP/IP API" documentation). The client sends
+// `C<seq>|<command>\n`; the radio answers `R<seq>|<hex status>|<message>`, pushes state
+// as `S<handle>|<object> key=value …` once subscribed (`sub slice all`), and greets a new
+// connection with its API version (`V…`) and the client's handle (`H<hex>`). Frequencies
+// are MHz with six decimals (1 Hz). A radio is found by its VITA-49 discovery broadcast
+// on UDP 4992, whose payload is the same space-separated `key=value` list.
+// Pure and stateless (apart from `FlexRadioState`, a value type), so it's unit-testable.
+
+/// One line received from a SmartSDR radio.
+enum FlexLine: Equatable, Sendable {
+    /// `V<version>` — the radio's API protocol version, sent once on connect.
+    case version(String)
+    /// `H<hex>` — this client's handle, sent once on connect.
+    case handle(UInt32)
+    /// `R<seq>|<hex status>|<message>` — the answer to command `seq` (status 0 = OK).
+    case reply(seq: Int, status: UInt32, message: String)
+    /// `S<hex handle>|<object …>` — a status update (`handle` is the client that caused it).
+    case status(handle: UInt32, body: String)
+    /// `M<hex code>|<text>` — a radio message (warnings, errors).
+    case message(code: UInt32, text: String)
+    case unknown(String)
+}
+
+/// A parsed status body: the leading words (`slice 0`, `radio`, `client 0x… connected`)
+/// and the `key=value` pairs that follow (quoted values keep their spaces).
+struct FlexStatus: Equatable, Sendable {
+    var words: [String]
+    var values: [String: String]
+    var object: String { words.first ?? "" }
+}
+
+/// What OrbitDeck tracks about one slice (receiver) from its status lines.
+struct FlexSlice: Equatable, Sendable {
+    let index: Int
+    var inUse = true
+    var frequencyHz: Int64 = 0
+    var mode = ""
+    var tx = false
+    var active = false
+    var rxAnt = ""
+    var txAnt = ""
+    var antList: [String] = []
+    var txAntList: [String] = []
+    /// The GUI client (handle) that owns the slice, when the radio says.
+    var clientHandle: UInt32?
+
+    /// Fold one status line's values into the slice.
+    mutating func apply(_ kv: [String: String]) {
+        if let v = kv["in_use"] { inUse = v == "1" }
+        if let v = kv["RF_frequency"], let hz = FlexProtocol.hz(fromMHz: v) { frequencyHz = hz }
+        if let v = kv["mode"] { mode = v.uppercased() }
+        if let v = kv["tx"] { tx = v == "1" }
+        if let v = kv["active"] { active = v == "1" }
+        if let v = kv["rxant"] { rxAnt = v }
+        if let v = kv["txant"] { txAnt = v }
+        if let v = kv["ant_list"] { antList = FlexProtocol.list(v) }
+        if let v = kv["tx_ant_list"] { txAntList = FlexProtocol.list(v) }
+        if let v = kv["client_handle"] { clientHandle = FlexProtocol.hex(v) }
+    }
+}
+
+/// A radio heard on the network (its VITA-49 discovery broadcast).
+struct FlexDiscoveredRadio: Identifiable, Equatable, Sendable {
+    var id: String { serial.isEmpty ? ip : serial }
+    var ip: String
+    var port: Int
+    var model: String
+    var serial: String
+    var nickname: String
+    var callsign: String
+    var version: String
+    var status: String
+    /// Hosts/programs of the GUI clients (SmartSDR, Maestro) using it, if any.
+    var guiClients: [String]
+    /// "FLEX-6600 · K1ABC Station (192.168.1.20)".
+    var title: String {
+        var name = model.isEmpty ? "FlexRadio" : model
+        let label = [callsign, nickname].filter { !$0.isEmpty }.joined(separator: " ")
+        if !label.isEmpty { name += " · \(label)" }
+        return "\(name) (\(ip))"
+    }
+}
+
+/// A tune this client sent that the radio hasn't answered yet.
+struct FlexPendingTune: Equatable, Sendable {
+    let seq: Int
+    let hz: Int64
+}
+
+/// What a SmartSDR radio has told this client so far. A value type the transport keeps
+/// behind its lock; the controller reads snapshots, so dial reads cost no radio traffic.
+struct FlexRadioState: Equatable, Sendable {
+    var version = ""
+    var handle: UInt32?
+    var slices: [Int: FlexSlice] = [:]
+    /// `radio …` status values (`full_duplex_enabled`, `slices`, `nickname`, …).
+    var radio: [String: String] = [:]
+    /// `transmit …` status values (`rfpower`, …).
+    var transmit: [String: String] = [:]
+    /// `interlock state=…` (READY, PTT_REQUESTED, TRANSMITTING, UNKEY_REQUESTED, …).
+    var interlockState = ""
+    /// Clients by handle (`client 0x… connected client_id=… program=… station=…`).
+    var clients: [UInt32: [String: String]] = [:]
+    /// Tunes this client sent whose reply hasn't arrived, by slice. Until the reply, a
+    /// slice status reporting another frequency predates the tune and is ignored, so
+    /// follow-the-dial never mistakes our own retune for an operator move.
+    var pendingTunes: [Int: FlexPendingTune] = [:]
+
+    /// Slices in use, by index.
+    var activeSlices: [FlexSlice] { slices.values.filter(\.inUse).sorted { $0.index < $1.index } }
+    /// The slice the radio transmits on, if any.
+    var txSlice: FlexSlice? { activeSlices.first { $0.tx } }
+    var transmitting: Bool { interlockState == "TRANSMITTING" }
+    var fullDuplexEnabled: Bool? { radio["full_duplex_enabled"].map { $0 == "1" } }
+    /// GUI clients (SmartSDR, Maestro, …): the ones that report a `client_id`.
+    var guiClients: [(handle: UInt32, id: String, program: String, station: String)] {
+        clients.compactMap { h, kv in
+            guard let id = kv["client_id"], !id.isEmpty, kv["gui"] != "0" else { return nil }
+            return (h, id, kv["program"] ?? "", kv["station"] ?? "")
+        }.sorted { $0.handle < $1.handle }
+    }
+    /// Antennas the radio offers for receive / transmit (from any slice's lists).
+    var rxAntennas: [String] { activeSlices.first { !$0.antList.isEmpty }?.antList ?? [] }
+    var txAntennas: [String] { activeSlices.first { !$0.txAntList.isEmpty }?.txAntList ?? [] }
+
+    /// Record a command this client is about to send (only tunes are tracked).
+    mutating func noteSent(seq: Int, command: String) {
+        guard let (slice, hz) = FlexProtocol.parseTune(command) else { return }
+        pendingTunes[slice] = FlexPendingTune(seq: seq, hz: hz)
+        if var s = slices[slice] { s.frequencyHz = hz; slices[slice] = s }
+    }
+
+    /// Fold one received line into the state.
+    mutating func ingest(_ line: FlexLine) {
+        switch line {
+        case .version(let v): version = v
+        case .handle(let h): handle = h
+        case .reply(let seq, _, _):
+            for (slice, p) in pendingTunes where p.seq == seq { pendingTunes[slice] = nil }
+        case .status(_, let body):
+            guard let st = FlexProtocol.parseStatus(body) else { return }
+            apply(st)
+        case .message, .unknown:
+            break
+        }
+    }
+
+    private mutating func apply(_ st: FlexStatus) {
+        switch st.object {
+        case "slice":
+            guard st.words.count >= 2, let n = Int(st.words[1]) else { return }
+            var kv = st.values
+            if let p = pendingTunes[n], let v = kv["RF_frequency"], FlexProtocol.hz(fromMHz: v) != p.hz {
+                kv["RF_frequency"] = nil      // predates our tune (see `pendingTunes`)
+            }
+            var s = slices[n] ?? FlexSlice(index: n)
+            s.apply(kv)
+            slices[n] = s
+            if !s.inUse { pendingTunes[n] = nil }
+        case "radio":
+            radio.merge(st.values) { _, new in new }
+        case "transmit":
+            transmit.merge(st.values) { _, new in new }
+        case "interlock":
+            if let v = st.values["state"] { interlockState = v.uppercased() }
+        case "client":
+            guard st.words.count >= 2, let h = FlexProtocol.hex(st.words[1]) else { return }
+            if st.words.contains("disconnected") { clients[h] = nil; return }
+            clients[h, default: [:]].merge(st.values) { _, new in new }
+        default:
+            break
+        }
+    }
+}
+
+enum FlexProtocol {
+    static let port: UInt16 = 4992
+    /// FlexRadio's IEEE OUI in the VITA-49 class ID, and the discovery packet class code.
+    static let oui: UInt32 = 0x001C2D
+    static let discoveryClassCode: UInt16 = 0xFFFF
+
+    // MARK: Lines
+
+    /// The wire form of command `seq`.
+    static func commandLine(seq: Int, _ command: String) -> String { "C\(seq)|\(command)\n" }
+
+    static func parseLine(_ raw: String) -> FlexLine {
+        let line = raw.trimmingCharacters(in: CharacterSet(charactersIn: "\r\n\0"))
+        guard let first = line.first else { return .unknown(line) }
+        let rest = String(line.dropFirst())
+        switch first {
+        case "V": return .version(rest)
+        case "H": return hex(rest).map { .handle($0) } ?? .unknown(line)
+        case "R":
+            let parts = rest.split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
+            guard parts.count >= 2, let seq = Int(parts[0]), let status = hex(parts[1]) else { return .unknown(line) }
+            var message = parts.count > 2 ? parts[2] : ""
+            // A debug string may follow the message after another `|`.
+            if let bar = message.firstIndex(of: "|") { message = String(message[..<bar]) }
+            return .reply(seq: seq, status: status, message: message)
+        case "S", "M":
+            guard let bar = rest.firstIndex(of: "|"), let h = hex(String(rest[..<bar])) else { return .unknown(line) }
+            let body = String(rest[rest.index(after: bar)...])
+            return first == "S" ? .status(handle: h, body: body) : .message(code: h, text: body)
+        default:
+            return .unknown(line)
+        }
+    }
+
+    /// Hex number with or without `0x` (handles, status codes).
+    static func hex(_ s: String) -> UInt32? {
+        let t = s.trimmingCharacters(in: .whitespaces)
+        let digits = t.hasPrefix("0x") || t.hasPrefix("0X") ? String(t.dropFirst(2)) : t
+        guard !digits.isEmpty else { return nil }
+        return UInt32(digits, radix: 16)
+    }
+
+    /// Split a status body into words and `key=value` pairs. Values may be double-quoted
+    /// to carry spaces; the quotes are removed.
+    static func parseKeyValues(_ body: String) -> FlexStatus {
+        var tokens: [String] = []
+        var current = ""
+        var quoted = false
+        var started = false
+        for ch in body {
+            if ch == "\"" { quoted.toggle(); started = true; continue }
+            if !quoted, ch == " " || ch == "\t" {
+                if started { tokens.append(current); current = ""; started = false }
+                continue
+            }
+            current.append(ch); started = true
+        }
+        if started { tokens.append(current) }
+        var words: [String] = []
+        var values: [String: String] = [:]
+        for t in tokens {
+            if let eq = t.firstIndex(of: "=") {
+                values[String(t[..<eq])] = String(t[t.index(after: eq)...])
+            } else {
+                words.append(t)
+            }
+        }
+        return FlexStatus(words: words, values: values)
+    }
+
+    static func parseStatus(_ body: String) -> FlexStatus? {
+        let st = parseKeyValues(body)
+        return st.words.isEmpty ? nil : st
+    }
+
+    /// Comma-separated list (`ant_list=ANT1,ANT2,RX_A`).
+    static func list(_ s: String) -> [String] { s.split(separator: ",").map(String.init).filter { !$0.isEmpty } }
+
+    /// Which slices a link uses: the downlink (`rx`) and uplink (`tx`) slice, nil where the
+    /// leg isn't driven, and whether each still has to be opened (`slice create`).
+    struct SlicePlan: Equatable, Sendable {
+        var rx: Int?
+        var tx: Int?
+        var createRx = false
+        var createTx = false
+    }
+
+    /// Choose the slices for `leg` from the open ones. A chosen slice (`wantRx`/`wantTx`
+    /// ≥ 0) is used when it's open; otherwise automatic: the radio's transmit slice
+    /// carries the uplink and the lowest other slice the downlink. Both legs always get
+    /// two distinct slices; whatever is missing is created.
+    static func planSlices(leg: RigRole, available: [Int], txSlice: Int?, wantRx: Int, wantTx: Int) -> SlicePlan {
+        let open = Array(Set(available)).sorted()
+        let needRx = leg != .uplink, needTx = leg != .downlink
+        var rx: Int? = needRx && wantRx >= 0 && open.contains(wantRx) ? wantRx : nil
+        var tx: Int? = needTx && wantTx >= 0 && open.contains(wantTx) ? wantTx : nil
+        if leg == .both, let r = rx, tx == r { tx = nil }
+        if needTx, tx == nil {
+            if let t = txSlice, open.contains(t), t != rx {
+                tx = t
+            } else if leg == .uplink {
+                tx = open.first
+            } else if let r = rx {
+                tx = open.first { $0 != r }
+            } else if open.count >= 2 {
+                tx = open.last          // the lowest stays the downlink
+            }
+        }
+        if needRx, rx == nil {
+            // Downlink only: rather not the transmit slice, but any slice will do.
+            rx = open.first { $0 != tx && (leg != .downlink || $0 != txSlice) } ?? (leg == .downlink ? open.first : nil)
+        }
+        return SlicePlan(rx: needRx ? rx : nil, tx: needTx ? tx : nil,
+                         createRx: needRx && rx == nil, createTx: needTx && tx == nil)
+    }
+
+    /// Slice indices from a `slice list` reply ("0 1 3").
+    static func sliceIndices(_ message: String) -> [Int] {
+        message.split(whereSeparator: { $0 == " " || $0 == "," }).compactMap { Int($0) }
+    }
+
+    // MARK: Frequencies
+
+    /// Hz as MHz with six decimals ("145.900000"), exact (no floating point).
+    static func mhz(_ hz: Int64) -> String {
+        let h = max(0, hz)
+        let frac = String(h % 1_000_000)
+        return "\(h / 1_000_000)." + String(repeating: "0", count: 6 - frac.count) + frac
+    }
+
+    /// A MHz string as Hz, rounded to 1 Hz ("145.9" → 145_900_000).
+    static func hz(fromMHz s: String) -> Int64? {
+        let t = s.trimmingCharacters(in: .whitespaces)
+        let parts = t.split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false)
+        guard let whole = parts.first, !(whole.isEmpty && parts.count < 2),
+              whole.allSatisfy({ $0.isASCII && $0.isNumber }), let w = Int64(whole.isEmpty ? "0" : String(whole)) else { return nil }
+        var frac: Int64 = 0
+        if parts.count == 2 {
+            let digits = parts[1]
+            guard digits.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
+            let padded = (String(digits) + "0000000").prefix(7)        // 6 digits + 1 to round
+            guard let v = Int64(padded) else { return nil }
+            frac = (v + 5) / 10
+        }
+        return w * 1_000_000 + frac
+    }
+
+    // MARK: Modes
+
+    /// The SmartSDR mode for an OrbitDeck mode (`data` = the DIGU/DIGL/DFM data path).
+    static func mode(_ m: RigMode, data: Bool = false) -> String {
+        switch m {
+        case .usb: data ? "DIGU" : "USB"
+        case .lsb: data ? "DIGL" : "LSB"
+        case .cw: "CW"
+        case .fm: data ? "DFM" : "FM"
+        case .fmn: data ? "DFM" : "NFM"
+        case .am: "AM"
+        case .data: "DIGU"
+        }
+    }
+
+    /// OrbitDeck's mode for a SmartSDR mode name, or nil (RTTY, FDV, …).
+    static func rigMode(_ token: String) -> RigMode? {
+        switch token.uppercased() {
+        case "USB": .usb
+        case "LSB": .lsb
+        case "CW": .cw
+        case "FM": .fm
+        case "NFM": .fmn
+        case "AM", "SAM": .am
+        case "DIGU", "DIGL", "DFM": .data
+        default: nil
+        }
+    }
+
+    /// Slice letter as SmartSDR shows it (0 = A).
+    static func sliceLetter(_ index: Int) -> String {
+        guard (0..<26).contains(index), let u = UnicodeScalar(65 + index) else { return "\(index)" }
+        return String(Character(u))
+    }
+
+    // MARK: Commands
+
+    static let subscriptions = ["sub radio all", "sub slice all", "sub tx all", "sub client all"]
+    static let keepaliveEnable = "keepalive enable"
+    static let ping = "ping"
+    static let sliceList = "slice list"
+    static func clientProgram(_ name: String) -> String { "client program \(name)" }
+    static func clientBind(_ clientID: String) -> String { "client bind client_id=\(clientID)" }
+
+    static func tune(slice: Int, hz: Int64) -> String { "slice tune \(slice) \(mhz(hz))" }
+    static func setMode(slice: Int, _ m: RigMode, data: Bool = false) -> String { "slice set \(slice) mode=\(mode(m, data: data))" }
+    static func setTX(slice: Int) -> String { "slice set \(slice) tx=1" }
+    static func setRxAntenna(slice: Int, _ ant: String) -> String { "slice set \(slice) rxant=\(ant)" }
+    static func setTxAntenna(slice: Int, _ ant: String) -> String { "slice set \(slice) txant=\(ant)" }
+    static func createSlice(hz: Int64?, antenna: String?, mode m: RigMode?) -> String {
+        var s = "slice create"
+        if let hz, hz > 0 { s += " freq=\(mhz(hz))" }
+        if let antenna, !antenna.isEmpty { s += " ant=\(antenna)" }
+        if let m { s += " mode=\(mode(m))" }
+        return s
+    }
+    static func removeSlice(_ slice: Int) -> String { "slice remove \(slice)" }
+    static func fullDuplex(_ on: Bool) -> String { "radio set full_duplex_enabled=\(on ? 1 : 0)" }
+    static func xmit(_ on: Bool) -> String { "xmit \(on ? 1 : 0)" }
+    /// Uplink CTCSS on a slice: `fm_tone_mode=CTCSS_TX fm_tone_value=<Hz>` (or OFF).
+    static func tone(slice: Int, on: Bool, hz: Double) -> String {
+        on ? "slice set \(slice) fm_tone_mode=CTCSS_TX fm_tone_value=" + String(format: "%.1f", hz)
+           : "slice set \(slice) fm_tone_mode=OFF"
+    }
+
+    /// The slice and Hz of a `slice tune <n> <MHz>` (or `slice t`) command we sent.
+    static func parseTune(_ command: String) -> (slice: Int, hz: Int64)? {
+        let w = command.split(separator: " ").map(String.init)
+        guard w.count >= 4, w[0] == "slice", w[1] == "tune" || w[1] == "t",
+              let n = Int(w[2]), let hz = hz(fromMHz: w[3]) else { return nil }
+        return (n, hz)
+    }
+
+    // MARK: CWX (the radio's CW keyer)
+
+    /// Characters per `cwx send` command.
+    static let cwChunk = 30
+    /// `cwx send "<text>"`: filtered text with each space sent as 0x7F, the API's word
+    /// space inside the quoted string.
+    static func cwxSend(_ text: String) -> [String] {
+        CATCodec.cwChunks(CATCodec.cwSendable(text, dialect: .flex), size: cwChunk).map { chunk in
+            "cwx send \"" + chunk.replacingOccurrences(of: " ", with: "\u{7F}") + "\""
+        }
+    }
+    static let cwxClear = "cwx clear"
+    /// `cwx wpm <n>`, clamped to 5–100 WPM.
+    static func cwxSpeed(_ wpm: Int) -> String { "cwx wpm \(min(100, max(5, wpm)))" }
+
+    // MARK: Discovery (VITA-49)
+
+    /// The radio in a VITA-49 discovery datagram, or nil when it isn't one. Layout: a
+    /// 32-bit header (packet type in the top nibble of byte 0, class-ID flag 0x08 and
+    /// trailer flag 0x04; TSI and TSF in the top four bits of byte 1; the packet size in
+    /// 32-bit words in bytes 2–3), a stream ID (packet types 1 and 3), the 64-bit class
+    /// ID (OUI 0x001C2D in its low 24 bits, packet class code 0xFFFF in the last 16), the
+    /// timestamps TSI/TSF call for (4 and 8 bytes), then the ASCII `key=value` payload.
+    /// `sender` fills in the IP when the payload has none.
+    static func parseDiscovery(_ bytes: [UInt8], from sender: String? = nil) -> FlexDiscoveredRadio? {
+        guard bytes.count >= 16 else { return nil }
+        let type = bytes[0] >> 4
+        let hasClass = bytes[0] & 0x08 != 0
+        let hasTrailer = bytes[0] & 0x04 != 0
+        let tsi = (bytes[1] >> 6) & 0x03
+        let tsf = (bytes[1] >> 4) & 0x03
+        let words = Int(bytes[2]) << 8 | Int(bytes[3])
+        guard hasClass, (1...5).contains(type) else { return nil }
+        var offset = 4
+        if type == 1 || type == 3 { offset += 4 }
+        guard bytes.count >= offset + 8 else { return nil }
+        let oui = UInt32(bytes[offset + 1]) << 16 | UInt32(bytes[offset + 2]) << 8 | UInt32(bytes[offset + 3])
+        let packetClass = UInt16(bytes[offset + 6]) << 8 | UInt16(bytes[offset + 7])
+        guard oui == Self.oui, packetClass == discoveryClassCode else { return nil }
+        offset += 8
+        if tsi != 0 { offset += 4 }
+        if tsf != 0 { offset += 8 }
+        var end = words > 0 ? min(bytes.count, words * 4) : bytes.count
+        if hasTrailer { end -= 4 }
+        guard end > offset else { return nil }
+        let text = String(decoding: bytes[offset..<end].filter { $0 != 0 }, as: UTF8.self)
+        return discoveryRadio(payload: text, from: sender)
+    }
+
+    /// The radio described by a discovery payload (`model=FLEX-6600 serial=… ip=…`).
+    /// Values carry a space as 0x7F (nicknames, station names).
+    static func discoveryRadio(payload: String, from sender: String? = nil) -> FlexDiscoveredRadio? {
+        let kv = parseKeyValues(payload).values.mapValues { $0.replacingOccurrences(of: "\u{7F}", with: " ") }
+        let ip = kv["ip"].flatMap { $0.isEmpty ? nil : $0 } ?? sender ?? ""
+        guard !ip.isEmpty, kv["model"] != nil || kv["serial"] != nil else { return nil }
+        let hosts = list(kv["gui_client_hosts"] ?? "")
+        let programs = list(kv["gui_client_programs"] ?? "")
+        return FlexDiscoveredRadio(ip: ip, port: Int(kv["port"] ?? "") ?? Int(port), model: kv["model"] ?? "",
+                                   serial: kv["serial"] ?? "", nickname: kv["nickname"] ?? "",
+                                   callsign: kv["callsign"] ?? "", version: kv["version"] ?? "",
+                                   status: kv["status"] ?? "", guiClients: hosts.isEmpty ? programs : hosts)
     }
 }

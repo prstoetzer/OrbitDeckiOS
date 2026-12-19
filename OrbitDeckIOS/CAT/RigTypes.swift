@@ -108,6 +108,7 @@ enum RigFamily: String, Codable, Sendable {
     case kenwoodBase    // TS-711/811/790/2000 — ASCII FA/FB/MD ';'-terminated
     case kenwoodHandheld // TH-D74/D75 — ASCII "FQ b,hz" / "MD b,m" on band B
     case rigctld        // Hamlib NET rigctl over TCP; Hamlib abstracts the rig
+    case flex           // FlexRadio SmartSDR TCP/IP API (text commands over TCP 4992, slices)
 }
 
 /// A radio the app can drive. Fields mirror CardSat's RadioProfile / LegProfile.
@@ -243,8 +244,18 @@ enum RadioCatalog {
                   selMain: [], selSub: [], canAssignBand: false, wideFreq: false),
     ]
 
-    /// Every radio, full-duplex first.
-    static let all: [RadioSpec] = fullDuplex + mono
+    /// FlexRadio SmartSDR radios (FLEX-6000/8000 series, Aurora), driven over the LAN with
+    /// the SmartSDR TCP/IP API. Treated as full duplex: a receive slice carries the
+    /// downlink and a transmit slice the uplink (cross-band full duplex is switched on).
+    static let flexRadios: [RadioSpec] = [
+        flex("FLEX-6300"), flex("FLEX-6400"), flex("FLEX-6400M"), flex("FLEX-6500"),
+        flex("FLEX-6600"), flex("FLEX-6600M"), flex("FLEX-6700"),
+        flex("FLEX-8400"), flex("FLEX-8400M"), flex("FLEX-8600"), flex("FLEX-8600M"),
+        flex("AU-510", name: "Aurora AU-510"), flex("AU-520", name: "Aurora AU-520"),
+    ]
+
+    /// Every radio, full-duplex first, FlexRadio last.
+    static let all: [RadioSpec] = fullDuplex + mono + flexRadios
 
     /// Synthetic spec for a radio driven through a Hamlib `rigctld` server. Hamlib
     /// abstracts the actual rig, so there is no catalog entry — this stands in so
@@ -284,6 +295,12 @@ enum RadioCatalog {
         RadioSpec(id: id, name: name, family: .kenwoodBase, civAddr: 0, defaultBaud: baud,
                   fullDuplex: false, rxOnly: false, hasLan: false, hasBluetooth: false, canReadFreq: true, modeFilter: false,
                   hasSatMode: false, satModeCmd: 0, satModeSub: 0, hasTone: tone, toneEncSub: 0,
+                  selMain: [], selSub: [], canAssignBand: false, wideFreq: false)
+    }
+    private static func flex(_ id: String, name: String? = nil) -> RadioSpec {
+        RadioSpec(id: id, name: name ?? id, family: .flex, civAddr: 0, defaultBaud: 0,
+                  fullDuplex: true, rxOnly: false, hasLan: false, hasBluetooth: false, canReadFreq: true, modeFilter: false,
+                  hasSatMode: false, satModeCmd: 0, satModeSub: 0, hasTone: true, toneEncSub: 0,
                   selMain: [], selSub: [], canAssignBand: false, wideFreq: false)
     }
     private static func yaesuLeg(_ name: String, _ family: RigFamily, _ baud: Int,
@@ -359,6 +376,7 @@ extension RadioSpec {
         switch family {
         case .civ: return Self.civCWKeyerModels.contains(id) ? .civ : nil
         case .kenwoodBase: return (id == "TS-2000" || isKenwoodHF) ? .kenwood : nil
+        case .flex: return .flex
         default: return nil
         }
     }
@@ -390,6 +408,9 @@ enum CWKeyerDialect: Sendable {
     case civ
     /// Kenwood `KY` (24 characters per command, `KY;` reports buffer full), speed `KS`.
     case kenwood
+    /// FlexRadio SmartSDR CWX: `cwx send "<text>"` (30 characters per command here),
+    /// `cwx clear` stops, speed `cwx wpm`.
+    case flex
 }
 
 // MARK: - Roles / transport
@@ -411,6 +432,7 @@ enum CATTransportKind: String, Codable, Sendable, CaseIterable, Identifiable {
     case bleicom    // ICOM rigs with native BT
     case network    // Icom RS-BA1 over Wi-Fi
     case rigctld    // Hamlib rigctld server over TCP
+    case flex       // FlexRadio SmartSDR TCP/IP API over the LAN
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -418,6 +440,7 @@ enum CATTransportKind: String, Codable, Sendable, CaseIterable, Identifiable {
         case .bleicom: "Icom built-in BT"
         case .network: "Icom network (Wi-Fi)"
         case .rigctld: "Hamlib rigctld (network)"
+        case .flex: "FlexRadio SmartSDR (LAN)"
         }
     }
 }
@@ -440,6 +463,15 @@ struct RigSlot: Codable, Sendable, Equatable {
     /// birds (packet digipeaters, ISS APRS) and plain non-satellite transceivers.
     /// Half duplex: the radio can't hear the satellite while transmitting.
     var splitVFO = false
+    /// FlexRadio: the slice (0 = A) carrying the downlink / uplink; -1 = automatic (adopt
+    /// the radio's slices — the transmit slice for the uplink — and create any missing one).
+    var flexRxSlice = -1
+    var flexTxSlice = -1
+    /// FlexRadio receive / transmit antenna to set on those slices ("" = leave as set).
+    var flexRxAntenna = ""
+    var flexTxAntenna = ""
+    /// FlexRadio: the SmartSDR/Maestro station to bind to ("" = the first one found).
+    var flexStation = ""
 
     /// The driving radio spec. For a rigctld link there is no catalog radio —
     /// Hamlib abstracts it — so return the synthetic rigctld spec.
@@ -685,6 +717,7 @@ extension RigSlot {
     enum CK: String, CodingKey {
         case enabled, radioID, role, transport, bleIdentifier, bleName, host, port, username, civAddrOverride, baudOverride
         case splitVFO
+        case flexRxSlice, flexTxSlice, flexRxAntenna, flexTxAntenna, flexStation
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CK.self)
@@ -701,6 +734,11 @@ extension RigSlot {
         s.civAddrOverride = c.value(Int.self, .civAddrOverride, s.civAddrOverride)
         s.baudOverride = c.value(Int.self, .baudOverride, s.baudOverride)
         s.splitVFO = c.value(Bool.self, .splitVFO, s.splitVFO)
+        s.flexRxSlice = c.value(Int.self, .flexRxSlice, s.flexRxSlice)
+        s.flexTxSlice = c.value(Int.self, .flexTxSlice, s.flexTxSlice)
+        s.flexRxAntenna = c.value(String.self, .flexRxAntenna, s.flexRxAntenna)
+        s.flexTxAntenna = c.value(String.self, .flexTxAntenna, s.flexTxAntenna)
+        s.flexStation = c.value(String.self, .flexStation, s.flexStation)
         self = s
     }
     func encode(to encoder: Encoder) throws {
@@ -717,6 +755,11 @@ extension RigSlot {
         try c.encode(civAddrOverride, forKey: .civAddrOverride)
         try c.encode(baudOverride, forKey: .baudOverride)
         try c.encode(splitVFO, forKey: .splitVFO)
+        try c.encode(flexRxSlice, forKey: .flexRxSlice)
+        try c.encode(flexTxSlice, forKey: .flexTxSlice)
+        try c.encode(flexRxAntenna, forKey: .flexRxAntenna)
+        try c.encode(flexTxAntenna, forKey: .flexTxAntenna)
+        try c.encode(flexStation, forKey: .flexStation)
     }
 }
 

@@ -67,30 +67,42 @@ struct RigControlSettingsView: View {
                 // Radio model first (user preference). rigctld ignores it — Hamlib
                 // abstracts the rig — so the picker is hidden for that transport.
                 if slot.transport != .rigctld {
-                    Picker("Radio", selection: slotBind.radioID) {
+                    Picker("Radio", selection: radioBinding(index)) {
                         Text("Select…").tag("")
-                        ForEach(radioChoices(index)) { r in
+                        ForEach(radioChoices(index).filter { $0.family != .flex }) { r in
                             Text(r.name).tag(r.id)
+                        }
+                        Section("FlexRadio (SmartSDR)") {
+                            ForEach(radioChoices(index).filter { $0.family == .flex }) { r in
+                                Text(r.name).tag(r.id)
+                            }
                         }
                     }
                     .pickerStyle(.menu)
                 }
 
                 // Connection type. Icom network only appears for LAN-capable radios. Icom BLE only appears for bluetooth-capable radios.
+                // A FlexRadio has exactly one: SmartSDR over the LAN.
                 AdaptiveMenuRow("Connection") {
                     Picker("Connection", selection: transportBinding(index)) {
-                        Text(CATTransportKind.ble.label).tag(CATTransportKind.ble)
-                        if catalogSpec?.hasBluetooth == true { Text(CATTransportKind.bleicom.label).tag(CATTransportKind.bleicom)
+                        if catalogSpec?.family == .flex {
+                            Text(CATTransportKind.flex.label).tag(CATTransportKind.flex)
+                        } else {
+                            Text(CATTransportKind.ble.label).tag(CATTransportKind.ble)
+                            if catalogSpec?.hasBluetooth == true { Text(CATTransportKind.bleicom.label).tag(CATTransportKind.bleicom)
+                            }
+                            if catalogSpec?.hasLan == true { Text(CATTransportKind.network.label).tag(CATTransportKind.network)
+                            }
+                            Text(CATTransportKind.rigctld.label).tag(CATTransportKind.rigctld)
                         }
-                        if catalogSpec?.hasLan == true { Text(CATTransportKind.network.label).tag(CATTransportKind.network)
-                        }
-                        Text(CATTransportKind.rigctld.label).tag(CATTransportKind.rigctld)
                     }
                     .pickerStyle(.menu).labelsHidden()
                 }
 
                 if slot.transport == .rigctld {
                     rigctldSlotFields(index: index)
+                } else if catalogSpec?.family == .flex {
+                    FlexRadioSlotFields(index: index)
                 } else {
                     radioSlotFields(index: index, spec: catalogSpec)
                 }
@@ -282,8 +294,24 @@ struct RigControlSettingsView: View {
             let p = rig.config.slots[i].port
             switch newT {
             case .rigctld: if p == 0 || p == 50001 { rig.config.slots[i].port = 4532 }
-            case .network: if p == 0 || p == 4532 { rig.config.slots[i].port = 50001 }
+            case .network: if p == 0 || p == 4532 || p == Int(FlexProtocol.port) { rig.config.slots[i].port = 50001 }
+            case .flex: rig.config.slots[i].port = Int(FlexProtocol.port)
             case .ble, .bleicom: break
+            }
+        })
+    }
+
+    /// Radio model binding: choosing a FlexRadio switches the connection to SmartSDR (LAN,
+    /// port 4992); leaving one goes back to a BLE adapter.
+    private func radioBinding(_ i: Int) -> Binding<String> {
+        Binding(get: { rig.config.slots[i].radioID }, set: { id in
+            rig.config.slots[i].radioID = id
+            let isFlex = RadioCatalog.spec(id: id)?.family == .flex
+            if isFlex, rig.config.slots[i].transport != .flex {
+                transportBinding(i).wrappedValue = .flex
+            } else if !isFlex, rig.config.slots[i].transport == .flex {
+                rig.config.slots[i].transport = .ble
+                if rig.config.slots[i].port == Int(FlexProtocol.port) { rig.config.slots[i].port = 50001 }
             }
         })
     }
@@ -514,6 +542,164 @@ struct RigControlSettingsView: View {
         }
         return SlotBindings(enabled: b(\.enabled), radioID: b(\.radioID), role: b(\.role),
                             transport: b(\.transport), host: b(\.host), username: b(\.username), port: b(\.port))
+    }
+}
+
+/// FlexRadio SmartSDR connection fields for one slot: radios found on the network (or
+/// the IP typed in), the downlink/uplink slices and antennas, the SmartSDR station to
+/// bind to, the link's status, and connect/disconnect.
+private struct FlexRadioSlotFields: View {
+    @EnvironmentObject private var rig: RigController
+    @StateObject private var discovery = FlexDiscovery()
+    let index: Int
+
+    /// Slice choices: automatic, or A–H.
+    private static let sliceChoices = Array(0..<8)
+    /// SmartSDR's usual antenna names, offered until the radio has reported its own.
+    private static let defaultRxAntennas = ["ANT1", "ANT2", "RX_A", "RX_B", "XVTA", "XVTB"]
+    private static let defaultTxAntennas = ["ANT1", "ANT2", "XVTA", "XVTB"]
+
+    private var slot: RigSlot { rig.config.slots[index] }
+
+    var body: some View {
+        if !rig.config.twoRadios {
+            AdaptiveMenuRow("Controls") {
+                Picker("Controls", selection: bind(\.role)) {
+                    Text("Uplink + downlink (two slices)").tag(RigRole.both)
+                    Text(RigRole.downlink.label).tag(RigRole.downlink)
+                    Text(RigRole.uplink.label).tag(RigRole.uplink)
+                }
+                .pickerStyle(.menu).labelsHidden()
+            }
+        }
+
+        discoveredRadios
+
+        TextField("Radio IP address", text: bind(\.host))
+            .textInputAutocapitalization(.never).autocorrectionDisabled()
+            .keyboardType(.numbersAndPunctuation).textFieldStyle(.odField)
+            .onAppear { discovery.start() }
+            .onDisappear { discovery.stop() }
+        HStack {
+            Text("Port")
+            Spacer()
+            TextField("Port", value: bind(\.port), format: .number.grouping(.never))
+                .keyboardType(.numberPad).multilineTextAlignment(.trailing)
+                .frame(width: 90).textFieldStyle(.odField)
+        }
+
+        if drivesDownlink {
+            slicePicker("Downlink slice", \.flexRxSlice)
+            antennaPicker("Receive antenna", \.flexRxAntenna, options: rxAntennas)
+        }
+        if drivesUplink {
+            slicePicker("Uplink (TX) slice", \.flexTxSlice)
+            antennaPicker("Transmit antenna", \.flexTxAntenna, options: txAntennas)
+        }
+        TextField("SmartSDR station (optional)", text: bind(\.flexStation))
+            .textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.odField)
+        Text("Automatic uses the radio's transmit slice for the uplink and another open slice for the downlink, and opens any that are missing (closed again when you disconnect). OrbitDeck works with the slices of the SmartSDR or Maestro station named here, or the first one it finds.")
+            .font(.caption).foregroundStyle(ODTheme.muted)
+
+        statusRow
+
+        Text("For a cross-band satellite OrbitDeck turns on the radio's full duplex, so the downlink slice keeps receiving while the uplink slice transmits; your own setting is restored when you disconnect. Same-band satellites run half duplex. CW text is sent with the radio's CWX keyer — turn on break-in (QSK or delay) on the radio.")
+            .font(.caption).foregroundStyle(ODTheme.muted)
+        Text("Audio: OrbitDeck controls the radio over the network but doesn't carry its audio (DAX isn't supported). FT4, SSTV, packet and recording need the radio's audio connected to this iPhone another way, e.g. a USB audio interface on the radio's line output.")
+            .font(.caption).foregroundStyle(ODTheme.muted)
+    }
+
+    // MARK: Pieces
+
+    private var drivesDownlink: Bool { rig.config.twoRadios ? index == 0 : slot.role != .uplink }
+    private var drivesUplink: Bool { rig.config.twoRadios ? index == 1 : slot.role != .downlink }
+
+    private var rxAntennas: [String] {
+        let live = rig.flexInfo[index]?.rxAntennas ?? []
+        return live.isEmpty ? Self.defaultRxAntennas : live
+    }
+    private var txAntennas: [String] {
+        let live = rig.flexInfo[index]?.txAntennas ?? []
+        return live.isEmpty ? Self.defaultTxAntennas : live
+    }
+
+    @ViewBuilder private var discoveredRadios: some View {
+        ForEach(discovery.radios) { radio in
+            Button {
+                rig.config.slots[index].host = radio.ip
+                rig.config.slots[index].port = radio.port
+            } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(radio.title)
+                        let detail = [radio.version.isEmpty ? nil : "SmartSDR \(radio.version)",
+                                      radio.status.isEmpty ? nil : radio.status,
+                                      radio.guiClients.isEmpty ? nil : "in use by \(radio.guiClients.joined(separator: ", "))"]
+                            .compactMap { $0 }.joined(separator: " · ")
+                        if !detail.isEmpty { Text(detail).font(.caption).foregroundStyle(ODTheme.muted) }
+                    }
+                    Spacer()
+                    if slot.host == radio.ip { Image(systemName: "checkmark").foregroundStyle(ODTheme.accent) }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        if discovery.radios.isEmpty {
+            Text(discovery.problem ?? (discovery.listening
+                 ? "Listening for FlexRadios on your network… If yours doesn't appear, type its IP address below (SmartSDR shows it in Radio Setup ▸ Network; your router lists it too). iOS may not pass the radio's discovery broadcast to OrbitDeck."
+                 : "Type the radio's IP address below."))
+                .font(.caption).foregroundStyle(ODTheme.muted)
+        }
+    }
+
+    @ViewBuilder private var statusRow: some View {
+        let status = rig.statuses.first { $0.id == index }
+        HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(status?.stateText ?? (rig.connected ? "Connected" : "Not connected"))
+                if rig.connected, let summary = rig.flexInfo[index]?.summary, !summary.isEmpty {
+                    Text(summary).font(.caption).foregroundStyle(ODTheme.muted)
+                } else if !rig.connected, !rig.connecting, !rig.errorText.isEmpty {
+                    Text(rig.errorText).font(.caption).foregroundStyle(ODTheme.warning)
+                }
+            }
+            Spacer()
+            Button(rig.connected || rig.connecting ? "Disconnect" : "Connect") {
+                if rig.connected || rig.connecting { rig.disconnect() } else { rig.persist(); rig.connect() }
+            }
+            .buttonStyle(.bordered)
+            .disabled(rig.disconnecting || (!rig.connected && !rig.connecting && slot.host.trimmingCharacters(in: .whitespaces).isEmpty))
+        }
+    }
+
+    private func slicePicker(_ title: String, _ key: WritableKeyPath<RigSlot, Int>) -> some View {
+        AdaptiveMenuRow(title) {
+            Picker(title, selection: bind(key)) {
+                Text("Automatic").tag(-1)
+                ForEach(Self.sliceChoices, id: \.self) { n in
+                    Text("Slice \(FlexProtocol.sliceLetter(n))").tag(n)
+                }
+            }
+            .pickerStyle(.menu).labelsHidden()
+        }
+    }
+
+    private func antennaPicker(_ title: String, _ key: WritableKeyPath<RigSlot, String>, options: [String]) -> some View {
+        let current = slot[keyPath: key]
+        let all = current.isEmpty || options.contains(current) ? options : options + [current]
+        return AdaptiveMenuRow(title) {
+            Picker(title, selection: bind(key)) {
+                Text("Leave as set").tag("")
+                ForEach(all, id: \.self) { Text($0).tag($0) }
+            }
+            .pickerStyle(.menu).labelsHidden()
+        }
+    }
+
+    private func bind<T>(_ key: WritableKeyPath<RigSlot, T>) -> Binding<T> {
+        Binding(get: { rig.config.slots[index][keyPath: key] },
+                set: { rig.config.slots[index][keyPath: key] = $0 })
     }
 }
 

@@ -8276,7 +8276,11 @@ final class CWKeyer: ObservableObject {
                     guard gen == generation else { return }
                     if full == true { await pause(0.2); continue }
                 }
-                size = dialect == .civ ? CATCodec.civCWChunk : CATCodec.kwCWChunk
+                switch dialect {
+                case .civ: size = CATCodec.civCWChunk
+                case .kenwood: size = CATCodec.kwCWChunk
+                case .flex: size = FlexProtocol.cwChunk
+                }
             case .mcw:
                 size = Self.mcwChunk
             }
