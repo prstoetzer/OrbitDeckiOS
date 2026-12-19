@@ -193,25 +193,69 @@ private struct PassDetailView: View {
     let utc: Bool
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 8) {
-                // The title shows the short name; spell out the full one only when it differs.
-                if WatchFormat.shortName(pass.satellite) != pass.satellite {
-                    Text(pass.satellite)
-                        .font(.headline)
-                        .lineLimit(2)
+        // During the pass everything fits on one screen (no scrolling with the
+        // watch raised toward the sky); before AOS and after LOS it's a short list.
+        TimelineView(PassSchedule(aos: pass.aos, los: pass.los)) { context in
+            let now = context.date
+            if pass.aos <= now, now < pass.los, let look = pass.look(at: now) {
+                InPassScreen(pass: pass, look: look, now: now, utc: utc)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        // The title shows the short name; spell out the full one only when it differs.
+                        if WatchFormat.shortName(pass.satellite) != pass.satellite {
+                            Text(pass.satellite)
+                                .font(.headline)
+                                .lineLimit(2)
+                        }
+                        LiveSection(pass: pass, now: now)
+                        Divider()
+                        FactRow(title: "AOS", value: "\(WatchFormat.clock(pass.aos, utc: utc)) \(WatchFormat.compass(pass.aosAzimuth))")
+                        FactRow(title: "Max", value: "\(Int(pass.maxElevation.rounded()))° at \(WatchFormat.clock(pass.tca, utc: utc))")
+                        FactRow(title: "LOS", value: "\(WatchFormat.clock(pass.los, utc: utc)) \(WatchFormat.compass(pass.losAzimuth))")
+                        FactRow(title: "Length", value: WatchFormat.duration(pass.duration))
+                    }
                 }
-                TimelineView(PassSchedule(aos: pass.aos, los: pass.los)) { context in
-                    LiveSection(pass: pass, now: context.date)
-                }
-                Divider()
-                FactRow(title: "AOS", value: "\(WatchFormat.clock(pass.aos, utc: utc)) \(WatchFormat.compass(pass.aosAzimuth))")
-                FactRow(title: "Max", value: "\(Int(pass.maxElevation.rounded()))° at \(WatchFormat.clock(pass.tca, utc: utc))")
-                FactRow(title: "LOS", value: "\(WatchFormat.clock(pass.los, utc: utc)) \(WatchFormat.compass(pass.losAzimuth))")
-                FactRow(title: "Length", value: WatchFormat.duration(pass.duration))
             }
         }
         .navigationTitle(WatchFormat.shortName(pass.satellite))
+    }
+}
+
+/// One screen during the pass: the LOS countdown in the navigation bar, the sky plot,
+/// and a row under it with the live azimuth/elevation and the max elevation.
+private struct InPassScreen: View {
+    let pass: OrbitDeckWatchPayload.Pass
+    let look: (azimuth: Double, elevation: Double)
+    let now: Date
+    let utc: Bool
+
+    var body: some View {
+        VStack(spacing: 4) {
+            SkyPlot(pass: pass, look: look, now: now)
+                .aspectRatio(1, contentMode: .fit)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Its own row under the plot: nothing is drawn over the plot.
+            HStack(alignment: .top) {
+                Fact(title: "AZ", value: "\(Int(look.azimuth.rounded()))° \(WatchFormat.compass(look.azimuth))")
+                Spacer(minLength: 4)
+                Fact(title: "EL", value: "\(Int(look.elevation.rounded()))°", alignment: .center)
+                Spacer(minLength: 4)
+                Fact(title: "Max", value: "\(Int(pass.maxElevation.rounded()))°", alignment: .trailing)
+            }
+        }
+        .padding(.horizontal, 4)
+        // The LOS countdown sits in the navigation bar, beside the back button,
+        // so the plot gets the rest of the screen.
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Text(timerInterval: now...pass.los, countsDown: true)
+                    .font(.headline.monospacedDigit())
+                    .foregroundStyle(.orange)
+                    .lineLimit(1)
+                    .accessibilityLabel("Sets at \(WatchFormat.spokenClock(pass.los, utc: utc))")
+            }
+        }
     }
 }
 
@@ -243,37 +287,24 @@ private struct PassSchedule: TimelineSchedule {
     }
 }
 
-/// The countdown and, during the pass, where to look.
+/// Before AOS: the countdown; after LOS: "Pass ended".
 private struct LiveSection: View {
     let pass: OrbitDeckWatchPayload.Pass
     let now: Date
 
     var body: some View {
-        let inPass = pass.aos <= now && now < pass.los
-        VStack(alignment: .leading, spacing: 8) {
-            if now < pass.los {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(inPass ? "LOS in" : "AOS in")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    Text(timerInterval: now...(inPass ? pass.los : pass.aos), countsDown: true)
-                        .font(.title2.monospacedDigit().weight(.semibold))
-                        .foregroundStyle(inPass ? .orange : .green)
-                        .lineLimit(1)
-                }
-            } else {
-                Text("Pass ended").foregroundStyle(.secondary)
+        if now < pass.aos {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("AOS in")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Text(timerInterval: now...pass.aos, countsDown: true)
+                    .font(.title2.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(.green)
+                    .lineLimit(1)
             }
-            if inPass, let look = pass.look(at: now) {
-                SkyPlot(pass: pass, look: look, now: now)
-                    .aspectRatio(1, contentMode: .fit)
-                    .frame(maxWidth: .infinity)
-                HStack {
-                    Fact(title: "AZ", value: "\(Int(look.azimuth.rounded()))° \(WatchFormat.compass(look.azimuth))")
-                    Spacer(minLength: 4)
-                    Fact(title: "EL", value: "\(Int(look.elevation.rounded()))°", alignment: .trailing)
-                }
-            }
+        } else {
+            Text("Pass ended").foregroundStyle(.secondary)
         }
     }
 }
@@ -348,9 +379,18 @@ private struct SkyPlot: View {
                 ticks.move(to: at(az, 0)); ticks.addLine(to: at(az, 8))
             }
             context.stroke(ticks, with: .color(.gray.opacity(0.6)), lineWidth: 1)
+            // Ring labels go on whichever diagonal stays farthest from the track.
+            let trackAz = (0..<min(pass.trackAzimuths.count, pass.trackElevations.count))
+                .map { Double(pass.trackAzimuths[$0]) / 10 }
+            let labelAz = [45.0, 135, 225, 315].max { a, b in
+                func clearance(_ az: Double) -> Double {
+                    trackAz.map { abs((($0 - az).truncatingRemainder(dividingBy: 360) + 540)
+                        .truncatingRemainder(dividingBy: 360) - 180) }.min() ?? 180
+                }
+                return clearance(a) < clearance(b)
+            } ?? 45
             for el in [30.0, 60.0] {
-                context.draw(Text("\(Int(el))").font(.system(size: 7)).foregroundStyle(.gray),
-                             at: at(45, el), anchor: .bottomLeading)
+                context.draw(Text("\(Int(el))").font(.system(size: 7)).foregroundStyle(.gray), at: at(labelAz, el))
             }
             for (label, az) in [("N", 0.0), ("E", 90), ("S", 180), ("W", 270)] {
                 let r = radius + 5
