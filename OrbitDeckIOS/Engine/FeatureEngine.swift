@@ -4222,3 +4222,246 @@ extension FeatureEngine {
                              rise: rise, set: set, alwaysUp: !anyDown, neverUp: !anyUp)
     }
 }
+
+// MARK: - Moon position, rise/set windows
+
+extension FeatureEngine {
+    /// Topocentric Moon az/el, corrected for parallax (up to ~1°, which matters for
+    /// EME and for rise/set times: the Moon rises a few minutes later than its
+    /// geocentric direction suggests). No refraction.
+    static func moonTopocentricLook(site: ObserverSite, at date: Date) -> (az: Double, el: Double) {
+        let jd = date.julianDate
+        let moon = moonSolution(jd)
+        let d2r = Double.pi / 180
+        let lst = gmstRadians(jd) + site.longitude * d2r
+        let r = earthRadiusKm + site.altitudeMeters / 1000
+        let cosLat = cos(site.latitude * d2r)
+        let v = Vector(moon.vector.x * moon.distanceKm - r * cosLat * cos(lst),
+                       moon.vector.y * moon.distanceKm - r * cosLat * sin(lst),
+                       moon.vector.z * moon.distanceKm - r * sin(site.latitude * d2r))
+        let look = vectorToAltAz(v, site: site, julianDay: jd)
+        return (look.azimuth, look.elevation)
+    }
+
+    /// The sub-lunar point (where the Moon stands at the geocentric zenith) and the
+    /// Earth–Moon distance, for the world map.
+    static func subLunarPoint(at date: Date) -> (latitude: Double, longitude: Double, distanceKm: Double) {
+        let jd = date.julianDate
+        let moon = moonSolution(jd)
+        let v = moon.vector
+        let latitude = atan2(v.z, hypot(v.x, v.y)) * 180 / Double.pi
+        var longitude = (atan2(v.y, v.x) - gmstRadians(jd)) * 180 / Double.pi
+        longitude = longitude.truncatingRemainder(dividingBy: 360)
+        if longitude > 180 { longitude -= 360 }
+        if longitude < -180 { longitude += 360 }
+        return (latitude, longitude, moon.distanceKm)
+    }
+}
+
+/// One interval with the Moon above an elevation mask: rise (AOS), peak and set
+/// (LOS). A distinct type, not a `PredictedPass`, so Moon rows can never reach
+/// satellite-only consumers (reminders, hams.at, the Live Activity, the watch,
+/// pass-quality scores).
+struct MoonWindow: Identifiable, Sendable, Equatable {
+    let rise: Date
+    let set: Date
+    let peak: Date
+    let maxElevation: Double
+    let riseAzimuth: Double
+    let setAzimuth: Double
+    /// The elevation mask the window was computed against.
+    let minElevation: Double
+    /// The Moon was already above the mask at the start of the search, so the rise
+    /// was found by searching backward (it lies before the search start).
+    let inProgressAtSearchStart: Bool
+
+    var id: Date { rise }
+    var duration: TimeInterval { max(0, set.timeIntervalSince(rise)) }
+    func isUp(at date: Date) -> Bool { date >= rise && date < set }
+}
+
+enum MoonWindowFinder {
+    typealias Look = (Date) -> (az: Double, el: Double)
+
+    /// Moon windows above `minElevation` for `site` that overlap
+    /// `start…start + horizon` (rise before the end, set after the start).
+    /// CPU-bound: call off the main actor. Returns [] if the task is canceled.
+    static func windows(site: ObserverSite, minElevation: Double, from start: Date,
+                        horizon: TimeInterval = 10 * 86400) -> [MoonWindow] {
+        windows(look: { FeatureEngine.moonTopocentricLook(site: site, at: $0) },
+                minElevation: minElevation, from: start, through: start.addingTimeInterval(horizon))
+    }
+
+    /// The finder, generic over the elevation model so tests can feed synthetic
+    /// curves. Samples every `step` seconds; sign changes are refined by bisection,
+    /// and a window shorter than `step` (a local maximum between samples that pokes
+    /// above the mask) is caught by a golden-section peak search. If the body is
+    /// already up at `start`, the rise is searched backward (up to `maxExtension`);
+    /// a window still open at `end` gets its real set searched forward the same way.
+    static func windows(look: Look, minElevation: Double, from start: Date, through end: Date,
+                        step: TimeInterval = 600, maxExtension: TimeInterval = 2 * 86400,
+                        tolerance: TimeInterval = 1) -> [MoonWindow] {
+        guard end > start, step > 0 else { return [] }
+        func f(_ t: Date) -> Double { look(t).el - minElevation }
+
+        var result: [MoonWindow] = []
+        var openRise: Date?
+        var openInProgress = false
+
+        func close(rise: Date, set: Date, inProgress: Bool) {
+            let peak = peakTime(f, from: rise, to: set, step: step, tolerance: tolerance)
+            result.append(MoonWindow(rise: rise, set: set, peak: peak.time,
+                                     maxElevation: peak.value + minElevation,
+                                     riseAzimuth: look(rise).az, setAzimuth: look(set).az,
+                                     minElevation: minElevation, inProgressAtSearchStart: inProgress))
+        }
+
+        let f0 = f(start)
+        if f0 >= 0 {
+            // Already up: walk backward to the real rise.
+            var t = start
+            var found: Date?
+            while start.timeIntervalSince(t) < maxExtension {
+                if Task.isCancelled { return [] }
+                let earlier = t.addingTimeInterval(-step)
+                if f(earlier) < 0 { found = bisect(f, earlier, t, tolerance: tolerance); break }
+                t = earlier
+            }
+            openRise = found ?? t
+            openInProgress = true
+        }
+
+        // Scan one extra step past `end` so a short window peaking in the last
+        // interval still has a sample after it for the local-maximum test.
+        var prevPrevT = start.addingTimeInterval(-step)
+        var prevPrevF = f(prevPrevT)
+        var prevT = start
+        var prevF = f0
+        let scanEnd = end.addingTimeInterval(step)
+        while prevT < scanEnd {
+            if Task.isCancelled { return [] }
+            let t = min(prevT.addingTimeInterval(step), scanEnd)
+            let ft = f(t)
+            if prevF < 0, ft >= 0 {
+                let rise = bisect(f, prevT, t, tolerance: tolerance)
+                if rise <= end { openRise = rise; openInProgress = false }
+            } else if prevF >= 0, ft < 0 {
+                if let rise = openRise {
+                    close(rise: rise, set: bisect(f, prevT, t, tolerance: tolerance), inProgress: openInProgress)
+                    openRise = nil
+                }
+            } else if prevF < 0, ft < 0, prevPrevF < 0, prevPrevF < prevF, prevF >= ft {
+                // A local maximum below the mask at the samples: a window shorter
+                // than `step` may hide between them.
+                let peak = goldenMax(f, prevPrevT, t, tolerance: tolerance)
+                if peak.value >= 0 {
+                    let rise = bisect(f, prevPrevT, peak.time, tolerance: tolerance)
+                    let set = bisect(f, peak.time, t, tolerance: tolerance)
+                    if set > start, rise <= end {
+                        close(rise: rise, set: set, inProgress: rise < start)
+                    }
+                }
+            }
+            prevPrevT = prevT; prevPrevF = prevF
+            prevT = t; prevF = ft
+        }
+
+        if let rise = openRise {
+            // Still up past the end: find the real set.
+            var t = prevT
+            var set: Date?
+            while t.timeIntervalSince(prevT) < maxExtension {
+                if Task.isCancelled { return [] }
+                let later = t.addingTimeInterval(step)
+                if f(later) < 0 { set = bisect(f, t, later, tolerance: tolerance); break }
+                t = later
+            }
+            close(rise: rise, set: set ?? t, inProgress: openInProgress)
+        }
+        return result.sorted { $0.rise < $1.rise }
+    }
+
+    /// The zero crossing between `a` and `b` (f(a) and f(b) on opposite sides of 0).
+    static func bisect(_ f: (Date) -> Double, _ a: Date, _ b: Date, tolerance: TimeInterval) -> Date {
+        var lo = a, hi = b
+        let loUp = f(lo) >= 0
+        while hi.timeIntervalSince(lo) > tolerance {
+            let mid = lo.addingTimeInterval(hi.timeIntervalSince(lo) / 2)
+            if (f(mid) >= 0) == loUp { lo = mid } else { hi = mid }
+        }
+        return lo.addingTimeInterval(hi.timeIntervalSince(lo) / 2)
+    }
+
+    /// Golden-section maximum of a unimodal `f` on [a, b].
+    static func goldenMax(_ f: (Date) -> Double, _ a: Date, _ b: Date,
+                          tolerance: TimeInterval) -> (time: Date, value: Double) {
+        let r = (sqrt(5.0) - 1) / 2
+        func g(_ x: Double) -> Double { f(Date(timeIntervalSinceReferenceDate: x)) }
+        var lo = a.timeIntervalSinceReferenceDate, hi = b.timeIntervalSinceReferenceDate
+        var x1 = hi - r * (hi - lo), x2 = lo + r * (hi - lo)
+        var f1 = g(x1), f2 = g(x2)
+        while hi - lo > tolerance {
+            if f1 < f2 {
+                lo = x1; x1 = x2; f1 = f2
+                x2 = lo + r * (hi - lo); f2 = g(x2)
+            } else {
+                hi = x2; x2 = x1; f2 = f1
+                x1 = hi - r * (hi - lo); f1 = g(x1)
+            }
+        }
+        let t = Date(timeIntervalSinceReferenceDate: (lo + hi) / 2)
+        return (t, f(t))
+    }
+
+    /// The highest point of a window: the best coarse sample, refined around it.
+    private static func peakTime(_ f: (Date) -> Double, from rise: Date, to set: Date,
+                                 step: TimeInterval, tolerance: TimeInterval) -> (time: Date, value: Double) {
+        var best = rise, bestF = f(rise)
+        var t = rise
+        while t < set {
+            t = min(t.addingTimeInterval(step), set)
+            let v = f(t)
+            if v > bestF { best = t; bestF = v }
+        }
+        let lo = max(rise, best.addingTimeInterval(-step))
+        let hi = min(set, best.addingTimeInterval(step))
+        guard hi > lo else { return (best, bestF) }
+        let refined = goldenMax(f, lo, hi, tolerance: tolerance)
+        return refined.value >= bestF ? refined : (best, bestF)
+    }
+}
+
+/// Discards async results whose inputs changed (or that a newer request superseded)
+/// while they were computing. Call `begin` before launching the work; apply the
+/// result only if `accepts(token, current:)` with the inputs as they are on arrival.
+struct StaleResultGuard<Key: Equatable & Sendable>: Sendable {
+    private(set) var generation = 0
+    private(set) var key: Key?
+
+    mutating func begin(_ key: Key) -> Int {
+        generation &+= 1
+        self.key = key
+        return generation
+    }
+
+    func accepts(_ token: Int, current: Key) -> Bool {
+        token == generation && key == current
+    }
+
+    mutating func invalidate() {
+        generation &+= 1
+        key = nil
+    }
+}
+
+/// Run CPU-bound work on a detached task, canceling it when the awaiting task is
+/// canceled (a plain `Task.detached` doesn't inherit cancellation).
+func detachedCancellable<T: Sendable>(priority: TaskPriority = .userInitiated,
+                                      _ work: @escaping @Sendable () -> T) async -> T {
+    let task = Task.detached(priority: priority, operation: work)
+    return await withTaskCancellationHandler {
+        await task.value
+    } onCancel: {
+        task.cancel()
+    }
+}
