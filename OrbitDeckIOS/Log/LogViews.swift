@@ -520,15 +520,35 @@ struct QSOEditView: View {
                         TextField("Hz", value: $record.ulHz, format: .number).multilineTextAlignment(.trailing)
                         Text("Hz").foregroundStyle(ODTheme.muted)
                     }
+                    HStack {
+                        Text("Sat mode")
+                        TextField(derivedSatModePlaceholder, text: $record.satMode)
+                            .textInputAutocapitalization(.characters).autocorrectionDisabled()
+                            .multilineTextAlignment(.trailing)
+                    }
                 } header: {
                     Text("Satellite")
                 } footer: {
-                    Text("Set the uplink or downlink mode only for a cross-mode contact; Mode is what LoTW and ADIF MODE use.")
+                    Text("Set the uplink or downlink mode only for a cross-mode contact; Mode is what LoTW and ADIF MODE use. Sat mode (ADIF SAT_MODE) follows the uplink/downlink bands, e.g. V/U, unless you type one.")
                 }
                 Section("Station") {
                     labeledField("My call", text: $record.myCall, caps: true)
                     labeledField("My grid", text: $record.myGrid, caps: true)
                     labeledField("Notes", text: $record.notes)
+                }
+                if showsAwardRefs {
+                    Section {
+                        refField("My POTA park", text: $record.myPotaRef, .pota)
+                        refField("My SOTA summit", text: $record.mySotaRef, .sota)
+                        refField("My WWFF ref", text: $record.myWwffRef, .wwff)
+                        refField("Their POTA park", text: $record.potaRef, .pota)
+                        refField("Their SOTA summit", text: $record.sotaRef, .sota)
+                        refField("Their WWFF ref", text: $record.wwffRef, .wwff)
+                    } header: {
+                        Text("Award references")
+                    } footer: {
+                        Text("POTA like US-1234 (several parks separated by commas), SOTA like W4C/CM-001, WWFF like KFF-1234. Your own references default to the ones set in Log settings.")
+                    }
                 }
                 if existing != nil {
                     Section {
@@ -603,6 +623,36 @@ struct QSOEditView: View {
         }
     }
 
+    /// The award-reference section: on in Log settings, or the QSO being edited already
+    /// has one (so an imported reference is never hidden from editing). Judged on the
+    /// stored QSO, not the draft, so clearing the fields doesn't make the section vanish.
+    private var showsAwardRefs: Bool {
+        guard !qso.config.showAwardRefs else { return true }
+        guard let q = existing else { return false }
+        return ![q.myPotaRef, q.mySotaRef, q.myWwffRef, q.potaRef, q.sotaRef, q.wwffRef].allSatisfy(\.isEmpty)
+    }
+
+    private var derivedSatModePlaceholder: String {
+        let derived = ADIF.satMode(ulHz: record.ulHz, dlHz: record.dlHz)
+        return derived.isEmpty ? "e.g. V/U" : derived
+    }
+
+    /// A reference field with a non-blocking format warning.
+    private func refField(_ label: String, text: Binding<String>, _ program: AwardRef.Program) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text(label)
+                TextField(program.rawValue, text: text)
+                    .textInputAutocapitalization(.characters).autocorrectionDisabled()
+                    .multilineTextAlignment(.trailing)
+            }
+            if let warning = AwardRef.warning(text.wrappedValue, program) {
+                Label(warning, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption).foregroundStyle(ODTheme.warning)
+            }
+        }
+    }
+
     private func flagBinding(_ flag: UploadFlags) -> Binding<Bool> {
         Binding(get: { record.uploaded.contains(flag) },
                 set: { on in
@@ -647,12 +697,19 @@ struct QSOEditView: View {
         record.uplinkMode = base.uplinkMode
         record.myGrid = base.myGrid; record.myCall = base.myCall
         record.rstSent = base.rstSent; record.rstRcvd = base.rstRcvd
+        qso.config.applyDefaultRefs(to: &record)
     }
 
     private func save() {
         record.call = record.call.uppercased()
         record.state = record.state.trimmingCharacters(in: .whitespaces).uppercased()
-        if existing == nil { qso.add(record) } else { qso.update(record, keepUploadFlags: flagsTouched) }
+        record.satMode = record.satMode.trimmingCharacters(in: .whitespaces).uppercased()
+        for kp in [\QSORecord.myPotaRef, \.mySotaRef, \.myWwffRef, \.potaRef, \.sotaRef, \.wwffRef] {
+            record[keyPath: kp] = AwardRef.normalized(record[keyPath: kp])
+        }
+        // The editor already applied the default references when it opened; one the
+        // operator cleared stays cleared.
+        if existing == nil { qso.add(record, applyDefaultRefs: false) } else { qso.update(record, keepUploadFlags: flagsTouched) }
         dismiss()
     }
 }
@@ -681,6 +738,16 @@ struct LogSettingsView: View {
                 field("Default RST", binding(\.defaultRst))
                 Text("Used as given for voice (59); CW and data modes add the tone digit (599). FT4/FT8 log a dB report.")
                     .font(.caption).foregroundStyle(ODTheme.muted)
+            }
+            Section {
+                Toggle("Show award references", isOn: binding(\.showAwardRefs))
+                refDefaultField("My POTA park", \.myPotaRef, .pota)
+                refDefaultField("My SOTA summit", \.mySotaRef, .sota)
+                refDefaultField("My WWFF ref", \.myWwffRef, .wwff)
+            } header: {
+                Text("POTA / SOTA / WWFF")
+            } footer: {
+                Text("Show award references adds your and the other station's POTA, SOTA and WWFF references to the QSO editor. References set here are added to every new QSO (including FT4) — set them for an activation and clear them afterwards. They're exported in ADIF (MY_POTA_REF, POTA_REF, …).")
             }
             Section("QRZ") {
                 Toggle("Fill in names and states from QRZ", isOn: binding(\.qrzNameLookup))
@@ -777,6 +844,19 @@ struct LogSettingsView: View {
             Text(label); Spacer()
             TextField(label, text: text).multilineTextAlignment(.trailing)
                 .textInputAutocapitalization(caps ? .characters : .never).autocorrectionDisabled()
+        }
+    }
+
+    /// A default own-reference field (stored uppercased) with a non-blocking format warning.
+    private func refDefaultField(_ label: String, _ kp: WritableKeyPath<LoggingConfig, String>,
+                                 _ program: AwardRef.Program) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            field(label, Binding(get: { qso.config[keyPath: kp] },
+                                 set: { qso.config[keyPath: kp] = $0.uppercased(); qso.persistConfig() }), caps: true)
+            if let warning = AwardRef.warning(qso.config[keyPath: kp], program) {
+                Label(warning, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption).foregroundStyle(ODTheme.warning)
+            }
         }
     }
 

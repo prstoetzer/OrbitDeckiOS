@@ -895,7 +895,9 @@ final class FT4Engine: ObservableObject {
         advanceCalibration(found)
         guard !found.isEmpty else { return }
         // Anything addressed to us from another station feeds the TX watchdog.
-        if found.contains(where: { isToMe($0.text) && !isFromMe($0.text) }) { resetWatchdog() }
+        let callers = found.filter { isToMe($0.text) && !isFromMe($0.text) }
+        if !callers.isEmpty { resetWatchdog() }
+        callAlertIfNeeded(callers, endedSlot: endedSlotIndex)
         // Persist the full activity log (reviewable later on the Log screen).
         let when = Date(timeIntervalSince1970: Double(endedSlotIndex) * kFT4SlotSeconds)
         qso?.addFT4Traffic(found.map {
@@ -1222,6 +1224,28 @@ final class FT4Engine: ObservableObject {
     func isFromMe(_ text: String) -> Bool {
         guard !myCallSeq.isEmpty, let f = FT4Engine.parse(text) else { return false }
         return f.de == myCallSeq
+    }
+
+    // MARK: Call alert
+
+    /// Whether the phone's own audio output can't reach the radio (set by the card at
+    /// start; nil = never play). See `callAlertIfNeeded`.
+    var callAlertSoundIsSafe: (() -> Bool)?
+    private var callAlertLimiter = FT4CallAlertLimiter()
+
+    /// Optional (Settings key `callAlertKey`, off by default): a haptic and a short system
+    /// sound when another station calls us, rate-limited by `FT4CallAlertLimiter`. Same
+    /// approach as packet's message alert: System Sound Services mixes with the running
+    /// capture session and follows the ring/silent switch (the haptic still fires on
+    /// silent). Foreground only, never while transmitting, and the sound only when the
+    /// phone's output isn't the TX audio path.
+    private func callAlertIfNeeded(_ callers: [FT4DSP.Decode], endedSlot: Int) {
+        guard !callers.isEmpty, FT4Settings.bool(FT4Settings.callAlertKey, default: false) else { return }
+        let calls = callers.compactMap { FT4Engine.parse($0.text)?.de }.filter { !$0.isEmpty }
+        guard callAlertLimiter.shouldAlert(callers: calls, slot: endedSlot, now: Date()) else { return }
+        guard UIApplication.shared.applicationState == .active else { return }
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        if !isTransmitting, callAlertSoundIsSafe?() == true { AudioServicesPlaySystemSound(1007) }
     }
 
     /// Automatic transponder calibration. On a properly-netted linear transponder your OWN
@@ -2364,6 +2388,29 @@ enum PSKReporterSettings {
     static let enabledKey = "orbitdeck.pskreporter.enabled"
 }
 
+/// Rate limit for the FT4 call alert: at most one alert per slot (the main decode and the
+/// subtraction pass report the same slot twice), and the same caller at most once every
+/// `partnerCooldown` seconds, so a running exchange (report, RR73, 73) doesn't chime on
+/// every reply. Pure and unit-tested.
+struct FT4CallAlertLimiter: Sendable {
+    static let partnerCooldown: TimeInterval = 120
+    private var lastSlot = Int.min
+    private var lastByCaller: [String: Date] = [:]
+
+    /// Whether to alert for `callers` heard in `slot` (records the alert when true).
+    mutating func shouldAlert(callers: [String], slot: Int, now: Date) -> Bool {
+        guard slot != lastSlot else { return false }
+        let fresh = Set(callers.map { $0.uppercased() }).filter { call in
+            lastByCaller[call].map { now.timeIntervalSince($0) >= Self.partnerCooldown } ?? true
+        }
+        guard !fresh.isEmpty else { return false }
+        lastSlot = slot
+        for call in fresh { lastByCaller[call] = now }
+        lastByCaller = lastByCaller.filter { now.timeIntervalSince($0.value) < Self.partnerCooldown }
+        return true
+    }
+}
+
 /// FT4 settings.
 enum FT4Settings {
     /// Command the rig's DATA sub-mode (USB-D/LSB-D) while FT4 runs so audio uses the
@@ -2392,6 +2439,10 @@ enum FT4Settings {
     static let subtractionKey = "orbitdeck.ft4.subtraction"
     /// Band Activity filter (String: "all" / "me").
     static let decodeFilterKey = "orbitdeck.ft4.decodeFilter"
+    /// Mark stations already in the log (String: `WorkedIndex.Scope` raw value, default "off").
+    static let workedBeforeKey = "orbitdeck.ft4.workedBefore"
+    /// Play a short sound when a decode calls my callsign (Bool, default off).
+    static let callAlertKey = "orbitdeck.ft4.callAlert"
 
     /// A stored Bool, or `default` when the key was never written.
     static func bool(_ key: String, default def: Bool) -> Bool {
