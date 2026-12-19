@@ -770,6 +770,10 @@ struct WorkableView: View {
     // re-anchor the schedule on every body render (e.g. when the mode toggles),
     // recreating the timeline and contributing to a detail re-layout flash.
     @State private var clockAnchor = Date()
+    // Generations: a reload or recompute that finishes after a newer one started
+    // must not overwrite it (or leave the spinner up).
+    @State private var passGeneration = 0
+    @State private var computeGeneration = 0
 
     private var selectedPass: PredictedPass? {
         passes.first { $0.id == selectedPassID } ?? passes.first
@@ -785,8 +789,11 @@ struct WorkableView: View {
     }
 
     private var passKey: String {
+        // Rounded to ~1 km: GPS jitter in the last decimals must not reload the
+        // pass list (and reset the chosen pass) every few seconds.
         let o = store.preferences.observer
-        return "\(store.selectedSatellite?.id ?? 0)-\(o.latitude)-\(o.longitude)-\(store.preferences.minElevation)"
+        let lat = (o.latitude * 100).rounded() / 100, lon = (o.longitude * 100).rounded() / 100
+        return "\(store.selectedSatellite?.id ?? 0)-\(lat)-\(lon)-\(store.preferences.minElevation)"
     }
 
     var body: some View {
@@ -886,15 +893,20 @@ struct WorkableView: View {
     @MainActor private func loadPasses() async {
         guard let satellite = store.selectedSatellite else { passes = []; return }
         let site = store.preferences.observer, minEl = store.preferences.minElevation
+        passGeneration += 1
+        let generation = passGeneration
         isLoading = true
         let found = (try? await Task.detached {
             try OrbitPredictor.predictPasses(satellite, observer: site, from: .now, minElevation: minEl, maxCount: 12, horizonDays: 3)
         }.value) ?? []
-        if Task.isCancelled { return }
+        guard generation == passGeneration else { return }   // a newer reload owns the state
         passes = found
         isLoading = false
+        // Keep the chosen pass across a reload. A recomputed AOS can differ by a
+        // fraction of a second, so match within a minute rather than exactly.
+        let previous = selectedPassID
+        let keep = previous.flatMap { old in found.first { abs($0.aos.timeIntervalSince(old)) < 60 }?.id } ?? found.first?.id
         // A changed selection recomputes through onChange(of: selectedPassID).
-        let keep = found.contains { $0.id == selectedPassID } ? selectedPassID : found.first?.id
         if keep != selectedPassID { selectedPassID = keep } else if acrossPass { compute() }
     }
 
@@ -902,6 +914,8 @@ struct WorkableView: View {
     /// Live footprint mode recomputes inline via the TimelineView above.
     private func compute() {
         guard let satellite = store.selectedSatellite else { return }
+        computeGeneration += 1
+        let generation = computeGeneration
         guard let pass = selectedPass else { snapshot = .init(grids: [], states: [], dxcc: []); return }
         isLoading = true
         error = nil
@@ -913,10 +927,16 @@ struct WorkableView: View {
         // "0 workable" once the incidental periodic re-renders were removed.
         Task { @MainActor in
             do {
-                snapshot = try await Task.detached {
+                let result = try await Task.detached {
                     try GeoBoundaries.workable(satellite, pass: pass)
                 }.value
-            } catch { self.error = error.localizedDescription }
+                // Drop a result for a pass (or satellite) the operator has since changed.
+                guard generation == computeGeneration else { return }
+                snapshot = result
+            } catch {
+                guard generation == computeGeneration else { return }
+                self.error = error.localizedDescription
+            }
             isLoading = false
         }
     }
