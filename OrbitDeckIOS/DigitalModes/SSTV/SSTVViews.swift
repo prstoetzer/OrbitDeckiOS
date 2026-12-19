@@ -577,3 +577,159 @@ struct SSTVReDecodeView: View {
         } catch {}
     }
 }
+
+// MARK: - SSDV
+
+/// SSDV picture receive on the Home packet card: the toggle, the picture building
+/// up, and the way into the full SSDV screen.
+struct SSDVReceiveSection: View {
+    @EnvironmentObject private var ssdv: SSDVReceiver
+    @EnvironmentObject private var packet: PacketEngine
+    @State private var showScreen = false
+    let satellite: SatelliteRecord
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle(isOn: $ssdv.enabled) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Receive SSDV pictures").font(.subheadline)
+                    Text("Rebuilds SSDV pictures sent in packet frames (1200 or 9600 baud) while the packet modem runs.")
+                        .font(.caption2).foregroundStyle(ODTheme.muted)
+                }
+            }
+            .toggleStyle(.switch)
+            if !ssdv.enabled, ssdv.autoArm, SSDVReceiver.mentionsSSDV(satellite) {
+                Label("Listening for SSDV automatically — \(satellite.name) sends SSDV pictures.",
+                      systemImage: "photo.badge.arrow.down")
+                    .font(.caption2).foregroundStyle(ODTheme.good)
+            }
+            if ssdv.isActive, !packet.isRunning {
+                Text("The packet modem is stopped — press Start above to receive pictures.")
+                    .font(.caption2).foregroundStyle(ODTheme.warning)
+            }
+            if !ssdv.errorText.isEmpty {
+                Text(ssdv.errorText).font(.caption2).foregroundStyle(ODTheme.warning)
+            }
+            if let pic = ssdv.pictures.first {
+                SSDVPictureView(picture: pic, maxHeight: 200)
+            }
+            if ssdv.isActive || !ssdv.pictures.isEmpty {
+                Button { showScreen = true } label: {
+                    Label("SSDV pictures (\(ssdv.pictures.count))", systemImage: "photo.stack")
+                }
+                .font(.caption).buttonStyle(.borderless)
+            }
+        }
+        .sheet(isPresented: $showScreen) {
+            NavigationStack { SSDVScreen() }
+        }
+    }
+}
+
+/// One SSDV picture with its receive progress.
+struct SSDVPictureView: View {
+    let picture: SSDVPicture
+    var maxHeight: CGFloat = 260
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let img = picture.image {
+                Image(uiImage: img).resizable().scaledToFit()
+                    .frame(maxHeight: maxHeight).cornerRadius(6)
+                    .accessibilityLabel("SSDV picture \(picture.title)")
+            } else {
+                RoundedRectangle(cornerRadius: 6).fill(ODTheme.panel).frame(height: 90)
+                    .overlay(ProgressView())
+            }
+            HStack {
+                Text(picture.title).font(.caption.weight(.semibold))
+                Text("\(picture.width)×\(picture.height)").font(.caption2.monospacedDigit()).foregroundStyle(ODTheme.muted)
+                Spacer()
+                if picture.complete {
+                    Label("Complete", systemImage: "checkmark.circle.fill").font(.caption2).foregroundStyle(ODTheme.good)
+                }
+            }
+            ProgressView(value: Double(picture.decodedMCUs), total: Double(max(1, picture.totalMCUs)))
+                .tint(picture.complete ? ODTheme.good : ODTheme.accent)
+            Text(picture.progressText).font(.caption2.monospacedDigit()).foregroundStyle(ODTheme.muted)
+            if !picture.missing.isEmpty {
+                Text("Missing \(picture.missingCount): \(picture.missingText)")
+                    .font(.caption2.monospacedDigit()).foregroundStyle(ODTheme.warning)
+            }
+            if picture.repaired > 0 {
+                Text("\(picture.repaired) packet\(picture.repaired == 1 ? "" : "s") repaired by FEC")
+                    .font(.caption2).foregroundStyle(ODTheme.muted)
+            }
+        }
+    }
+}
+
+/// The SSDV pictures received this session, with the settings, share and save.
+struct SSDVScreen: View {
+    @EnvironmentObject private var ssdv: SSDVReceiver
+    @Environment(\.dismiss) private var dismiss
+    @State private var savedToPhotos: Set<UUID> = []
+
+    var body: some View {
+        List {
+            Section {
+                Toggle("Receive SSDV pictures", isOn: $ssdv.enabled)
+                Toggle(isOn: $ssdv.autoArm) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Listen automatically")
+                        Text("Checks frames for SSDV whenever the selected satellite lists an SSDV transmitter.")
+                            .font(.caption2).foregroundStyle(ODTheme.muted)
+                    }
+                }
+                LabeledContent("Packets heard", value: "\(ssdv.packetsHeard)")
+                LabeledContent("Repaired by FEC", value: "\(ssdv.packetsRepaired)")
+                if !ssdv.errorText.isEmpty {
+                    Text(ssdv.errorText).font(.caption).foregroundStyle(ODTheme.warning)
+                }
+            } footer: {
+                Text("Pictures are saved automatically when complete, or as received so far (missing parts gray) after a pause in reception. Saved pictures appear on the SSTV Images screen.")
+            }
+            if ssdv.pictures.isEmpty {
+                Section {
+                    ContentUnavailableView("No SSDV pictures yet", systemImage: "photo.on.rectangle.angled",
+                                           description: Text("Turn on Receive SSDV pictures and start the packet modem during a pass of a satellite that sends SSDV."))
+                }
+            } else {
+                Section("Pictures") {
+                    ForEach(ssdv.pictures) { pic in
+                        VStack(alignment: .leading, spacing: 8) {
+                            SSDVPictureView(picture: pic)
+                            HStack(spacing: 10) {
+                                Button {
+                                    if let img = pic.image {
+                                        UIImageWriteToSavedPhotosAlbum(img, nil, nil, nil)
+                                        savedToPhotos.insert(pic.id)
+                                    }
+                                } label: {
+                                    Label(savedToPhotos.contains(pic.id) ? "Saved" : "Save to Photos",
+                                          systemImage: savedToPhotos.contains(pic.id) ? "checkmark" : "square.and.arrow.down")
+                                        .frame(maxWidth: .infinity)
+                                }
+                                .buttonStyle(.bordered)
+                                .disabled(pic.image == nil || savedToPhotos.contains(pic.id))
+                                if let name = pic.savedFilename {
+                                    ShareLink(item: QSOStore.sstvDir.appendingPathComponent(name)) {
+                                        Label("Share", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
+                                    }
+                                    .buttonStyle(.bordered)
+                                }
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                    Button("Clear list", role: .destructive) { ssdv.clear() }
+                }
+            }
+        }
+        .navigationTitle("SSDV Pictures")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+        }
+    }
+}

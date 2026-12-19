@@ -954,7 +954,7 @@ struct HomePacketCard: View {
             if packet.isRunning { return true }
             let hasPacket = satellite.transponders.contains { tp in
                 let h = "\(tp.mode) \(tp.description)".uppercased()
-                return ["APRS", "AFSK", "PACKET", "DIGI", "G3RUH"].contains { h.contains($0) }
+                return ["APRS", "AFSK", "PACKET", "DIGI", "G3RUH", "SSDV"].contains { h.contains($0) }
             }
             let reachable = audio.audioAvailable
                 || (packet.settings.transport == .bleKISS && !packet.settings.bleIdentifier.isEmpty)
@@ -990,6 +990,7 @@ struct HomePacketCard: View {
                         .font(.caption2).foregroundStyle(ODTheme.muted)
                 }
                 profileRow
+                SSDVReceiveSection(satellite: satellite)
 
                 if packet.isRunning {
                     if packet.settings.transport == .builtInModem {
