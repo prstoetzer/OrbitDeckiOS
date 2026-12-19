@@ -178,7 +178,7 @@ Builds so far: 1.1 (1) → 1.1 (5). Everything below is in `main`; the build eac
 
 ### Website [5]
 
-- `docs/` rewritten for 1.1: home page, documentation, rig control, rotator, digital modes (DeepCW and Classic CW), FT4 on the IC-9700 over the network, logging, privacy and source pages, with refreshed screenshots and Live Activity / Dynamic Island images. Requirements: iOS 17; Live Activity iOS 18; scheduled next pass iOS 26.
+- `docs/` rewritten for 1.1: home page, documentation, rig control, rotator, digital modes (DeepCW and Classic CW), FT4 on the IC-9700 over the network, logging, privacy and source pages, with refreshed screenshots and Live Activity / Dynamic Island images. App Store screenshot sets: iPhone 6.3" (1206×2622, required), 6.9" (1320×2868) and iPad 13", flattened to remove the alpha channel. Requirements: iOS 17; Live Activity iOS 18; scheduled next pass iOS 26.
 
 ---
 

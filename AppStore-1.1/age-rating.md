@@ -24,6 +24,8 @@ App Store Connect → the app → **App Information → Age Rating → Edit**. T
 | Advertising | No | No ads (privacy policy). |
 | Unrestricted web access | **No** | No in-app browser: no `WKWebView`, `SFSafariViewController` or WebKit import (grepped). Links open in Safari. The Telnet console is a plain terminal to a host the user types, not a web browser. |
 | Messaging and chat | **Yes (recommended)** | New in 1.1: Packet / APRS lets the user send and receive free-text APRS messages and bulletins with other amateur stations through satellites and the ISS (with alerts and optional spoken readout). That is person-to-person messaging, even though it travels by radio. |
+| Shared location (new, Nov 19, 2026) | **Yes** | New in 1.1: Packet / APRS can send the user's position (APRS position beacons and positions in messages) to other stations over the air and, through an APRS-IS gate, to the public APRS network. Posting a hams.at activation shares a grid square. Apple added this descriptor on November 19, 2026; it must be answered with this update. In **Brazil**, Yes automatically sets the rating to **A16**; other storefronts compute it normally. |
+| Dating and relationships (new, Nov 19, 2026) | No | No such feature. |
 | User-generated content | **Yes (recommended), owner decision** | New in 1.1: the app displays content created by other people that it doesn't moderate: APRS messages, bulletins, status text and objects (radio and APRS-IS), DX cluster spots and announcements, telnet sessions, and received SSTV images. |
 
 ### Owner decision: messaging and UGC

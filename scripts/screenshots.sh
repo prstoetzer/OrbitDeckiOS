@@ -11,9 +11,13 @@
 #
 # Output: Screenshots/<device-tag>/<NN>-<name>.png — the numeric prefix is the App Store
 #         order. Each run replaces the PNGs in those folders.
-# Requires: Xcode + the iPhone 18 Pro Max (1320×2868, the 6.9" set) and
-#           iPad Pro 13-inch (M5) (2064×2752) simulators. Override with
-#           IPHONE_SIM / IPAD_SIM (simulator names) to shoot on dedicated devices.
+# Requires: Xcode + the iPhone 18 Pro (1206×2622, "Dynamic Island (medium)", the size
+#           App Store Connect requires), iPhone 18 Pro Max (1320×2868, "Dynamic Island
+#           (large)") and iPad Pro 13-inch (M5) (2064×2752) simulators. Override with
+#           IPHONE_SIM / IPHONE_MEDIUM_SIM / IPAD_SIM (simulator names). TAGS="iphone-6.3"
+#           shoots only the listed device folders.
+#           Every capture is flattened to opaque RGB (scripts/flatten-png.swift): App Store
+#           Connect rejects screenshots with an alpha channel, and simctl writes RGBA.
 #
 # The Radio screen and the live SSTV / FT4 / CW / Packet decoders are intentionally
 # NOT captured — they need a connected interface; shoot those on a device. With the
@@ -78,8 +82,11 @@ EXTRA_SCREENS=(
 ONLY="${ONLY:+ $ONLY }"
 # Screens left out of the iPad set (space-separated file names) if they read poorly there.
 IPAD_SKIP=" ${IPAD_SKIP:-} "
+# Device folders to shoot (space-separated tags); empty = all.
+TAGS="${TAGS:+ $TAGS }"
 
 DEVICES=(
+  "${IPHONE_MEDIUM_SIM:-iPhone 18 Pro}|iphone-6.3"
   "${IPHONE_SIM:-iPhone 18 Pro Max}|iphone-6.9"
   "${IPAD_SIM:-iPad Pro 13-inch (M5)}|ipad-13"
 )
@@ -115,6 +122,7 @@ echo "  app: $APP"
 
 for entry in "${DEVICES[@]}"; do
   NAME="${entry%%|*}"; TAG="${entry##*|}"
+  if [ -n "$TAGS" ] && [[ "$TAGS" != *" $TAG "* ]]; then continue; fi
   UDID="$(xcrun simctl list devices available | grep -F "    $NAME (" | head -1 | grep -oiE '[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}')"
   [ -n "$UDID" ] || { echo "✗ $NAME not found — skipping"; continue; }
   echo "▸ $NAME ($UDID)"
@@ -156,6 +164,7 @@ for entry in "${DEVICES[@]}"; do
     elif [[ "$HEAVY_SCREENS" == *" $S "* ]]; then sleep "$HEAVY_WAIT"
     else sleep "$RENDER_WAIT"; fi
     xcrun simctl io "$UDID" screenshot "$OUT/$TAG/$FILE.png" >/dev/null 2>&1
+    swift scripts/flatten-png.swift "$OUT/$TAG/$FILE.png"
     echo "  ✓ $TAG/$FILE.png ($(sips -g pixelWidth -g pixelHeight "$OUT/$TAG/$FILE.png" | awk '/pixel/{printf "%s ", $2}'))"
   done
 
