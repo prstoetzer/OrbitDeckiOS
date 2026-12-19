@@ -105,6 +105,7 @@ struct HomeQuickLogCard: View {
             .onAppear { if rstSent.isEmpty && rstRcvd.isEmpty { resetRst() } }
             .onChange(of: satellite.id) { _, _ in modeOverride = nil; resetRst() }
             .onChange(of: rig.config.tuning.linearCW) { _, _ in resetRst() }
+            .onChange(of: rig.config.tuning.cwUplink) { _, _ in resetRst() }
             .onAppear { takePrefill() }
             .onChange(of: qso.quickLogPrefill) { _, _ in takePrefill() }
         }
@@ -126,9 +127,9 @@ struct HomeQuickLogCard: View {
         return qso.config.rst(for: mode)
     }
 
-    /// CW chosen for linear transponders (CAT setting) and this one is linear.
+    /// CW chosen for linear transponders (both legs, or the uplink only) and this one is linear.
     private var linearCW: Bool {
-        rig.config.tuning.linearCW && (rig.transponder(for: satellite)?.isLinear ?? false)
+        rig.config.tuning.cwOnUplink(linear: rig.transponder(for: satellite)?.isLinear ?? false, digital: false)
     }
 
     private func resetRst() { rstSent = defaultRst; rstRcvd = defaultRst }

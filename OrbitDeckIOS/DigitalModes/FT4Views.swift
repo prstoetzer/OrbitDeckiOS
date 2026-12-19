@@ -2037,10 +2037,13 @@ struct APRSSymbol {
 struct HomeCWCard: View {
     @EnvironmentObject private var audio: AudioHub
     @EnvironmentObject private var cw: CWDecoder
+    @EnvironmentObject private var keyer: CWKeyer
     @EnvironmentObject private var rig: RigController
     @EnvironmentObject private var qso: QSOStore
     @AppStorage(FeatureVisibility.cwKey) private var visibility = FeatureVisibility.auto
     @State private var showSetup = false
+    /// nil = follow the keyer's on/off setting.
+    @State private var showKeyer: Bool?
     @State private var handOff: String?
     @State private var copied = false
     let satellite: SatelliteRecord
@@ -2081,10 +2084,27 @@ struct HomeCWCard: View {
                 SetupDisclosure("Setup", isExpanded: $showSetup) { setup.padding(.top, 4) }
                     .font(.subheadline).tint(ODTheme.accent)
 
+                Divider().padding(.vertical, 2)
+                SetupDisclosure("Send CW", isExpanded: keyerExpanded) {
+                    CWKeyerPanel(satellite: satellite).padding(.top, 4)
+                }
+                .font(.subheadline).tint(ODTheme.accent)
+
                 Text("Decodes Morse from \(audio.inputDescription(allowMicFallback: visibility == .always)): CW beacons and CW on linear transponders. Runs alongside pass recording and keeps decoding with the screen locked.")
                     .font(.caption2).foregroundStyle(ODTheme.muted)
             }
+        } else if visibility != .off, cw.settings.keyerEnabled, rig.connected || audio.audioAvailable {
+            // The decoder card is hidden (no audio input) but CW sending is on: the keyer
+            // only needs the radio's CAT link (or an audio interface for MCW).
+            SectionCard("CW keyer") {
+                CWKeyerPanel(satellite: satellite)
+            }
         }
+    }
+
+    /// The send panel opens on its own while CW sending is on; it can still be folded away.
+    private var keyerExpanded: Binding<Bool> {
+        Binding(get: { showKeyer ?? cw.settings.keyerEnabled }, set: { showKeyer = $0 })
     }
 
     private var headline: String {
@@ -2282,7 +2302,9 @@ struct HomeCWCard: View {
 
     private func takeCall(_ call: String) {
         qso.prefillQuickLog(call: call, mode: "CW")
-        handOff = "\(call) is in the Log QSO card (mode CW)."
+        if cw.settings.keyerEnabled { keyer.theirCall = call }
+        handOff = cw.settings.keyerEnabled ? "\(call) is in the Log QSO card and the CW keyer's call."
+                                           : "\(call) is in the Log QSO card (mode CW)."
         Task { try? await Task.sleep(nanoseconds: 3_000_000_000); handOff = nil }
     }
 
@@ -2402,6 +2424,382 @@ struct HomeCWCard: View {
             cw.start(source: source)
         } else {
             cw.errorText = "No audio interface available."
+        }
+    }
+}
+
+// ###########################################################################
+//  CW KEYER (send panel)
+//
+//  Shown inside the Home CW card (and on its own when the decoder card is hidden),
+//  and on the Radio screen while a radio is connected. The engine is `CWKeyer`
+//  (FT4Engine.swift).
+// ###########################################################################
+
+struct CWKeyerPanel: View {
+    @EnvironmentObject private var keyer: CWKeyer
+    @EnvironmentObject private var cw: CWDecoder
+    @EnvironmentObject private var rig: RigController
+    @EnvironmentObject private var qso: QSOStore
+    let satellite: SatelliteRecord?
+    @State private var live = ""
+    /// Set before the keyboard field is cleared, so the clear isn't taken as backspaces.
+    @State private var ignoreNextLiveChange = false
+    @State private var showSetup = false
+    @State private var editingMacro: MacroSlot?
+
+    private struct MacroSlot: Identifiable { let id: Int }
+
+    private var transponder: TransponderRecord? { satellite.flatMap { rig.transponder(for: $0) } }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            header
+            if let why = keyer.unavailableReason {
+                Text(why).font(.caption).foregroundStyle(ODTheme.warning)
+            }
+            uplinkModeHint
+            if !keyer.errorText.isEmpty {
+                Text(keyer.errorText).font(.caption).foregroundStyle(ODTheme.warning)
+            }
+            if let note = keyer.loggedNote {
+                Label(note, systemImage: "book.closed").font(.caption).foregroundStyle(ODTheme.good)
+            }
+            if cw.settings.keyerEnabled {
+                qsoFields
+                macroGrid
+                liveKeyboard
+                queueLine
+            }
+            SetupDisclosure("Keyer setup", isExpanded: $showSetup) { setup.padding(.top, 4) }
+                .font(.subheadline).tint(ODTheme.accent)
+        }
+        .sheet(item: $editingMacro) { slot in
+            NavigationStack { CWMacroEditor(index: slot.id) }
+        }
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            Circle().fill(keyer.sending ? ODTheme.warning : (keyer.unavailableReason == nil ? ODTheme.good : ODTheme.muted))
+                .frame(width: 10, height: 10)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(keyer.sending ? "Sending" : (keyer.unavailableReason == nil ? "Ready" : "Not ready"))
+                    .font(.subheadline.weight(.semibold))
+                Text(verbatim: "\(keyer.wpm) WPM · \(keyer.methodDescription)")
+                    .font(.caption.monospacedDigit()).foregroundStyle(ODTheme.muted)
+                    .lineLimit(1).minimumScaleFactor(0.75)
+            }
+            Spacer(minLength: 4)
+            Button(role: .destructive) {
+                keyer.stop()
+            } label: {
+                Label("Stop", systemImage: "stop.fill")
+            }
+            .buttonStyle(.borderedProminent).tint(.red)
+            .disabled(!keyer.sending && keyer.queued.isEmpty)
+            .accessibilityLabel("Stop sending CW")
+        }
+    }
+
+    /// The uplink must be in CW for the radio's keyer, and must NOT be for MCW (audio).
+    @ViewBuilder private var uplinkModeHint: some View {
+        if cw.settings.keyerEnabled, rig.connected, let tp = transponder {
+            let cwUp = rig.config.tuning.cwOnUplink(linear: tp.isLinear, digital: false)
+            switch keyer.plannedMethod {
+            case .radioKeyer?:
+                if !tp.isLinear {
+                    Text("The radio's keyer sends only in CW mode, which OrbitDeck selects on linear transponders. On this \(tp.mode.isEmpty ? "transponder" : tp.mode + " transponder"), use MCW audio instead.")
+                        .font(.caption2).foregroundStyle(ODTheme.warning)
+                } else if !cwUp {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("The uplink is in SSB; the radio's keyer only sends in CW.")
+                            .font(.caption2).foregroundStyle(ODTheme.warning)
+                        Spacer(minLength: 4)
+                        Button("CW uplink") { setCWUplink(true) }
+                            .font(.caption).buttonStyle(.bordered).controlSize(.small)
+                    }
+                } else {
+                    Text("Set break-in (semi or full BK-IN) on the radio: its keyer keys the transmitter itself.")
+                        .font(.caption2).foregroundStyle(ODTheme.muted)
+                }
+            case .mcw?:
+                if cwUp {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("MCW is a tone through the audio input: the uplink must be in SSB or FM, not CW.")
+                            .font(.caption2).foregroundStyle(ODTheme.warning)
+                        Spacer(minLength: 4)
+                        Button("SSB uplink") {
+                            rig.config.tuning.linearCW = false
+                            setCWUplink(false)
+                        }
+                        .font(.caption).buttonStyle(.bordered).controlSize(.small)
+                    }
+                }
+            case nil:
+                EmptyView()
+            }
+        }
+    }
+
+    private func setCWUplink(_ on: Bool) {
+        rig.config.tuning.cwUplink = on
+        rig.persist()
+    }
+
+    // MARK: QSO fields
+
+    private var qsoFields: some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Their call").font(.caption).foregroundStyle(ODTheme.muted).accessibilityHidden(true)
+                TextField("Their call", text: $keyer.theirCall)
+                    .textInputAutocapitalization(.characters).autocorrectionDisabled().textFieldStyle(.odField)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text("RST sent").font(.caption).foregroundStyle(ODTheme.muted).accessibilityHidden(true)
+                TextField("RST sent", text: $keyer.rstSent)
+                    .textInputAutocapitalization(.characters).autocorrectionDisabled().textFieldStyle(.odField)
+            }
+            .frame(width: 84)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Their grid").font(.caption).foregroundStyle(ODTheme.muted).accessibilityHidden(true)
+                TextField("Grid", text: $keyer.theirGrid)
+                    .textInputAutocapitalization(.characters).autocorrectionDisabled().textFieldStyle(.odField)
+            }
+            .frame(width: 84)
+        }
+    }
+
+    // MARK: Macros
+
+    private var macroGrid: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 88), spacing: 6)], spacing: 6) {
+                ForEach(Array(cw.settings.macros.enumerated()), id: \.element.id) { i, macro in
+                    Button {
+                        keyer.sendMacro(i)
+                    } label: {
+                        VStack(spacing: 1) {
+                            Text(verbatim: "F\(i + 1)").font(.caption2.monospacedDigit()).foregroundStyle(ODTheme.muted)
+                            Text(macro.label.isEmpty ? "—" : macro.label)
+                                .font(.caption.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(keyer.unavailableReason != nil || macro.text.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .contextMenu {
+                        Button { editingMacro = MacroSlot(id: i) } label: { Label("Edit", systemImage: "pencil") }
+                    }
+                    .accessibilityLabel("F\(i + 1), \(macro.label)")
+                    .accessibilityHint(CWMacroExpander.expand(macro.text, keyer.context).text)
+                }
+            }
+            Text("Touch and hold a macro to edit it.").font(.caption2).foregroundStyle(ODTheme.muted)
+        }
+    }
+
+    // MARK: Live keyboard
+
+    private var liveKeyboard: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Keyboard").font(.caption).foregroundStyle(ODTheme.muted).accessibilityHidden(true)
+            TextField("Type to send…", text: $live)
+                .textInputAutocapitalization(.characters).autocorrectionDisabled()
+                .font(.body.monospaced())
+                .textFieldStyle(.odField)
+                .submitLabel(.send)
+                .disabled(keyer.unavailableReason != nil)
+                .onChange(of: live) { old, new in typed(old: old, new: new) }
+                .onSubmit {
+                    keyer.enqueue(" ")
+                    clearLive()
+                }
+                .accessibilityLabel("CW keyboard")
+                .accessibilityHint("Characters are sent as you type")
+        }
+    }
+
+    /// Queue what was typed; a backspace takes back characters not yet sent.
+    private func typed(old: String, new: String) {
+        if ignoreNextLiveChange { ignoreNextLiveChange = false; return }
+        let common = zip(old, new).prefix { $0 == $1 }.count
+        let removed = old.count - common
+        if removed > 0 { keyer.unqueue(removed) }
+        let added = String(new.dropFirst(common))
+        if !added.isEmpty { keyer.enqueue(added) }
+        // Keep the field short: what's been sent is on the Sent line.
+        if new.count > 60, keyer.queued.isEmpty { clearLive() }
+    }
+
+    private func clearLive() {
+        guard !live.isEmpty else { return }
+        ignoreNextLiveChange = true
+        live = ""
+    }
+
+    @ViewBuilder private var queueLine: some View {
+        if keyer.sending || !keyer.queued.isEmpty || !keyer.sentText.isEmpty {
+            VStack(alignment: .leading, spacing: 2) {
+                if !keyer.sentText.isEmpty {
+                    (Text("Sent ").foregroundStyle(ODTheme.muted) + Text(verbatim: String(keyer.sentText.suffix(48))))
+                        .lineLimit(1).truncationMode(.head)
+                }
+                if !keyer.queued.isEmpty {
+                    (Text("Queued ").foregroundStyle(ODTheme.muted) + Text(verbatim: keyer.queued).foregroundStyle(ODTheme.accent))
+                        .lineLimit(2)
+                }
+            }
+            .font(.caption.monospaced())
+        }
+    }
+
+    // MARK: Setup
+
+    private var setup: some View {
+        let s = $cw.settings
+        return VStack(alignment: .leading, spacing: 10) {
+            Toggle(isOn: s.keyerEnabled) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Send CW").font(.subheadline)
+                    Text("Macros and a live keyboard, sent by the radio's own keyer over CAT, or as MCW audio for radios that can't take CW over CAT.")
+                        .font(.caption2).foregroundStyle(ODTheme.muted)
+                }
+            }
+            .toggleStyle(.switch)
+
+            Stepper(value: s.keyerWPM, in: 5...60, step: 1) {
+                Text("Speed \(Int(s.wrappedValue.keyerWPM)) WPM").font(.subheadline.monospacedDigit())
+            }
+            Text("Sent to the radio's keyer when it connects and when you change it (Icom keyers run 6–48 WPM).")
+                .font(.caption2).foregroundStyle(ODTheme.muted)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Send with").font(.caption2.weight(.semibold)).foregroundStyle(ODTheme.muted)
+                Picker("Send with", selection: s.keyerMethod) {
+                    ForEach(CWKeyerMethod.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                Text(methodNote).font(.caption2).foregroundStyle(ODTheme.muted)
+            }
+
+            if keyer.plannedMethod != nil, case .mcw? = keyer.plannedMethod {
+                mcwSettings(s)
+            } else {
+                Stepper(value: Binding(get: { rig.config.tuning.cwPitchHz },
+                                       set: { rig.config.tuning.cwPitchHz = $0; rig.persist() }),
+                        in: 300...1200, step: 10) {
+                    Text("CW pitch \(rig.config.tuning.cwPitchHz) Hz").font(.subheadline.monospacedDigit())
+                }
+                Text("With CW uplink (SSB downlink), the carrier is offset by this much so your signal comes back as this tone, not at zero beat. Match it to the radio's CW pitch.")
+                    .font(.caption2).foregroundStyle(ODTheme.muted)
+            }
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Macros").font(.caption2.weight(.semibold)).foregroundStyle(ODTheme.muted)
+                ForEach(Array(cw.settings.macros.enumerated()), id: \.element.id) { i, macro in
+                    Button { editingMacro = MacroSlot(id: i) } label: {
+                        HStack(spacing: 8) {
+                            Text(verbatim: "F\(i + 1)").font(.caption.monospacedDigit()).foregroundStyle(ODTheme.muted)
+                                .frame(width: 28, alignment: .leading)
+                            Text(macro.label).font(.caption.weight(.semibold)).lineLimit(1)
+                            Text(macro.text).font(.caption.monospaced()).foregroundStyle(ODTheme.muted).lineLimit(1)
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right").font(.caption2).foregroundStyle(ODTheme.muted)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+                Text("Tokens: {MYCALL}, {CALL}, {GRID} or {MYGRID} (your grid), {RST}, {SAT}, and {SAVEQSO} to log the QSO once the message has been sent.")
+                    .font(.caption2).foregroundStyle(ODTheme.muted)
+                Button("Restore default macros") { cw.settings.macros = CWMacro.defaults }
+                    .font(.caption).buttonStyle(.borderless)
+            }
+        }
+    }
+
+    private var methodNote: String {
+        if cw.settings.keyerMethod == .mcw {
+            return "Plays a keyed tone into the radio's audio input (USB audio or Icom network audio), keyed by CAT PTT, or by VOX without CAT. Works on SSB and FM uplinks."
+        }
+        if let spec = rig.configuredUplinkSpec, let why = spec.cwKeyerUnavailableReason {
+            return "\(why) CW goes out as MCW audio instead."
+        }
+        if rig.configuredUplinkSpec == nil {
+            return "No CAT radio is set up, so CW goes out as MCW audio (keyed by VOX)."
+        }
+        return "The radio's keyer sends the text (Icom CI-V, Kenwood KY): no audio path needed. The uplink goes to CW and its Doppler holds still while the radio sends."
+    }
+
+    @ViewBuilder private func mcwSettings(_ s: Binding<CWSettings>) -> some View {
+        Stepper(value: s.mcwToneHz, in: 300...1500, step: 10) {
+            Text("MCW tone \(Int(s.wrappedValue.mcwToneHz)) Hz").font(.subheadline.monospacedDigit())
+        }
+        VStack(alignment: .leading, spacing: 3) {
+            HStack {
+                Text("MCW level").font(.caption2.weight(.semibold)).foregroundStyle(ODTheme.muted)
+                Spacer()
+                Text(verbatim: "\(Int((s.wrappedValue.mcwLevel * 100).rounded())) %").font(.caption2.monospacedDigit())
+            }
+            FineSlider(value: s.mcwLevel, range: 0.02...1, step: 0.01,
+                       label: "MCW level", valueText: "\(Int((s.wrappedValue.mcwLevel * 100).rounded())) %")
+            Text("Set it like a digital mode: just enough drive for full power with no ALC action. On SSB the tone is your carrier offset; on FM it's sent as modulated CW.")
+                .font(.caption2).foregroundStyle(ODTheme.muted)
+        }
+    }
+}
+
+/// Edits one macro slot (label and text) in the CW settings.
+private struct CWMacroEditor: View {
+    @EnvironmentObject private var cw: CWDecoder
+    @EnvironmentObject private var keyer: CWKeyer
+    @Environment(\.dismiss) private var dismiss
+    let index: Int
+
+    private var macro: Binding<CWMacro> {
+        Binding(get: { cw.settings.macros.indices.contains(index) ? cw.settings.macros[index] : CWMacro(label: "", text: "") },
+                set: { if cw.settings.macros.indices.contains(index) { cw.settings.macros[index] = $0 } })
+    }
+
+    var body: some View {
+        Form {
+            Section("Button") {
+                TextField("Label", text: macro.label).autocorrectionDisabled()
+            }
+            Section {
+                TextField("Text", text: macro.text, axis: .vertical)
+                    .textInputAutocapitalization(.characters).autocorrectionDisabled()
+                    .font(.body.monospaced())
+                    .lineLimit(2...6)
+            } header: {
+                Text("Sends")
+            } footer: {
+                Text("Tokens: {MYCALL}, {CALL}, {GRID} or {MYGRID} (your grid), {RST}, {SAT}. {SAVEQSO} sends nothing; it logs the QSO (mode CW) once the message has been sent.")
+            }
+            Section("Preview") {
+                let r = CWMacroExpander.expand(macro.wrappedValue.text, keyer.context)
+                Text(verbatim: r.text.isEmpty ? "—" : r.text).font(.body.monospaced())
+                if r.saveQSO {
+                    Label("Logs the QSO after sending", systemImage: "book.closed").font(.caption).foregroundStyle(ODTheme.good)
+                }
+            }
+            if CWMacro.defaults.indices.contains(index) {
+                Section {
+                    Button("Restore F\(index + 1) default") {
+                        let d = CWMacro.defaults[index]
+                        macro.wrappedValue.label = d.label
+                        macro.wrappedValue.text = d.text
+                    }
+                }
+            }
+        }
+        .navigationTitle("F\(index + 1) macro")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
         }
     }
 }

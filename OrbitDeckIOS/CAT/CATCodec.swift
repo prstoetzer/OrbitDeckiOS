@@ -513,6 +513,92 @@ enum CATCodec {
     /// rigctld PTT (Hamlib NET): T 1 / T 0.
     static func rigctldSetPTT(on: Bool) -> [UInt8] { Array("T \(on ? 1 : 0)\n".utf8) }
 
+    // MARK: CW keyer (text sent by the radio's own keyer)
+    //
+    // Icom CI-V 17 "send CW message" (CI-V reference guides): up to 30 characters per
+    // frame, `17 FF` stops the message being sent. Keyer speed is 14 0C with a 0000–0255
+    // level for 6–48 WPM. Kenwood KY (TS-2000/590/890/990 PC command references): `KY`, a
+    // space, then exactly 24 characters (space padded) and `;`. `KY;` answers `KY0;` while
+    // the radio's buffer has room and `KY1;` when it's full. Speed is `KS` with three WPM digits.
+
+    /// Characters Icom's CI-V 17 accepts (lowercase is folded to uppercase first). `^`
+    /// (run two letters together) is left out: macros spell prosigns with `+`, `=`, `(`.
+    static let civCWCharacters: Set<Character> = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 /?.-,:'()=+\"@")
+    /// Characters the Kenwood keyer takes in KY (the common subset).
+    static let kwCWCharacters: Set<Character> = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 /?.-,=+")
+    static let civCWChunk = 30
+    static let kwCWChunk = 24
+
+    /// `text` folded to what `dialect`'s keyer can send: uppercased, line breaks and tabs
+    /// as spaces, anything else outside its character set dropped.
+    static func cwSendable(_ text: String, dialect: CWKeyerDialect) -> String {
+        let allowed = dialect == .civ ? civCWCharacters : kwCWCharacters
+        var out = ""
+        for ch in text.uppercased() {
+            let c: Character = (ch.isNewline || ch == "\t") ? " " : ch
+            if allowed.contains(c) { out.append(c) }
+        }
+        return out
+    }
+
+    /// `text` split into pieces of at most `size` characters.
+    static func cwChunks(_ text: String, size: Int) -> [String] {
+        guard size > 0 else { return [] }
+        var chunks: [String] = []
+        var rest = Substring(text)
+        while !rest.isEmpty {
+            chunks.append(String(rest.prefix(size)))
+            rest = rest.dropFirst(size)
+        }
+        return chunks
+    }
+
+    /// CI-V 17 frames sending `text` (filtered, 30 characters per frame).
+    static func civSendCW(addr: UInt8, text: String) -> [[UInt8]] {
+        cwChunks(cwSendable(text, dialect: .civ), size: civCWChunk).map { civFrame(addr: addr, payload: [0x17] + Array($0.utf8)) }
+    }
+    /// CI-V 17 FF: stop the CW message being sent.
+    static func civStopCW(addr: UInt8) -> [UInt8] { civFrame(addr: addr, payload: [0x17, 0xFF]) }
+
+    /// Icom keyer level (0–255) for a speed, linear over 6–48 WPM (clamped).
+    static func civKeyerLevel(wpm: Int) -> Int {
+        let w = min(48, max(6, wpm))
+        return Int((Double(w - 6) * 255.0 / 42.0).rounded())
+    }
+    /// CI-V 14 0C: keyer speed, the level as two BCD bytes (0000–0255).
+    static func civSetKeyerSpeed(addr: UInt8, wpm: Int) -> [UInt8] {
+        let level = civKeyerLevel(wpm: wpm)
+        let hi = UInt8(level / 100), lo = UInt8(((level / 10) % 10) << 4 | (level % 10))
+        return civFrame(addr: addr, payload: [0x14, 0x0C, hi, lo])
+    }
+
+    /// Kenwood KY commands sending `text` (filtered, 24 characters each, space padded).
+    static func kwSendCW(text: String) -> [[UInt8]] {
+        cwChunks(cwSendable(text, dialect: .kenwood), size: kwCWChunk).map { chunk in
+            Array(("KY " + chunk.padding(toLength: kwCWChunk, withPad: " ", startingAt: 0) + ";").utf8)
+        }
+    }
+    /// Kenwood: stop sending (`KY0;`, as Hamlib's stop_morse; the abort path follows it with `RX;`).
+    static let kwStopCW: [UInt8] = Array("KY0;".utf8)
+    /// Kenwood: read the keyer buffer state.
+    static let kwReadCWBuffer: [UInt8] = Array("KY;".utf8)
+    /// Parse a `KY;` answer: true = buffer full (`KY1;`), false = room (`KY0;`), nil = no answer.
+    static func kwParseCWBufferFull(_ buf: [UInt8]) -> Bool? {
+        let text = String(decoding: buf, as: UTF8.self)
+        var search = text[...]
+        while let r = search.range(of: "KY") {
+            let after = search[r.upperBound...]
+            if let d = after.first, d == "0" || d == "1", after.dropFirst().first == ";" { return d == "1" }
+            search = after
+        }
+        return nil
+    }
+    /// Kenwood KS: keyer speed, three WPM digits, clamped to `range`.
+    static func kwSetKeyerSpeed(wpm: Int, range: ClosedRange<Int> = 4...60) -> [UInt8] {
+        let w = min(range.upperBound, max(range.lowerBound, wpm))
+        return Array(String(format: "KS%03d;", w).utf8)
+    }
+
     // MARK: rigctld (Hamlib NET rigctl)
     //
     // Long-form, newline-terminated ASCII commands to a `rigctld` server. Hamlib

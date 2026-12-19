@@ -222,7 +222,7 @@ struct VoiceMemoControl: View {
         var stub = QSORecord.prefilled(satellite: sat, transponder: sat.flatMap { rig.transponder(for: $0) },
                                        myGrid: store.operatorGrid6, myCall: qso.config.myCall,
                                        defaultRst: qso.config.defaultRst)
-        if let sat, rig.config.tuning.linearCW, rig.transponder(for: sat)?.isLinear ?? false {
+        if let sat, rig.config.tuning.cwOnUplink(linear: rig.transponder(for: sat)?.isLinear ?? false, digital: false) {
             stub.mode = "CW"; stub.uplinkMode = nil; stub.downlinkMode = nil
             stub.rstSent = qso.config.rst(for: "CW"); stub.rstRcvd = stub.rstSent
         }

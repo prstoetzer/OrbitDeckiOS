@@ -350,9 +350,46 @@ extension RadioSpec {
     /// 1–5 (LSB/USB/CW/FM/AM) are the same in both forms.
     var kenwoodModeOM: Bool { id == "TS-990" || id == "TS-890" }
     var kenwoodModeMD: Bool { id != "TS-990" }
+    /// The radio's built-in keyer that sends text over CAT, or nil (`cwKeyerUnavailableReason`).
+    /// Icom CI-V `17` (send CW message) on the CI-V reference guides' models; Kenwood `KY`
+    /// on the TS-2000 and the TS-590S/SG/890S/990S. Older Icoms/Kenwoods, the Yaesu binary
+    /// protocols, the handhelds and rigctld have no text keyer here.
+    var cwKeyer: CWKeyerDialect? {
+        guard !rxOnly else { return nil }
+        switch family {
+        case .civ: return Self.civCWKeyerModels.contains(id) ? .civ : nil
+        case .kenwoodBase: return (id == "TS-2000" || isKenwoodHF) ? .kenwood : nil
+        default: return nil
+        }
+    }
+    static let civCWKeyerModels: Set<String> = ["IC-705", "IC-905", "IC-9700", "IC-9100", "IC-7100"]
+
+    /// Why this radio can't send CW text over CAT (nil when it can).
+    var cwKeyerUnavailableReason: String? {
+        if cwKeyer != nil { return nil }
+        if rxOnly { return "\(name) is a receiver." }
+        switch family {
+        case .civ: return "\(name) has no CI-V command for sending CW text (needs an IC-705, IC-905, IC-9700, IC-9100 or IC-7100)."
+        case .kenwoodBase: return "\(name) has no KY command for sending CW text (needs a TS-2000 or TS-590/890/990)."
+        case .rigctld: return "CW text sending over rigctld isn't supported."
+        default: return "\(name)'s CAT protocol has no command for sending CW text."
+        }
+    }
+
+    /// Kenwood `KS` keyer speed range (WPM): the TS-2000 takes 10–60, the HF rigs 4–60.
+    var kenwoodKeyerWPMRange: ClosedRange<Int> { id == "TS-2000" ? 10...60 : 4...60 }
+
     /// Kenwood `TN` numbering: the TS-590S/SG count from 00 = 67.0 Hz over a 42-tone
     /// list that includes 69.3 Hz; the TS-2000 counts from 01 over the 38 EIA tones.
     var kenwoodToneZeroBased: Bool { id == "TS-590" || id == "TS-590SG" }
+}
+
+/// How a radio's built-in keyer takes CW text over CAT.
+enum CWKeyerDialect: Sendable {
+    /// Icom CI-V `17` (≤ 30 characters per frame, `17 FF` stops), speed `14 0C`.
+    case civ
+    /// Kenwood `KY` (24 characters per command, `KY;` reports buffer full), speed `KS`.
+    case kenwood
 }
 
 // MARK: - Roles / transport
@@ -492,6 +529,14 @@ struct CATTuning: Codable, Sendable, Equatable {
     var linearDeadbandHz = 20        // SSB/CW write deadband (tight for FT4/CW tracking)
     var narrowFM = true              // command narrow FM (FM-N) on FM satellites (they're narrow-band)
     var linearCW = false             // operate linear transponders in CW (both legs) instead of SSB
+    /// CW on the uplink only: a linear transponder's uplink leg goes to CW while the
+    /// downlink stays in its sideband (USB/LSB), for sending CW and hearing it in SSB.
+    /// Off restores the uplink's sideband. Ignored while `linearCW` (both legs CW) is on.
+    var cwUplink = false
+    /// The CW pitch (Hz) the operator hears on an SSB downlink with `cwUplink`: the CW
+    /// carrier is offset this far through the transponder so the returned signal sits at
+    /// this tone instead of zero beat.
+    var cwPitchHz = 600
     var leadMs = 100                 // predictive-lead atop the auto interval-centering
     var calDownlinkHz = 0            // extra global downlink oscillator trim
     var calUplinkHz = 0              // extra global uplink oscillator trim
@@ -530,6 +575,24 @@ struct CATTuning: Codable, Sendable, Equatable {
     /// gpredict). Off = the older split method (`S 1 VFOB` + `I`/`X`). On for new configs;
     /// a saved config without the key decodes to off (see `init(from:)`).
     var rigctldVFOMode = true
+
+    /// The uplink leg's mode is CW on a linear transponder (both legs with `linearCW`, or
+    /// just the uplink with `cwUplink`). `digital` = a digital client holds the DATA
+    /// sub-mode on this transponder (FT4 keeps SSB).
+    func cwOnUplink(linear: Bool, digital: Bool) -> Bool {
+        linear && !digital && (linearCW || cwUplink)
+    }
+
+    /// The uplink offset (Hz, before Doppler) that puts a CW carrier sent with `cwUplink`
+    /// at `cwPitchHz` in the SSB downlink receiver: a USB receiver hears a carrier above
+    /// its dial, LSB below; an inverting transponder flips the uplink direction. 0 when
+    /// both legs are CW (the CW receiver supplies the pitch) or the downlink isn't SSB.
+    func cwUplinkOffsetHz(downlink: RigMode, invert: Bool) -> Int64 {
+        guard cwUplink, !linearCW, downlink == .usb || downlink == .lsb else { return 0 }
+        let pitch = Int64(max(0, min(2000, cwPitchHz)))
+        let towardTone: Int64 = downlink == .usb ? pitch : -pitch
+        return invert ? -towardTone : towardTone
+    }
 
     /// Whether the One True Rule read-back runs in the current tune mode.
     var followActive: Bool {
@@ -643,6 +706,7 @@ extension CATTuning {
         case xvtrDownlinkHz, xvtrUplinkHz, uplinkToneHz, passbandOffsetHz, followRadio, followLeg
         case followSettleMs, followUplinkResumeMs, rigctldUseSplit, splitUplinkDeadbandHz
         case satelliteToneHz, linearCW, tuneMode, followSelection, rigctldVFOMode
+        case cwUplink, cwPitchHz
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CK.self)
@@ -671,6 +735,8 @@ extension CATTuning {
         t.splitUplinkDeadbandHz = c.value(Int.self, .splitUplinkDeadbandHz, t.splitUplinkDeadbandHz)
         t.satelliteToneHz = c.value([String: Double].self, .satelliteToneHz, t.satelliteToneHz)
         t.linearCW = c.value(Bool.self, .linearCW, t.linearCW)
+        t.cwUplink = c.value(Bool.self, .cwUplink, t.cwUplink)
+        t.cwPitchHz = c.value(Int.self, .cwPitchHz, t.cwPitchHz)
         // A config saved before the tune mode existed keeps its follow-uplink choice.
         let legacyMode: CATTuneMode = (t.followRadio && t.followLeg == .uplink) ? .fullUplink : .full
         t.tuneMode = c.value(CATTuneMode.self, .tuneMode, legacyMode)
@@ -706,6 +772,8 @@ extension CATTuning {
         try c.encode(splitUplinkDeadbandHz, forKey: .splitUplinkDeadbandHz)
         try c.encode(satelliteToneHz, forKey: .satelliteToneHz)
         try c.encode(linearCW, forKey: .linearCW)
+        try c.encode(cwUplink, forKey: .cwUplink)
+        try c.encode(cwPitchHz, forKey: .cwPitchHz)
         try c.encode(tuneMode, forKey: .tuneMode)
         try c.encode(followSelection, forKey: .followSelection)
         try c.encode(rigctldVFOMode, forKey: .rigctldVFOMode)
@@ -807,6 +875,10 @@ enum CTCSS {
 /// Who has the transmitter keyed (or is keying it). One owner holds the lease at a time.
 enum PTTOwner: String, CaseIterable, Sendable {
     case ft4, tune, packet, voice, network
+    /// The radio's own CW keyer sending text over CAT (`CWKeyer`). It never sends a PTT
+    /// frame: the keyer keys the radio itself (break-in), so the lease is a claim only
+    /// (`PTTAuthority.claim`) that keeps FT4, packet and voice off the transmitter.
+    case cw
 
     var label: String {
         switch self {
@@ -815,6 +887,7 @@ enum PTTOwner: String, CaseIterable, Sendable {
         case .packet: "packet"
         case .voice: "remote voice"
         case .network: "a network (rigctld) client"
+        case .cw: "the CW keyer"
         }
     }
 
@@ -827,6 +900,9 @@ enum PTTOwner: String, CaseIterable, Sendable {
         case .tune: 20
         case .packet: 65
         case .voice, .network: 190
+        // A long macro at slow speed or a live-keyboard session (the lease is renewed
+        // between messages, so this caps one continuous run of sending).
+        case .cw: 180
         }
     }
 
@@ -882,6 +958,8 @@ final class PTTAuthority {
         let lease: PTTLease
         var keyed: Bool
         let maxKey: TimeInterval
+        /// False for a claim (`claim`): no PTT frame was sent, so its own release sends none.
+        var keysRadio = true
     }
     private enum Op {
         case key(generation: Int, CheckedContinuation<PTTLease?, Never>)
@@ -945,6 +1023,26 @@ final class PTTAuthority {
         return confirmed(granted)
     }
 
+    /// Take the transmitter without keying it: for an owner whose radio keys itself (the
+    /// CW keyer over CAT, with break-in). Granted at once when nobody holds it (nil
+    /// otherwise). It counts as keyed (other owners are refused, the max-key timer runs, a
+    /// forced release tells the owner), but releasing it sends no unkey frame of its own
+    /// unless an earlier key frame is still unanswered.
+    func claim(_ owner: PTTOwner, maxKeySeconds: TimeInterval? = nil) -> PTTLease? {
+        if let held = grant {
+            port.log("PTT: \(owner.label) refused — the transmitter is in use by \(held.lease.owner.label)")
+            return nil
+        }
+        generation += 1
+        let lease = PTTLease(owner: owner, generation: generation)
+        let g = Grant(lease: lease, keyed: true,
+                      maxKey: min(maxKeySeconds ?? owner.maxKeySeconds, Self.globalMaxKeySeconds), keysRadio: false)
+        grant = g
+        armMaxKeyTimer(g)
+        port.log("PTT: \(owner.label) claimed the transmitter (no PTT frame)")
+        return lease
+    }
+
     /// `lease` if it's still the current grant, else nil. Owners pass every lease they get
     /// through this (after any await) before storing it or starting audio.
     func confirmed(_ lease: PTTLease?) -> PTTLease? { holds(lease) ? lease : nil }
@@ -954,9 +1052,11 @@ final class PTTAuthority {
     /// someone else's key. Returns the unkey's operation id (see `waitFor`).
     @discardableResult
     func release(_ lease: PTTLease?) -> Int? {
-        guard let lease, grant?.lease == lease else { return nil }
+        guard let lease, let held = grant, held.lease == lease else { return nil }
         grant = nil
         port.log("PTT: \(lease.owner.label) released")
+        // A claim keyed nothing: only chase an earlier key frame that's still unanswered.
+        if !held.keysRadio, !keyFrameOut { return nil }
         return enqueue(.unkey)
     }
 

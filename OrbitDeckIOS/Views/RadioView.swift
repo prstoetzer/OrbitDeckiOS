@@ -19,6 +19,8 @@ struct RadioView: View {
     }
 
     @EnvironmentObject private var store: OrbitStore
+    @EnvironmentObject private var rig: RigController
+    @EnvironmentObject private var cw: CWDecoder
     @State private var selectedTransponderID: String?
     @State private var passes: [PredictedPass] = []
     @State private var selectedPassID: Date?
@@ -93,6 +95,11 @@ struct RadioView: View {
                                 }
                             }
                             .pickerStyle(.segmented)
+                        }
+
+                        // Operating CW from the Radio screen while the radio is connected.
+                        if cw.settings.keyerEnabled, rig.connected {
+                            SectionCard("CW keyer") { CWKeyerPanel(satellite: satellite) }
                         }
 
                         if let tx = selectedTransponder(satellite) {
