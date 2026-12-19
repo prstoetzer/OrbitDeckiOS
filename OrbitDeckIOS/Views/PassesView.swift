@@ -294,17 +294,36 @@ struct PassesView: View {
     @State private var alarmMessage: String?
     @State private var detailPass: PredictedPass?
     @State private var minEl = 5
+    // Optional Moon rise/set rows (off by default). Kept apart from `passes`: Moon
+    // windows are their own type, so they never reach alarms, hams.at, the Live
+    // Activity, the watch or the quality score.
+    @AppStorage("passes.showMoon") private var showMoon = false
+    @State private var moonWindows: [MoonWindow] = []
+    @State private var moonGuard = StaleResultGuard<MoonRequest>()
+    @State private var detailMoon: MoonWindow?
 
     private let minElevationPresets = [0, 5, 10, 20, 30]
     private static let maxPasses = 20
+    private static let searchDays = 10.0
 
     var body: some View {
         VStack(spacing: 0) {
             SelectedSatelliteHeader()
             minElevationBar
+            Toggle(isOn: $showMoon) {
+                Label("Show Moon rise and set", systemImage: "moon.fill")
+            }
+            .font(.subheadline)
+            .padding(.horizontal)
+            .padding(.bottom, 6)
             content
         }
         .task(id: taskKey) { await load() }
+        .task(id: moonRequest) { await loadMoon() }
+        .sheet(item: $detailMoon) { window in
+            MoonWindowDetailSheet(window: window, upcoming: moonWindows,
+                                  observer: store.preferences.observer)
+        }
         .alert("Pass alarm", isPresented: Binding(
             get: { alarmMessage != nil },
             set: { if !$0 { alarmMessage = nil } }
@@ -353,11 +372,11 @@ struct PassesView: View {
             Spacer()
             ProgressView("Computing passes…")
             Spacer()
-        } else if let errorMessage, passes.isEmpty {
+        } else if let errorMessage, passes.isEmpty, visibleMoonWindows.isEmpty {
             Spacer()
             ContentUnavailableView("Pass prediction failed", systemImage: "exclamationmark.triangle", description: Text(errorMessage))
             Spacer()
-        } else if passes.isEmpty {
+        } else if passes.isEmpty, visibleMoonWindows.isEmpty {
             Spacer()
             ContentUnavailableView(
                 "No qualifying passes",
@@ -366,10 +385,14 @@ struct PassesView: View {
             )
             Spacer()
         } else {
+            let best = bestPassIndex
             List {
                 Section(listHeader) {
-                    ForEach(Array(passes.enumerated()), id: \.element.id) { index, pass in
-                        passRow(pass, isBest: index == bestPassIndex)
+                    ForEach(listRows(bestIndex: best)) { row in
+                        switch row {
+                        case .satellite(let pass, let isBest): passRow(pass, isBest: isBest)
+                        case .moon(let window): moonRow(window)
+                        }
                     }
                 }
             }
@@ -469,7 +492,106 @@ struct PassesView: View {
         }
     }
 
+    /// A Moon window, laid out like a pass row but with no score, alarm or swipe
+    /// action: those are satellite-only.
+    private func moonRow(_ window: MoonWindow) -> some View {
+        let upNow = window.isUp(at: Date())
+        return HStack(spacing: 8) {
+            Button {
+                detailMoon = window
+            } label: {
+                HStack(spacing: 12) {
+                    VStack(spacing: 1) {
+                        Image(systemName: "moon.fill")
+                            .font(.caption)
+                            .foregroundStyle(.cyan)
+                        Text(ODFormat.angle(window.maxElevation, decimals: 0))
+                            .font(.headline.monospacedDigit())
+                        Text("MOON")
+                            .font(.system(size: 8).weight(.semibold))
+                            .foregroundStyle(ODTheme.muted)
+                    }
+                    .frame(width: 56)
+                    .padding(.vertical, 6)
+                    .background(Color.cyan.opacity(0.14))
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text("Moonrise \(listClock(window.rise))")
+                                .font(.subheadline.weight(.semibold).monospacedDigit())
+                                .lineLimit(1).minimumScaleFactor(0.8)
+                                .layoutPriority(1)
+                            Spacer(minLength: 4)
+                            Text(upNow ? "up now" : relativeAOS(window.rise))
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(upNow ? ODTheme.good : ODTheme.muted)
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                        Text("Peak \(ODFormat.angle(window.maxElevation, decimals: 0)) at \(ODFormat.primaryClock(window.peak)) · sets \(listClock(window.set))")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(ODTheme.muted)
+                            .lineLimit(1).minimumScaleFactor(0.7)
+                        HStack(spacing: 14) {
+                            Label(Self.hoursMinutes(window.duration), systemImage: "clock")
+                                .lineLimit(1).fixedSize()
+                            Label("\(ODFormat.compass(window.riseAzimuth))→\(ODFormat.compass(window.setAzimuth))", systemImage: "arrow.left.and.right")
+                                .lineLimit(1).fixedSize()
+                            Spacer(minLength: 0)
+                        }
+                        .labelStyle(.titleAndIcon)
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(ODTheme.muted)
+                    }
+                }
+                .padding(.vertical, 4)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(.primary)
+            .accessibilityElement(children: .combine)
+            .accessibilityHint("Shows Moon details")
+
+            // Same width as the alarm button so the columns line up; no reminder for the Moon.
+            Color.clear.frame(width: 30, height: 30).accessibilityHidden(true)
+        }
+    }
+
     // MARK: - Derived values
+
+    /// The span the list covers: through the last listed pass when the list is
+    /// capped, otherwise the whole search horizon.
+    private var listCutoff: Date {
+        if passes.count >= Self.maxPasses, let last = passes.last { return last.aos }
+        return Date().addingTimeInterval(Self.searchDays * 86400)
+    }
+
+    /// Moon windows that haven't set yet and rise within the listed span.
+    private var visibleMoonWindows: [MoonWindow] {
+        guard showMoon else { return [] }
+        let now = Date(), cutoff = listCutoff
+        return moonWindows.filter { $0.set > now && $0.rise <= cutoff }
+    }
+
+    private func listRows(bestIndex: Int?) -> [PassListRow] {
+        var rows = passes.enumerated().map { PassListRow.satellite($0.element, isBest: $0.offset == bestIndex) }
+        rows += visibleMoonWindows.map { PassListRow.moon($0) }
+        return rows.sorted { $0.sortDate < $1.sortDate }
+    }
+
+    private var moonRequest: MoonRequest? {
+        guard showMoon else { return nil }
+        let o = store.preferences.observer
+        return MoonRequest(latitude: o.latitude, longitude: o.longitude,
+                           altitudeMeters: o.altitudeMeters, minElevation: Double(minEl))
+    }
+
+    /// "5h 12m": Moon windows run for hours, so seconds would be noise.
+    static func hoursMinutes(_ seconds: TimeInterval) -> String {
+        let m = max(0, Int((seconds / 60).rounded()))
+        return m >= 60 ? "\(m / 60)h \(String(format: "%02d", m % 60))m" : "\(m)m"
+    }
 
     private var bestPassIndex: Int? {
         guard !passes.isEmpty else { return nil }
@@ -513,7 +635,9 @@ struct PassesView: View {
     /// The list is capped at `maxPasses`, which for a low-orbit bird runs out well
     /// before the 10-day search horizon, so say what span is actually covered.
     private var listHeader: String {
-        guard let last = passes.last else { return "" }
+        guard let last = passes.last else {
+            return visibleMoonWindows.isEmpty ? "" : "Moon · next 10 days"
+        }
         if passes.count >= Self.maxPasses {
             return "Next \(passes.count) passes · through \(listDay(last.aos))"
         }
@@ -561,6 +685,136 @@ struct PassesView: View {
             }.value
         } catch {
             errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Moon windows for the current observer and mask, computed off the main actor.
+    /// `.task(id:)` cancels a superseded run (and `detachedCancellable` forwards
+    /// that to the worker); the guard drops any result whose inputs changed anyway.
+    @MainActor
+    private func loadMoon() async {
+        guard let request = moonRequest else {
+            moonGuard.invalidate()
+            moonWindows = []
+            return
+        }
+        let token = moonGuard.begin(request)
+        let site = ObserverSite(name: "", latitude: request.latitude, longitude: request.longitude,
+                                altitudeMeters: request.altitudeMeters)
+        let start = Date()
+        let horizon = Self.searchDays * 86400
+        let windows = await detachedCancellable {
+            MoonWindowFinder.windows(site: site, minElevation: request.minElevation,
+                                     from: start, horizon: horizon)
+        }
+        guard !Task.isCancelled, let current = moonRequest,
+              moonGuard.accepts(token, current: current) else { return }
+        moonWindows = windows
+    }
+}
+
+/// Inputs of a Moon rise/set computation (the stale-result key).
+private struct MoonRequest: Equatable, Sendable {
+    let latitude: Double
+    let longitude: Double
+    let altitudeMeters: Double
+    let minElevation: Double
+}
+
+/// A row of the passes list: a satellite pass or a Moon window, kept distinct so
+/// satellite-only actions can't be offered for the Moon.
+private enum PassListRow: Identifiable {
+    case satellite(PredictedPass, isBest: Bool)
+    case moon(MoonWindow)
+
+    var id: String {
+        switch self {
+        case .satellite(let pass, _): "sat-\(pass.id.timeIntervalSince1970)"
+        case .moon(let window): "moon-\(window.rise.timeIntervalSince1970)"
+        }
+    }
+
+    var sortDate: Date {
+        switch self {
+        case .satellite(let pass, _): pass.aos
+        case .moon(let window): window.rise
+        }
+    }
+}
+
+/// The Moon now and the tapped rise/set window, with its sky track.
+private struct MoonWindowDetailSheet: View {
+    let window: MoonWindow
+    let upcoming: [MoonWindow]
+    let observer: ObserverSite
+    @Environment(\.dismiss) private var dismiss
+    @State private var path: [SkyPoint] = []
+
+    /// The first window after this one, for "next rise/set".
+    private var following: MoonWindow? {
+        upcoming.filter { $0.rise > window.rise }.min { $0.rise < $1.rise }
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 14) {
+                    TimelineView(.periodic(from: .now, by: 5)) { context in
+                        let look = FeatureEngine.moonTopocentricLook(site: observer, at: context.date)
+                        let sky = FeatureEngine.sunMoon(site: observer, at: context.date)
+                        VStack(spacing: 14) {
+                            PolarSkyPlot(points: path,
+                                         currentPoint: look.el >= 0
+                                            ? SkyPoint(id: context.date, date: context.date, azimuth: look.az, elevation: look.el)
+                                            : nil,
+                                         minimumElevation: window.minElevation)
+                                .frame(maxHeight: 460)
+                                .padding()
+                                .accessibilityLabel("Moon sky track")
+
+                            SectionCard("Moon now") {
+                                MetricRow("Azimuth", "\(ODFormat.compass(look.az)) \(ODFormat.angle(look.az, decimals: 0))")
+                                MetricRow("Elevation", String(format: "%+.1f°", look.el))
+                                MetricRow("Phase", "\(sky.moonPhaseName) · \(Int((sky.moonIllumination * 100).rounded()))% lit")
+                                MetricRow("Distance", ODFormat.distance(sky.moonDistanceKm))
+                            }
+                            .padding(.horizontal)
+                        }
+                    }
+
+                    SectionCard("Moon window") {
+                        PassTimeRow(window.inProgressAtSearchStart ? "Rose" : "Rise", window.rise, valueColor: ODTheme.good)
+                        PassTimeRow("Peak", window.peak)
+                        PassTimeRow("Set", window.set, valueColor: ODTheme.warning)
+                        MetricRow("Above \(ODFormat.angle(window.minElevation, decimals: 0))", PassesView.hoursMinutes(window.duration))
+                        MetricRow("Maximum elevation", ODFormat.angle(window.maxElevation))
+                        MetricRow("Rise azimuth", "\(ODFormat.compass(window.riseAzimuth)) \(ODFormat.angle(window.riseAzimuth, decimals: 0))")
+                        MetricRow("Set azimuth", "\(ODFormat.compass(window.setAzimuth)) \(ODFormat.angle(window.setAzimuth, decimals: 0))")
+                        if let following {
+                            PassTimeRow("Next rise", following.rise)
+                            PassTimeRow("Next set", following.set)
+                        }
+                    }
+                    .padding(.horizontal)
+                }
+                .padding(.bottom, 24)
+            }
+            .navigationTitle("Moon")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+            .task {
+                let window = window, observer = observer
+                path = await detachedCancellable {
+                    stride(from: window.rise.timeIntervalSinceReferenceDate,
+                           through: window.set.timeIntervalSinceReferenceDate, by: 300).map { t in
+                        let date = Date(timeIntervalSinceReferenceDate: t)
+                        let look = FeatureEngine.moonTopocentricLook(site: observer, at: date)
+                        return SkyPoint(id: date, date: date, azimuth: look.az, elevation: look.el)
+                    }
+                }
+            }
         }
     }
 }

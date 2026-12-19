@@ -393,17 +393,7 @@ final class RotatorController: ObservableObject {
             let s = FeatureEngine.sunMoon(site: site, at: date)
             return (s.sunAzimuth, s.sunElevation)
         }
-        let jd = date.julianDate
-        let moon = FeatureEngine.moonSolution(jd)
-        let d2r = Double.pi / 180
-        let lst = FeatureEngine.gmstRadians(jd) + site.longitude * d2r
-        let r = FeatureEngine.earthRadiusKm + site.altitudeMeters / 1000
-        let cosLat = cos(site.latitude * d2r)
-        let v = Vector(moon.vector.x * moon.distanceKm - r * cosLat * cos(lst),
-                       moon.vector.y * moon.distanceKm - r * cosLat * sin(lst),
-                       moon.vector.z * moon.distanceKm - r * sin(site.latitude * d2r))
-        let look = FeatureEngine.vectorToAltAz(v, site: site, julianDay: jd)
-        return (look.azimuth, look.elevation)
+        return FeatureEngine.moonTopocentricLook(site: site, at: date)
     }
 
     // MARK: Engaged-satellite lock
