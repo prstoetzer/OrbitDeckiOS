@@ -7,6 +7,15 @@ struct RadioView: View {
         case playbook = "Playbook"   // "Doppler playbook" truncated in the segment
         case passband = "Passband plan"
         var id: String { rawValue }
+        /// Short segment title, so the three segments don't truncate on a phone;
+        /// the full raw value is kept as the VoiceOver label.
+        var title: String {
+            switch self {
+            case .link: "Link"
+            case .playbook: "Playbook"
+            case .passband: "Passband"
+            }
+        }
     }
 
     @EnvironmentObject private var store: OrbitStore
@@ -50,24 +59,38 @@ struct RadioView: View {
                             }
                             if let error { Text(error).foregroundStyle(ODTheme.warning) }
 
-                            Picker("Transponder", selection: $selectedTransponderID) {
-                                if satellite.transponders.isEmpty {
-                                    Text("No transponder loaded").tag(String?.none)
-                                }
-                                ForEach(satellite.transponders) { tx in
-                                    Text(transponderLabel(tx)).tag(String?.some(tx.id))
+                            AdaptiveMenuRow("Transponder") {
+                                SingleLineMenuPicker(
+                                    title: "Transponder", selection: $selectedTransponderID,
+                                    current: satellite.transponders.first { $0.id == selectedTransponderID }
+                                        .map(transponderLabel) ?? "No transponder loaded"
+                                ) {
+                                    if satellite.transponders.isEmpty {
+                                        Text("No transponder loaded").tag(String?.none)
+                                    }
+                                    ForEach(satellite.transponders) { tx in
+                                        Text(transponderLabel(tx)).tag(String?.some(tx.id))
+                                    }
                                 }
                             }
 
-                            Picker("Plan for pass", selection: $selectedPassID) {
-                                if passes.isEmpty { Text("No upcoming pass").tag(Date?.none) }
-                                ForEach(passes) { pass in
-                                    Text(passLabel(pass)).tag(Date?.some(pass.id))
+                            AdaptiveMenuRow("Plan for pass") {
+                                SingleLineMenuPicker(
+                                    title: "Plan for pass", selection: $selectedPassID,
+                                    current: passes.first { $0.id == selectedPassID }
+                                        .map(passLabel) ?? "No upcoming pass"
+                                ) {
+                                    if passes.isEmpty { Text("No upcoming pass").tag(Date?.none) }
+                                    ForEach(passes) { pass in
+                                        Text(passLabel(pass)).tag(Date?.some(pass.id))
+                                    }
                                 }
                             }
 
                             Picker("View", selection: $tab) {
-                                ForEach(RadioTab.allCases) { item in Text(item.rawValue).tag(item) }
+                                ForEach(RadioTab.allCases) { item in
+                                    Text(item.title).accessibilityLabel(item.rawValue).tag(item)
+                                }
                             }
                             .pickerStyle(.segmented)
                         }
@@ -408,7 +431,7 @@ struct RadioView: View {
     }
 
     private func passLabel(_ pass: PredictedPass) -> String {
-        "\(ODFormat.utcShort.string(from: pass.aos)) · max \(String(format: "%.0f°", pass.maxElevation)) · \(String(format: "%.0f min", pass.duration/60))"
+        "\(ODFormat.shortMinute.string(from: pass.aos)) · max \(String(format: "%.0f°", pass.maxElevation)) · \(String(format: "%.0f min", pass.duration/60))"
     }
 
     @MainActor

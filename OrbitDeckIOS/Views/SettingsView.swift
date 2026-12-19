@@ -79,12 +79,15 @@ struct SettingsView: View {
             }
 
             Section {
-                Picker("Location source", selection: Binding(
-                    get: { store.locationMode },
-                    set: { store.setLocationMode($0) }
-                )) {
-                    Text("Fixed site").tag(LocationMode.fixed)
-                    Text("Always use current location").tag(LocationMode.currentLocation)
+                AdaptiveMenuRow("Location source") {
+                    Picker("Location source", selection: Binding(
+                        get: { store.locationMode },
+                        set: { store.setLocationMode($0) }
+                    )) {
+                        Text("Fixed site").tag(LocationMode.fixed)
+                        Text("Always use current location").tag(LocationMode.currentLocation)
+                    }
+                    .pickerStyle(.menu).labelsHidden()
                 }
 
                 let following = store.locationMode == .currentLocation
@@ -394,28 +397,34 @@ struct SettingsView: View {
             }
 
             Section("GP element source") {
-                Picker("Source", selection: Binding(
-                    get: { store.preferences.sourceKind },
-                    set: { store.preferences.sourceKind = $0 }
-                )) {
-                    ForEach(GPSourceKind.allCases) { source in
-                        Text(source.label).tag(source)
+                AdaptiveMenuRow("Source") {
+                    Picker("Source", selection: Binding(
+                        get: { store.preferences.sourceKind },
+                        set: { store.preferences.sourceKind = $0 }
+                    )) {
+                        ForEach(GPSourceKind.allCases) { source in
+                            Text(source.label).tag(source)
+                        }
                     }
+                    .pickerStyle(.menu).labelsHidden()
                 }
 
                 switch store.preferences.sourceKind {
                 case .amsat:
-                    Text("Uses the AMSAT daily bulletin GP JSON feed.")
+                    Text("Uses the AMSAT daily bulletin GP JSON feed from orbdata.amsat.org, updated twice a day.")
                         .font(.caption).foregroundStyle(ODTheme.muted)
                     sourceURLField(\.amsatURLOverride)
                 case .celestrak:
-                    Picker("Group", selection: Binding(
-                        get: { store.preferences.celestrakGroup },
-                        set: { store.preferences.celestrakGroup = $0 }
-                    )) {
-                        ForEach(GPService.celestrakGroups) { group in
-                            Text(group.name).tag(group.id)
+                    AdaptiveMenuRow("Group") {
+                        Picker("Group", selection: Binding(
+                            get: { store.preferences.celestrakGroup },
+                            set: { store.preferences.celestrakGroup = $0 }
+                        )) {
+                            ForEach(GPService.celestrakGroups) { group in
+                                Text(group.name).tag(group.id)
+                            }
                         }
+                        .pickerStyle(.menu).labelsHidden()
                     }
                     .disabled(!(store.preferences.celestrakURLOverride ?? "").isEmpty)
                     sourceURLField(\.celestrakURLOverride)
@@ -1068,9 +1077,7 @@ struct AutoSwitchView: View {
                         Text("Switch-in elevation: \(ODFormat.angle(auto.settings.minElevation, decimals: 0))")
                     }
                 }
-                HStack {
-                    Text("Higher priority rises")
-                    Spacer(minLength: 12)
+                AdaptiveMenuRow("Higher priority rises") {
                     Picker("Higher priority rises", selection: $auto.settings.preemption) {
                         Text("Switch immediately").tag(AutoSwitchSettings.Preemption.atRise)
                         Text("Finish current pass").tag(AutoSwitchSettings.Preemption.afterPass)

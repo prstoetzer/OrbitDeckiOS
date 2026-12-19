@@ -466,7 +466,7 @@ struct GraphCalcView: View {
                 .buttonStyle(.bordered).font(.caption)
                 HStack {
                     Picker("View", selection: $showTable) { Text("Plot").tag(false); Text("Table").tag(true) }
-                        .pickerStyle(.segmented).frame(width: 150)
+                        .pickerStyle(.segmented).fixedSize()
                     Spacer()
                     ShareLink(item: csvText()) { Label("CSV", systemImage: "square.and.arrow.up") }
                         .buttonStyle(.bordered).font(.caption)
@@ -2021,6 +2021,7 @@ struct FactoryResetSection: View {
         // back, and the Live Activity loop would restart the activity.
         qsoLog.prepareForFactoryReset(keepLog: options.keepLogAndMedia)
         liveActivity.stopForFactoryReset()
+        WatchSyncService.shared.stopForFactoryReset()
         FactoryResetService.run(options)
         // Put the live store back to defaults (in memory only — saving is blocked by
         // `didReset`) so nothing shows or writes the old settings before the relaunch.

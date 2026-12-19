@@ -2,6 +2,18 @@ import SwiftUI
 import Charts
 import Network
 
+private extension DXDopplerMode {
+    /// Segment title short enough that "True rule / Fixed DL / Fixed UL" fits a
+    /// phone; `label` stays the full wording (used as the VoiceOver label).
+    var shortLabel: String {
+        switch self {
+        case .trueRule: "True rule"
+        case .fixedDownlink: "Fixed DL"
+        case .fixedUplink: "Fixed UL"
+        }
+    }
+}
+
 // MARK: - Shared celestial plot
 
 private struct CelestialPolarPlot: View {
@@ -319,7 +331,7 @@ private struct DXDopplerSheet: View {
                                 .equatable()
                         }
                         Picker("Mode", selection: $mode) {
-                            ForEach(DXDopplerMode.allCases) { Text($0.label).tag($0) }
+                            ForEach(DXDopplerMode.allCases) { Text($0.shortLabel).accessibilityLabel($0.label).tag($0) }
                         }
                         .pickerStyle(.segmented)
                         if mode != .trueRule {
@@ -789,10 +801,10 @@ struct WorkableView: View {
                             Picker("Pass", selection: Binding(get: { selectedPass?.id ?? passes[0].id }, set: { selectedPassID = $0 })) {
                                 ForEach(passes) { pass in
                                     // Short date: the full stamp crowds the "Pass" label on a phone.
-                                    Text("\(ODFormat.utcShort.string(from: pass.aos)) · \(Int(pass.maxElevation.rounded()))°").tag(pass.id)
+                                    Text("\(ODFormat.shortMinute.string(from: pass.aos)) · \(Int(pass.maxElevation.rounded()))°").tag(pass.id)
                                 }
                             }
-                            .pickerStyle(.menu).labelsHidden().lineLimit(1)
+                            .pickerStyle(.menu).labelsHidden().lineLimit(1).truncationMode(.middle)
                         }
                     }
                 }
@@ -1209,9 +1221,13 @@ struct PlanningView: View {
             }
         case .satSat:
             Section("Satellite-to-satellite line of sight") {
-                Picker("Second satellite", selection: $secondaryNorad) {
-                    Text("Select…").tag(UInt?.none)
-                    ForEach(store.satellites.prefix(2000)) { sat in Text(verbatim: "\(sat.name) · \(sat.id)").tag(UInt?.some(sat.id)) }
+                AdaptiveMenuRow("Second satellite") {
+                    Picker("Second satellite", selection: $secondaryNorad) {
+                        Text("Select…").tag(UInt?.none)
+                        ForEach(store.satellites.prefix(2000)) { sat in Text(verbatim: "\(sat.name) · \(sat.id)").tag(UInt?.some(sat.id)) }
+                    }
+                    .pickerStyle(.menu).labelsHidden()
+                    .lineLimit(1).truncationMode(.middle)
                 }
                 Picker("Horizon", selection: $losHours) { Text("6 h").tag(6.0); Text("12 h").tag(12.0); Text("24 h").tag(24.0); Text("48 h").tag(48.0) }
                 Button("Find clear-Earth windows") { computeSatSat() }.disabled(isLoading || store.selectedSatellite == nil || secondary == nil)
@@ -1418,13 +1434,17 @@ struct ConjunctionView: View {
             SelectedSatelliteHeader()
             Form {
                 Section("Pair screening") {
-                    Picker("Second satellite", selection: $secondaryNorad) {
-                        Text("Select…").tag(UInt?.none)
-                        ForEach(store.satellites) { satellite in
-                            if satellite.id != store.selectedSatellite?.id {
-                                Text(verbatim: "\(satellite.name) · \(satellite.id)").tag(UInt?.some(satellite.id))
+                    AdaptiveMenuRow("Second satellite") {
+                        Picker("Second satellite", selection: $secondaryNorad) {
+                            Text("Select…").tag(UInt?.none)
+                            ForEach(store.satellites) { satellite in
+                                if satellite.id != store.selectedSatellite?.id {
+                                    Text(verbatim: "\(satellite.name) · \(satellite.id)").tag(UInt?.some(satellite.id))
+                                }
                             }
                         }
+                        .pickerStyle(.menu).labelsHidden()
+                        .lineLimit(1).truncationMode(.middle)
                     }
                     Picker("Horizon", selection: $horizonHours) {
                         Text("6 h").tag(6.0); Text("12 h").tag(12.0); Text("24 h").tag(24.0)
@@ -1765,24 +1785,49 @@ struct SkyGlanceView: View {
         store.satellites.filter { store.preferences.favorites.contains($0.id) }
     }
 
+    private var timelineWindowPicker: some View {
+        Picker("Window", selection: $hours) {
+            Text("6 h").tag(6.0)
+            Text("12 h").tag(12.0)
+            Text("24 h").tag(24.0)
+        }
+        .pickerStyle(.segmented)
+    }
+
+    private var timelineMinElevationPicker: some View {
+        Picker("Minimum elevation", selection: $minimumElevation) {
+            Text("0°").tag(0.0)
+            Text("5°").tag(5.0)
+            Text("10°").tag(10.0)
+            Text("20°").tag(20.0)
+        }
+        .pickerStyle(.menu)
+    }
+
+    private var timelineRefreshButton: some View {
+        Button("Refresh") { compute() }
+            .buttonStyle(.borderedProminent)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Picker("Window", selection: $hours) {
-                    Text("6 h").tag(6.0)
-                    Text("12 h").tag(12.0)
-                    Text("24 h").tag(24.0)
+            // One row when everything fits at natural width; otherwise the window
+            // segments get their own row, with the elevation menu and Refresh below.
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    timelineWindowPicker.fixedSize()
+                    Spacer(minLength: 8)
+                    timelineMinElevationPicker.fixedSize()
+                    timelineRefreshButton.fixedSize()
                 }
-                .pickerStyle(.segmented)
-                Picker("Minimum elevation", selection: $minimumElevation) {
-                    Text("0°").tag(0.0)
-                    Text("5°").tag(5.0)
-                    Text("10°").tag(10.0)
-                    Text("20°").tag(20.0)
+                VStack(spacing: 8) {
+                    timelineWindowPicker
+                    HStack {
+                        timelineMinElevationPicker
+                        Spacer(minLength: 8)
+                        timelineRefreshButton
+                    }
                 }
-                .pickerStyle(.menu)
-                Button("Refresh") { compute() }
-                    .buttonStyle(.borderedProminent)
             }
             .padding()
             .onAppear { if !seededMinEl { minimumElevation = store.preferences.minElevation; seededMinEl = true } }
@@ -3923,14 +3968,17 @@ struct PostActivationView: View {
                 }
 
                 Section("Activation") {
-                    Picker("Satellite", selection: $selectedNorad) {
-                        Text("Select…").tag(UInt?.none)
-                        ForEach(sortedSatellites) { sat in
-                            // verbatim so the NORAD number isn't localized with a thousands comma.
-                            Text(verbatim: "\(sat.name) · \(sat.id)").tag(UInt?.some(sat.id))
+                    AdaptiveMenuRow("Satellite") {
+                        Picker("Satellite", selection: $selectedNorad) {
+                            Text("Select…").tag(UInt?.none)
+                            ForEach(sortedSatellites) { sat in
+                                // verbatim so the NORAD number isn't localized with a thousands comma.
+                                Text(verbatim: "\(sat.name) · \(sat.id)").tag(UInt?.some(sat.id))
+                            }
                         }
+                        .pickerStyle(.menu).labelsHidden()
+                        .lineLimit(1).truncationMode(.middle)
                     }
-                    .pickerStyle(.menu)
                     HStack {
                         Text("Callsign")
                         TextField("Callsign", text: $callsign)
@@ -4198,10 +4246,12 @@ private struct ActivationOperatingDetailView: View {
                         } else {
                             Picker("Window", selection: $windowIndex) {
                                 ForEach(Array(windows.enumerated()), id: \.offset) { index, window in
-                                    Text("\(ODFormat.utcShort.string(from: window.start)) · \(ODFormat.duration(window.duration))").tag(index)
+                                    Text("\(ODFormat.shortMinute.string(from: window.start)) · \(ODFormat.duration(window.duration))").tag(index)
                                 }
                             }
                             .pickerStyle(.menu)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                             if let window = selectedWindow {
                                 HStack {
                                     VStack(alignment: .leading) {
@@ -4238,15 +4288,21 @@ private struct ActivationOperatingDetailView: View {
                             Text("No transponder data is loaded for this satellite. The mutual-window geometry above is still valid.")
                                 .foregroundStyle(ODTheme.warning)
                         } else {
-                            Picker("Transponder", selection: $transponderIndex) {
-                                ForEach(Array(transponders.enumerated()), id: \.offset) { index, tp in
-                                    Text(tp.description.isEmpty ? tp.kind : tp.description).tag(index)
+                            AdaptiveMenuRow {
+                                Text("Transponder").foregroundStyle(ODTheme.muted)
+                            } control: {
+                                Picker("Transponder", selection: $transponderIndex) {
+                                    ForEach(Array(transponders.enumerated()), id: \.offset) { index, tp in
+                                        Text(tp.description.isEmpty ? tp.kind : tp.description).tag(index)
+                                    }
                                 }
+                                .pickerStyle(.menu).labelsHidden()
+                                .lineLimit(1)
+                                .truncationMode(.middle)
                             }
-                            .pickerStyle(.menu)
 
                             Picker("Rule", selection: $mode) {
-                                ForEach(DXDopplerMode.allCases) { Text($0.label).tag($0) }
+                                ForEach(DXDopplerMode.allCases) { Text($0.shortLabel).accessibilityLabel($0.label).tag($0) }
                             }.pickerStyle(.segmented)
 
                             Picker("Anchor", selection: $anchor) {
@@ -5813,7 +5869,7 @@ struct NearbyDXView: View {
     var body: some View {
         VStack(spacing: 0) {
             Picker("Feed", selection: $tab) {
-                Text("APRS").tag(0); Text("DX Cluster").tag(1); Text("ADS-B").tag(2); Text("Telnet").tag(3)
+                Text("APRS").tag(0); Text("Cluster").accessibilityLabel("DX Cluster").tag(1); Text("ADS-B").tag(2); Text("Telnet").tag(3)
             }
             .pickerStyle(.segmented)
             .padding()

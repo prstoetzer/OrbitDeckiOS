@@ -522,15 +522,22 @@ struct HomeFT4Card: View {
                     legendDot(ODTheme.good, "CQ"); legendDot(ODTheme.accent, "you")
                     legendDot(.orange, "TX"); legendDot(.cyan, "self")
                 }
-                HStack(spacing: 8) {
-                    Picker("Show", selection: $decodeFilter) {
-                        Text("All").tag("all")
-                        Text("Me & my echoes").tag("me")
+                // Filter and swatches on one row when the segments fit at full width;
+                // otherwise the swatches drop to their own line instead of squeezing
+                // "Me & my echoes" into a truncated segment.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        decodeFilterPicker.fixedSize()
+                        legendSwatch(Self.newCallShade, "new")
+                        legendSwatch(Self.newGridShade, "grid")
                     }
-                    .pickerStyle(.segmented)
-                    .controlSize(.small)
-                    legendSwatch(Self.newCallShade, "new")
-                    legendSwatch(Self.newGridShade, "grid")
+                    VStack(alignment: .leading, spacing: 4) {
+                        decodeFilterPicker
+                        HStack(spacing: 8) {
+                            legendSwatch(Self.newCallShade, "new")
+                            legendSwatch(Self.newGridShade, "grid")
+                        }
+                    }
                 }
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
@@ -569,6 +576,15 @@ struct HomeFT4Card: View {
 
     static let newCallShade = Color.green.opacity(0.22)
     static let newGridShade = Color.purple.opacity(0.35)
+
+    private var decodeFilterPicker: some View {
+        Picker("Show", selection: $decodeFilter) {
+            Text("All").tag("all")
+            Text("Me & my echoes").tag("me")
+        }
+        .pickerStyle(.segmented)
+        .controlSize(.small)
+    }
 
     private func legendSwatch(_ c: Color, _ label: String) -> some View {
         HStack(spacing: 2) {
@@ -1088,31 +1104,31 @@ struct HomePacketCard: View {
             }
             .pickerStyle(.segmented)
             if packet.settings.transport == .builtInModem {
-                HStack {
+                AdaptiveMenuRow {
                     Text("Modem").font(.caption).foregroundStyle(ODTheme.muted)
+                } control: {
                     Picker("Modem", selection: profile.modem) {
                         ForEach(PacketModem.allCases) { m in
                             Text(m == .automatic ? "Auto (\(autoModemLabel))" : m.label).tag(m)
                         }
                     }
                     // `.font` doesn't shrink a menu picker; size the control to match the caption label.
-                    .pickerStyle(.menu).labelsHidden().controlSize(.small).fixedSize()
+                    .pickerStyle(.menu).labelsHidden().controlSize(.small)
                     .disabled(packet.isRunning)
-                    Spacer(minLength: 0)
                 }
                 if packet.modem(for: satellite) == .g3ruh9600 {
                     Text("9600 baud needs the radio's 9600 data port (flat, wide discriminator audio and direct modulator input), with the receiver on the wide FM filter. Speaker and mic audio are too filtered to decode or send it.")
                         .font(.caption2).foregroundStyle(ODTheme.warning)
                 }
             }
-            HStack {
+            AdaptiveMenuRow {
                 Text("Minimum elevation").font(.caption).foregroundStyle(ODTheme.muted)
+            } control: {
                 Picker("Minimum elevation", selection: profile.minElevationDeg) {
                     Text("Global (\(Int(packet.settings.minElevationDeg))°)").tag(Double?.none)
                     ForEach([0.0, 5, 10, 15, 20, 30], id: \.self) { Text("\(Int($0))°").tag(Double?.some($0)) }
                 }
-                .pickerStyle(.menu).labelsHidden().controlSize(.small).fixedSize()
-                Spacer(minLength: 0)
+                .pickerStyle(.menu).labelsHidden().controlSize(.small)
             }
             HStack {
                 Text("Path").font(.caption).foregroundStyle(ODTheme.muted)
@@ -1299,13 +1315,11 @@ struct HomePacketCard: View {
         VStack(alignment: .leading, spacing: 10) {
             // A menu rather than a segmented control: "Built-in modem · BLE KISS · KISS TCP"
             // truncated (and crowded the card edge) on a narrow phone.
-            HStack {
-                Text("Connection").lineLimit(1).minimumScaleFactor(0.8)
-                Spacer(minLength: 8)
+            AdaptiveMenuRow("Connection") {
                 Picker("Connection", selection: $packet.settings.transport) {
                     ForEach(PacketSettings.Transport.allCases) { Text($0.label).tag($0) }
                 }
-                .pickerStyle(.menu).labelsHidden().fixedSize()
+                .pickerStyle(.menu).labelsHidden()
             }
             .disabled(packet.isRunning)
 
@@ -1365,13 +1379,11 @@ struct HomePacketCard: View {
                     }
                 }
                 // Outside a Form a menu picker shows only its selection, so label it.
-                HStack {
-                    Text("Position precision")
-                    Spacer(minLength: 8)
+                AdaptiveMenuRow("Position precision") {
                     Picker("Position precision", selection: $packet.settings.positionPrecision) {
                         ForEach(PacketPositionPrecision.allCases) { Text($0.label).tag($0) }
                     }
-                    .pickerStyle(.menu).labelsHidden().fixedSize()
+                    .pickerStyle(.menu).labelsHidden()
                 }
                 // Full-width fields under their labels: the default text didn't fit beside them.
                 VStack(alignment: .leading, spacing: 3) {
@@ -1381,13 +1393,11 @@ struct HomePacketCard: View {
                 }
                 Stepper(packet.settings.beaconMinutes == 0 ? "Timed beacon: off" : "Timed beacon: every \(packet.settings.beaconMinutes) min",
                         value: $packet.settings.beaconMinutes, in: 0...30)
-                HStack {
-                    Text("Beacon sends")
-                    Spacer(minLength: 8)
+                AdaptiveMenuRow("Beacon sends") {
                     Picker("Beacon sends", selection: $packet.settings.beaconContent) {
                         ForEach(PacketBeaconContent.allCases) { Text($0.label).tag($0) }
                     }
-                    .pickerStyle(.menu).labelsHidden().fixedSize()
+                    .pickerStyle(.menu).labelsHidden()
                 }
                 if packet.settings.beaconContent != .position {
                     VStack(alignment: .leading, spacing: 3) {
@@ -1415,13 +1425,11 @@ struct HomePacketCard: View {
             PacketAlertsSetup()
             PacketSatgateSetup()
             Group {
-                HStack {
-                    Text("Duplex")
-                    Spacer(minLength: 8)
+                AdaptiveMenuRow("Duplex") {
                     Picker("Duplex", selection: $packet.settings.duplex) {
                         ForEach(PacketDuplex.allCases) { Text($0.label).tag($0) }
                     }
-                    .pickerStyle(.menu).labelsHidden().fixedSize()
+                    .pickerStyle(.menu).labelsHidden()
                 }
                 Stepper("PTT watchdog: \(packet.settings.pttWatchdogSeconds) s", value: $packet.settings.pttWatchdogSeconds, in: 1...60)
                 Stepper("Persistence: \(packet.settings.persistence)", value: $packet.settings.persistence, in: 0...255, step: 16)

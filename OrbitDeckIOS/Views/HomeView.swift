@@ -514,21 +514,29 @@ struct HomeView: View {
     @ViewBuilder
     private func liveCards(satellite: SatelliteRecord, look: LiveLook?) -> some View {
         if let look {
+            let tiles: [(String, String)] = [
+                ("AZIMUTH", "\(ODFormat.angle(look.azimuth)) \(ODFormat.compass(look.azimuth))"),
+                ("ELEVATION", ODFormat.angle(look.elevation)),
+                ("RANGE", ODFormat.distance(look.rangeKm)),
+                ("RANGE RATE", ODFormat.velocity(look.rangeRateKmS))
+            ]
+            // Every tile is sized for the widest value, so four across is chosen
+            // only when all four fit at full size; otherwise two by two. (Sizing
+            // each tile for its own value let "−1.274 mi/s" shrink in an equal
+            // quarter of the row.)
+            let widest = tiles.map(\.1).max { $0.count < $1.count } ?? ""
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) {
-                    compactCard("AZIMUTH", "\(ODFormat.angle(look.azimuth)) \(ODFormat.compass(look.azimuth))")
-                    compactCard("ELEVATION", ODFormat.angle(look.elevation))
-                    compactCard("RANGE", ODFormat.distance(look.rangeKm))
-                    compactCard("RANGE RATE", ODFormat.velocity(look.rangeRateKmS))
+                    ForEach(tiles, id: \.0) { compactCard($0.0, $0.1, template: widest) }
                 }
                 VStack(spacing: 10) {
                     HStack(spacing: 10) {
-                        compactCard("AZIMUTH", "\(ODFormat.angle(look.azimuth)) \(ODFormat.compass(look.azimuth))")
-                        compactCard("ELEVATION", ODFormat.angle(look.elevation))
+                        compactCard(tiles[0].0, tiles[0].1)
+                        compactCard(tiles[1].0, tiles[1].1)
                     }
                     HStack(spacing: 10) {
-                        compactCard("RANGE", ODFormat.distance(look.rangeKm))
-                        compactCard("RANGE RATE", ODFormat.velocity(look.rangeRateKmS))
+                        compactCard(tiles[2].0, tiles[2].1)
+                        compactCard(tiles[3].0, tiles[3].1)
                     }
                 }
             }
@@ -539,6 +547,8 @@ struct HomeView: View {
                     look.elevation > 0 ? "Above horizon" : "Below horizon",
                     systemImage: look.elevation > 0 ? "eye.fill" : "eye.slash"
                 )
+                .lineLimit(1)
+                .fixedSize()
                 .foregroundStyle(look.elevation > 0 ? ODTheme.good : ODTheme.muted)
 
                 Label(
@@ -547,7 +557,7 @@ struct HomeView: View {
                 )
                 .foregroundStyle(look.sunlit ? ODTheme.warning : ODTheme.muted)
 
-                Spacer()
+                Spacer(minLength: 4)
 
                 Text(ODFormat.utc.string(from: look.date))
                     .font(.caption.monospacedDigit())
@@ -563,12 +573,17 @@ struct HomeView: View {
         }
     }
 
-    private func compactCard(_ label: String, _ value: String) -> some View {
+    private func compactCard(_ label: String, _ value: String, template: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(label)
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(ODTheme.accent)
-            Text(value)
+                .lineLimit(1)
+            // An invisible template (the widest of the row's values) sets the
+            // tile's natural width, so ViewThatFits compares like with like.
+            Text(template ?? value)
+                .hidden()
+                .overlay(alignment: .leading) { Text(value) }
                 .font(.title3.monospacedDigit().weight(.semibold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.65)
@@ -636,11 +651,12 @@ struct HomeView: View {
                 if satellite.transponders.count > 1 {
                     // Labeled like the MetricRows below so the menu lines up with
                     // the value column instead of floating under the card title.
-                    HStack {
+                    AdaptiveMenuRow {
                         Text("Transponder").foregroundStyle(ODTheme.muted)
-                        Spacer(minLength: 12)
+                    } control: {
                         TransponderPicker(transponders: satellite.transponders, selection: $selectedTransponderID)
                             .equatable()
+                            .labelsHidden()
                     }
                 }
                 MetricRow("Type", transponder.kind)
@@ -911,9 +927,9 @@ struct HomeAmsatQuickReport: View {
             } else {
                 if apiMatches.count > 1 {
                     // Labeled like the MetricRow below; a bare menu picker shows only its value.
-                    HStack {
+                    AdaptiveMenuRow {
                         Text("AMSAT name").foregroundStyle(ODTheme.muted)
-                        Spacer(minLength: 12)
+                    } control: {
                         Picker("AMSAT name", selection: $apiName) {
                             ForEach(apiMatches, id: \.self) { Text(AmsatStatusService.displayName(forAPIName: $0)).tag($0) }
                         }

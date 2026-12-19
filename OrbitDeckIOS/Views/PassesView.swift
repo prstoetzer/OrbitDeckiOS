@@ -437,6 +437,10 @@ struct PassesView: View {
                             .lineLimit(1).fixedSize()
                         Spacer(minLength: 0)
                     }
+                    // Explicit: inside this borderless button row the automatic
+                    // label style resolved to icon-only, hiding the duration and
+                    // direction text (1.1).
+                    .labelStyle(.titleAndIcon)
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(ODTheme.muted)
                 }

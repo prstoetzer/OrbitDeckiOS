@@ -81,56 +81,66 @@ struct DeepToolsView: View {
                 if spec.id == "debrisScreen" { DebrisScreenView() }
                 if !BenchTools.customViewTools.contains(spec.id) {
                     ForEach(spec.fields) { field in
-                        HStack {
-                            Text(field.label).frame(width: 150, alignment: .leading)
-                            if field.isText {
-                                let initial = field.defaultText ?? String(field.defaultValue)
-                                TextField(initial, text: Binding(
-                                    get: { values[field.id] ?? initial },
-                                    set: { values[field.id] = $0 }
-                                ))
-                                .textFieldStyle(.odField)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                            } else if !choices(for: field).isEmpty {
-                                let options = choices(for: field)
-                                Picker(field.label, selection: Binding(
-                                    get: {
-                                        let index = Int(Double(values[field.id] ?? "") ?? field.defaultValue)
-                                        return max(0, min(options.count - 1, index))
-                                    },
-                                    set: { values[field.id] = String($0) }
-                                )) {
-                                    ForEach(Array(options.enumerated()), id: \.offset) { index, label in
-                                        Text(label).tag(index)
-                                    }
-                                }
-                                .labelsHidden()
-                                .pickerStyle(.menu)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            } else if let conv = conversion(field) {
-                                let stored = Double(values[field.id] ?? "") ?? field.defaultValue
-                                let initial = String(format: "%g", conv.toShown(stored))
-                                TextField(String(format: "%g", conv.toShown(field.defaultValue)), text: Binding(
-                                    get: { shownText[field.id] ?? initial },
-                                    set: { text in
-                                        shownText[field.id] = text
-                                        if let v = Double(text.replacingOccurrences(of: ",", with: ".")) {
-                                            values[field.id] = String(conv.toStored(v))
+                        let options = field.isText ? [] : choices(for: field)
+                        if !options.isEmpty {
+                            // Choice fields: label and menu on one row when both fit,
+                            // else stacked, rather than a fixed 150-pt label that
+                            // squeezed long option names.
+                            AdaptiveMenuRow(field.label) {
+                                HStack {
+                                    Picker(field.label, selection: Binding(
+                                        get: {
+                                            let index = Int(Double(values[field.id] ?? "") ?? field.defaultValue)
+                                            return max(0, min(options.count - 1, index))
+                                        },
+                                        set: { values[field.id] = String($0) }
+                                    )) {
+                                        ForEach(Array(options.enumerated()), id: \.offset) { index, label in
+                                            Text(label).tag(index)
                                         }
                                     }
-                                ))
-                                .textFieldStyle(.odField)
-                                .keyboardType(.numbersAndPunctuation)
-                            } else {
-                                TextField(String(field.defaultValue), text: Binding(
-                                    get: { values[field.id] ?? String(field.defaultValue) },
-                                    set: { values[field.id] = $0 }
-                                ))
-                                .textFieldStyle(.odField)
-                                .keyboardType(.numbersAndPunctuation)
+                                    .labelsHidden()
+                                    .pickerStyle(.menu)
+                                    let unit = conversion(field)?.shown ?? field.unit
+                                    if !unit.isEmpty { Text(unit).foregroundStyle(ODTheme.muted) }
+                                }
                             }
-                            Text(conversion(field)?.shown ?? field.unit).foregroundStyle(ODTheme.muted).frame(width: 65, alignment: .leading)
+                        } else {
+                            HStack {
+                                Text(field.label).frame(width: 150, alignment: .leading)
+                                if field.isText {
+                                    let initial = field.defaultText ?? String(field.defaultValue)
+                                    TextField(initial, text: Binding(
+                                        get: { values[field.id] ?? initial },
+                                        set: { values[field.id] = $0 }
+                                    ))
+                                    .textFieldStyle(.odField)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                } else if let conv = conversion(field) {
+                                    let stored = Double(values[field.id] ?? "") ?? field.defaultValue
+                                    let initial = String(format: "%g", conv.toShown(stored))
+                                    TextField(String(format: "%g", conv.toShown(field.defaultValue)), text: Binding(
+                                        get: { shownText[field.id] ?? initial },
+                                        set: { text in
+                                            shownText[field.id] = text
+                                            if let v = Double(text.replacingOccurrences(of: ",", with: ".")) {
+                                                values[field.id] = String(conv.toStored(v))
+                                            }
+                                        }
+                                    ))
+                                    .textFieldStyle(.odField)
+                                    .keyboardType(.numbersAndPunctuation)
+                                } else {
+                                    TextField(String(field.defaultValue), text: Binding(
+                                        get: { values[field.id] ?? String(field.defaultValue) },
+                                        set: { values[field.id] = $0 }
+                                    ))
+                                    .textFieldStyle(.odField)
+                                    .keyboardType(.numbersAndPunctuation)
+                                }
+                                Text(conversion(field)?.shown ?? field.unit).foregroundStyle(ODTheme.muted).frame(width: 65, alignment: .leading)
+                            }
                         }
                     }
                     Divider()
@@ -248,7 +258,7 @@ struct SciCalcView: View {
             }
             HStack(spacing: 10) {
                 Picker("Angle", selection: $degrees) { Text("DEG").tag(true); Text("RAD").tag(false) }
-                    .pickerStyle(.segmented).frame(width: 130)
+                    .pickerStyle(.segmented).fixedSize()
                 Button("Ans") { input += "Ans" }.buttonStyle(.bordered).font(.caption)
                 Spacer()
                 Button("Clear tape") { tape = []; ans = 0; error = nil }.buttonStyle(.bordered).font(.caption)

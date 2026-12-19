@@ -135,9 +135,11 @@ struct OrbitDeckPassLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: OrbitDeckPassAttributes.self) { context in
             let shown = ShownPass(context.state, at: .now, stale: context.isStale)
+            // No custom background tint: the system's own white/black background
+            // (and its Always-On dimming) with semantic text colors stays legible
+            // in every appearance. 1.1's 75% black tint with hard-coded white text
+            // left the secondary lines unreadable wherever the tint wasn't drawn.
             PassActivityContent(shown: shown)
-                .activityBackgroundTint(Color.black.opacity(0.75))
-                .activitySystemActionForegroundColor(.cyan)
                 .widgetURL(shown.url)
         } dynamicIsland: { context in
             // Chosen when iOS draws the activity (on an update, at the stale date),
@@ -150,9 +152,13 @@ struct OrbitDeckPassLiveActivity: Widget {
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading, priority: 1) {
                     Label {
-                        Text(shown.pass?.satellite ?? "OrbitDeck")
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.7)
+                        // The full name, else its short form ("TEVEL2-9"), else scaled.
+                        ViewThatFits(in: .horizontal) {
+                            Text(shown.pass?.satellite ?? "OrbitDeck")
+                            Text(shown.pass.map { PassPhase.shortName($0.satellite) } ?? "OrbitDeck")
+                                .minimumScaleFactor(0.7)
+                        }
+                        .lineLimit(1)
                     } icon: {
                         Image(systemName: "antenna.radiowaves.left.and.right")
                     }
@@ -247,8 +253,9 @@ private struct PassActivityContent: View {
     }
 }
 
-/// The Smart Stack layout: name, the live countdown and the pass progress — no
-/// more than a watch face fits.
+/// The Smart Stack layout (Apple Watch, CarPlay): name, the live countdown and
+/// the pass progress — no more than a watch face fits. Every line has a shorter
+/// fallback, since the smallest watches are much narrower than the preview.
 private struct PassSmallView: View {
     let shown: ShownPass
 
@@ -259,19 +266,21 @@ private struct PassSmallView: View {
                     .foregroundStyle(shown.pass == nil || shown.stale ? Color.secondary : Color.cyan)
                 Text(shown.pass.map { PassPhase.shortName($0.satellite) } ?? "OrbitDeck")
                     .lineLimit(1)
-                    .minimumScaleFactor(0.7)
+                    .minimumScaleFactor(0.6)
             }
             .font(.headline)
             if let pass = shown.pass {
-                // "in 4:32" over "AOS 14:05Z · max 54°": the timer gets the line to
-                // itself (a watch is too narrow for "AOS 14:05Z in 3:20:00"), and
-                // the clock time it runs to stays beside it, so the pair still reads
-                // true once the timer stops at 0:00.
+                // An arrow says which event the timer runs to: rising (AOS) or
+                // setting (LOS). "in 8:00" alone read like an AOS countdown during
+                // a pass. The timer gets the line to itself (a watch is too narrow
+                // for "AOS 14:05Z in 3:20:00"), and the clock time it runs to
+                // stays on the line below, so the pair still reads true once the
+                // timer stops at 0:00.
                 HStack(alignment: .firstTextBaseline, spacing: 3) {
-                    Text("in")
-                        .font(.caption2)
+                    Image(systemName: shown.phase == .up ? "arrow.down.right" : "arrow.up.right")
+                        .font(.caption2.weight(.bold))
                         .foregroundStyle(.secondary)
-                        .fixedSize()
+                        .accessibilityHidden(true)
                     TimerWidth(template: shown.countdownTemplate) {
                         PassCountdown(shown: shown, alignment: .leading)
                     }
@@ -282,27 +291,48 @@ private struct PassSmallView: View {
                     ProgressView(timerInterval: window, countsDown: false) { EmptyView() } currentValueLabel: { EmptyView() }
                         .tint(shown.stale ? .secondary : .orange)
                 }
-                if shown.stale {
-                    PassStaleHint()
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                } else {
-                    ViewThatFits(in: .horizontal) {
-                        Text("\(shown.countdownLabel) · max \(Int(pass.maxElevation.rounded()))°")
-                        Text(shown.countdownLabel)
+                Group {
+                    if shown.stale {
+                        ViewThatFits(in: .horizontal) {
+                            PassStaleHint()
+                            Label("Open app", systemImage: "arrow.clockwise")
+                                .labelStyle(.titleAndIcon)
+                            Image(systemName: "arrow.clockwise")
+                        }
+                    } else {
+                        ViewThatFits(in: .horizontal) {
+                            Text("\(shown.countdownLabel) · max \(Int(pass.maxElevation.rounded()))°")
+                            Text(shown.countdownLabel)
+                            Text("\(shown.phase == .up ? "LOS" : "AOS") \(PassPhase.bareClock(shown.target ?? pass.aos, utc: shown.utc))")
+                        }
                     }
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
                 }
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
             } else {
-                Text("Open OrbitDeck to plan more")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                ViewThatFits(in: .horizontal) {
+                    Text("Open OrbitDeck to plan more")
+                    Text("Open app to plan more")
+                    Text("No more passes")
+                }
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
             }
         }
         .padding(8)
     }
+}
+
+extension Color {
+    /// OrbitDeck's cyan on dark backgrounds; a deeper teal on light ones, where
+    /// plain cyan is too faint to read (Lock Screen in Light Mode).
+    static let odAccent = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor.systemCyan
+            : UIColor(red: 0.0, green: 0.45, blue: 0.6, alpha: 1)
+    })
 }
 
 /// The pass picked for display at render time, and where it is.
@@ -426,6 +456,23 @@ private enum PassPhase {
         } else {
             formatter.locale = .current
             formatter.timeStyle = .short
+        }
+        return formatter.string(from: date)
+    }
+
+    /// The clock time with no "Z" or AM/PM ("14:05", "7:46"), for the narrowest
+    /// layouts, where the arrow or the surrounding labels give the context.
+    static func bareClock(_ date: Date, utc: Bool) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        if utc {
+            formatter.dateFormat = "HH:mm"
+            formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        } else {
+            // "h:mm" or "HH:mm", following the person's 12/24-hour setting.
+            let template = DateFormatter.dateFormat(fromTemplate: "j:mm", options: 0, locale: .current) ?? "HH:mm"
+            formatter.dateFormat = template.replacingOccurrences(of: "a", with: "")
+                .trimmingCharacters(in: .whitespaces)
         }
         return formatter.string(from: date)
     }
@@ -561,11 +608,16 @@ private struct PassCompactTime: View {
 
     var body: some View {
         if let target = shown.target {
-            HStack(spacing: 2) {
-                Image(systemName: shown.stale ? "arrow.clockwise"
-                                  : shown.phase == .up ? "arrow.down.right" : "arrow.up.right")
-                    .font(.system(size: 8, weight: .bold))
-                Text(PassPhase.clock(target, utc: shown.utc))
+            // Limited-width islands (iPhone Duo, landscape, two activities) can't
+            // fit "7:46 PM": drop the AM/PM or "Z", then the arrow, rather than
+            // truncate to "19…".
+            let arrow = Image(systemName: shown.stale ? "arrow.clockwise"
+                              : shown.phase == .up ? "arrow.down.right" : "arrow.up.right")
+                .font(.system(size: 8, weight: .bold))
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 2) { arrow; Text(PassPhase.clock(target, utc: shown.utc)) }
+                HStack(spacing: 2) { arrow; Text(PassPhase.bareClock(target, utc: shown.utc)) }
+                Text(PassPhase.bareClock(target, utc: shown.utc))
             }
             .foregroundStyle(shown.timerColor)
         } else {
@@ -724,7 +776,7 @@ private struct PassLockScreenView: View {
             HStack(alignment: .center, spacing: 12) {
                 Image(systemName: "antenna.radiowaves.left.and.right")
                     .font(.title2)
-                    .foregroundStyle(shown.pass == nil || shown.stale ? Color.secondary : Color.cyan)
+                    .foregroundStyle(shown.pass == nil || shown.stale ? Color.secondary : Color.odAccent)
                 VStack(alignment: .leading, spacing: 2) {
                     // A long name falls back to its short form ("TEVEL2-9") rather
                     // than truncating mid-word.
@@ -733,7 +785,7 @@ private struct PassLockScreenView: View {
                         Text(shown.pass.map { PassPhase.shortName($0.satellite) } ?? "OrbitDeck")
                     }
                     .font(.headline)
-                    .foregroundStyle(.white.opacity(shown.stale ? 0.7 : 1))
+                    .foregroundStyle(shown.stale ? Color.secondary : Color.primary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                     Group {
@@ -741,16 +793,16 @@ private struct PassLockScreenView: View {
                         PassFooterLine(shown: shown)
                     }
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.7))
+                    .foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 8)
                 if shown.pass != nil {
-                    PassCountdownColumn(shown: shown, labelStyle: .white.opacity(0.7), timerFont: .title2)
+                    PassCountdownColumn(shown: shown, labelStyle: .secondary, timerFont: .title2)
                 }
             }
             PassProgressRow(shown: shown)
                 .font(.caption.monospacedDigit())
-                .foregroundStyle(.white.opacity(0.7))
+                .foregroundStyle(.secondary)
         }
     }
 }

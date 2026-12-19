@@ -5,6 +5,15 @@ enum IlluminationMode: String, CaseIterable, Identifiable {
     case raster = "Illumination raster"
     case eclipses = "Eclipse table"
     var id: String { rawValue }
+    /// Short segment title, so the three segments fit a phone without truncating;
+    /// the full raw value is kept as the VoiceOver label.
+    var title: String {
+        switch self {
+        case .now: "Now"
+        case .raster: "Raster"
+        case .eclipses: "Eclipses"
+        }
+    }
 }
 
 struct IlluminationView: View {
@@ -24,7 +33,7 @@ struct IlluminationView: View {
         VStack(spacing: 0) {
             SelectedSatelliteHeader()
             Picker("Illumination view", selection: $mode) {
-                ForEach(IlluminationMode.allCases) { Text($0.rawValue).tag($0) }
+                ForEach(IlluminationMode.allCases) { Text($0.title).accessibilityLabel($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented)
             .padding([.horizontal, .top])

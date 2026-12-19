@@ -77,17 +77,36 @@ struct MetricRow: View {
     var valueColor: Color = .primary
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(label)
-                .foregroundStyle(ODTheme.muted)
-            Spacer(minLength: 12)
-            Text(value)
-                .font(.system(.body, design: .monospaced))
-                .foregroundStyle(valueColor)
-                .multilineTextAlignment(.trailing)
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
+        // Label and value on one line when they fit at full size; otherwise the
+        // value moves under the label (still trailing) instead of shrinking to
+        // 60%, which left e.g. Radio's TCA visibly smaller than AOS and LOS.
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline) {
+                labelText
+                Spacer(minLength: 12)
+                valueText.lineLimit(1).fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                labelText
+                // Still too wide on its own line: wrap at full size rather than
+                // scale (a smaller value reads as less important).
+                valueText
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
         }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var labelText: some View {
+        Text(label).foregroundStyle(ODTheme.muted)
+    }
+
+    private var valueText: some View {
+        Text(value)
+            .font(.system(.body, design: .monospaced))
+            .foregroundStyle(valueColor)
+            .multilineTextAlignment(.trailing)
     }
 }
 

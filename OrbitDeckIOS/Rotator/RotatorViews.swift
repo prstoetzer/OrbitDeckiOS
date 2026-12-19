@@ -20,10 +20,12 @@ struct RotatorSettingsView: View {
 
             if rot.config.enabled {
                 Section("Rotator") {
-                    Picker("Protocol", selection: b(\.proto)) {
-                        ForEach(RotatorProtocolKind.allCases) { Text($0.label).tag($0) }
+                    AdaptiveMenuRow("Protocol") {
+                        Picker("Protocol", selection: b(\.proto)) {
+                            ForEach(RotatorProtocolKind.allCases) { Text($0.label).tag($0) }
+                        }
+                        .pickerStyle(.menu).labelsHidden()
                     }
-                    .pickerStyle(.menu)
                     .onChange(of: rot.config.proto) { _, p in
                         // Sensible default port when switching to a network protocol.
                         if p.isNetwork { rot.config.port = p.defaultPort }
@@ -78,16 +80,22 @@ struct RotatorSettingsView: View {
                     if rot.config.proto.supportsReadBack {
                         Toggle("Read back position", isOn: b(\.readBack))
                     }
-                    Picker("Sun/Moon below horizon", selection: b(\.belowHorizon)) {
-                        ForEach(RotBelowHorizon.allCases) { Text($0.label).tag($0) }
+                    AdaptiveMenuRow("Sun/Moon below horizon") {
+                        Picker("Sun/Moon below horizon", selection: b(\.belowHorizon)) {
+                            ForEach(RotBelowHorizon.allCases) { Text($0.label).tag($0) }
+                        }
+                        .pickerStyle(.menu).labelsHidden()
                     }
                     Text(readBackHelp)
                         .font(.caption).foregroundStyle(ODTheme.muted)
                 }
 
                 Section("Pointing") {
-                    Picker("Azimuth range", selection: b(\.azRange)) {
-                        ForEach(RotAzRange.allCases) { Text($0.label).tag($0) }
+                    AdaptiveMenuRow("Azimuth range") {
+                        Picker("Azimuth range", selection: b(\.azRange)) {
+                            ForEach(RotAzRange.allCases) { Text($0.label).tag($0) }
+                        }
+                        .pickerStyle(.menu).labelsHidden()
                     }
                     Toggle("Flip mode (overhead passes)", isOn: b(\.flip))
                         .disabled(rot.config.azimuthOnly)

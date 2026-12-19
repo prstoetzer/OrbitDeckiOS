@@ -9,6 +9,9 @@ import ActivityKit
 import BackgroundTasks
 import UIKit
 #endif
+#if canImport(WatchConnectivity)
+import WatchConnectivity
+#endif
 
 @MainActor
 final class OrbitStore: ObservableObject {
@@ -843,8 +846,14 @@ final class OrbitStore: ObservableObject {
     private func loadPreferences() {
         Self.hadPreferencesAtLaunch = defaults.data(forKey: prefsKey) != nil
         guard let data = defaults.data(forKey: prefsKey),
-              let decoded = try? JSONDecoder().decode(StorePreferences.self, from: data) else {
+              var decoded = try? JSONDecoder().decode(StorePreferences.self, from: data) else {
             return
+        }
+        // 1.2: AMSAT moved its GP data to orbdata.amsat.org. Rewrite an override
+        // saved against the old host; one that now equals the default is cleared.
+        if let o = decoded.amsatURLOverride, !o.isEmpty {
+            let migrated = GPService.migratedAMSATURLString(o)
+            decoded.amsatURLOverride = migrated == GPService.amsatURL.absoluteString ? nil : migrated
         }
         preferences = decoded
         // Called from init, where `didSet` doesn't fire: apply the display settings here.
@@ -1600,7 +1609,7 @@ final class LiveActivityController: ObservableObject {
         Self.submitBackgroundRefresh(at: wake)
     }
 
-    private static func inputs(store: OrbitStore, autoSwitch: AutoSwitchController) -> Inputs {
+    static func inputs(store: OrbitStore, autoSwitch: AutoSwitchController) -> Inputs {
         let settings = autoSwitch.settings
         let usePriorities = settings.enabled && !settings.priorities.isEmpty
         let ids = candidateIDs(usePriorities: usePriorities, priorities: settings.priorities,
@@ -2036,6 +2045,244 @@ private final class BackgroundTaskCompletion: @unchecked Sendable {
         done = true
         lock.unlock()
         if first { task.setTaskCompleted(success: success) }
+    }
+}
+#endif
+
+// MARK: - Apple Watch payload
+//
+// KEEP IN SYNC: an identical copy lives in the watch app ("OrbitDeckWatch Watch
+// App/WatchPayload.swift"). The iPhone encodes it as JSON into the WatchConnectivity
+// application context; the watch decodes the same shape.
+
+/// The upcoming passes the iPhone hands the watch: the same candidates as the
+/// Live Activity (the auto-switch priority list, else the favorites, else the
+/// selected satellite), each with a coarse sky track so the watch can point at the
+/// satellite during the pass without running SGP4 itself.
+struct OrbitDeckWatchPayload: Codable, Equatable, Sendable {
+    /// The application-context key; bump the suffix on an incompatible change.
+    static let contextKey = "orbitdeck.watch.v1"
+    /// Message the watch sends to ask a reachable iPhone for fresh data.
+    static let requestKey = "orbitdeck.watch.request"
+    /// Samples per pass track (a 15-minute LEO pass at ~25 s steps).
+    static let maxTrackSamples = 40
+
+    var generatedAt: Date
+    var siteName: String
+    /// Show clock times in UTC (the app's default) rather than local time.
+    var utc: Bool
+    /// True when the passes come from the auto-switch priority list.
+    var priorities: Bool
+    var passes: [Pass]
+
+    struct Pass: Codable, Equatable, Identifiable, Sendable {
+        var satellite: String
+        var norad: UInt
+        var aos: Date
+        var tca: Date
+        var los: Date
+        var maxElevation: Double
+        var aosAzimuth: Double
+        var losAzimuth: Double
+        /// Seconds after AOS of each track sample, with its azimuth and elevation
+        /// in tenths of a degree (compact JSON).
+        var trackOffsets: [Int]
+        var trackAzimuths: [Int]
+        var trackElevations: [Int]
+
+        var id: String { "\(norad)-\(Int(aos.timeIntervalSince1970))" }
+        var duration: TimeInterval { max(0, los.timeIntervalSince(aos)) }
+
+        /// Azimuth and elevation (degrees) at `date`, interpolated along the track;
+        /// nil outside the pass or without a track. Azimuth takes the short way
+        /// round through north (350° → 10° passes 0°, not 180°).
+        func look(at date: Date) -> (azimuth: Double, elevation: Double)? {
+            let count = min(trackOffsets.count, trackAzimuths.count, trackElevations.count)
+            guard count > 0, date >= aos, date <= los else { return nil }
+            let t = date.timeIntervalSince(aos)
+            func sample(_ i: Int) -> (t: Double, az: Double, el: Double) {
+                (Double(trackOffsets[i]), Double(trackAzimuths[i]) / 10, Double(trackElevations[i]) / 10)
+            }
+            if count == 1 || t <= Double(trackOffsets[0]) { let s = sample(0); return (s.az, s.el) }
+            for i in 1..<count where Double(trackOffsets[i]) >= t {
+                let a = sample(i - 1), b = sample(i)
+                let f = b.t > a.t ? (t - a.t) / (b.t - a.t) : 0
+                var dAz = b.az - a.az
+                if dAz > 180 { dAz -= 360 } else if dAz < -180 { dAz += 360 }
+                let az = (a.az + dAz * f).truncatingRemainder(dividingBy: 360)
+                return (az < 0 ? az + 360 : az, a.el + (b.el - a.el) * f)
+            }
+            let s = sample(count - 1)
+            return (s.az, s.el)
+        }
+    }
+
+    /// Passes not yet over at `date`, earliest first.
+    func upcoming(at date: Date) -> [Pass] {
+        passes.filter { $0.los > date }.sorted { $0.aos < $1.aos }
+    }
+
+    func encoded() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .secondsSince1970
+        return try encoder.encode(self)
+    }
+
+    static func decode(_ data: Data) throws -> OrbitDeckWatchPayload {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .secondsSince1970
+        return try decoder.decode(OrbitDeckWatchPayload.self, from: data)
+    }
+}
+
+#if canImport(WatchConnectivity) && canImport(ActivityKit)
+/// Keeps the Apple Watch app supplied with upcoming passes. Plans from the same
+/// inputs as the Live Activity, adds a coarse sky track per pass, and publishes the
+/// result as the WatchConnectivity application context (the latest copy wins and is
+/// delivered when the watch next wakes). A watch that opens while the iPhone is
+/// reachable asks for a fresh copy with a message. Does nothing without a paired
+/// watch that has the app installed.
+@MainActor
+final class WatchSyncService: NSObject, ObservableObject {
+    static let shared = WatchSyncService()
+    nonisolated static let logCategory = "watch"
+    /// How many passes the watch gets (about a day for a few favorites).
+    nonisolated static let passCount = 12
+    /// Replan at least this often even when nothing changed.
+    static let maxAge: TimeInterval = 30 * 60
+    static let loopInterval: Duration = .seconds(60)
+
+    private weak var store: OrbitStore?
+    private weak var autoSwitch: AutoSwitchController?
+    private var loop: Task<Void, Never>?
+    private var lastKey = ""
+    private var lastSent = Date.distantPast
+    private var firstLOS: Date?
+    /// The last payload, for replying to a watch's request without replanning.
+    private var latest: Data?
+
+    func attach(store: OrbitStore, autoSwitch: AutoSwitchController) {
+        self.store = store
+        self.autoSwitch = autoSwitch
+        guard WCSession.isSupported() else { return }
+        let session = WCSession.default
+        session.delegate = self
+        session.activate()
+        loop?.cancel()
+        loop = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.syncIfNeeded()
+                try? await Task.sleep(for: Self.loopInterval)
+            }
+        }
+    }
+
+    /// Factory reset: stop and clear what the watch holds.
+    func stopForFactoryReset() {
+        loop?.cancel(); loop = nil
+        latest = nil; lastKey = ""
+        guard WCSession.isSupported(), WCSession.default.activationState == .activated else { return }
+        try? WCSession.default.updateApplicationContext([:])
+    }
+
+    private var canSend: Bool {
+        let session = WCSession.default
+        return session.activationState == .activated && session.isPaired && session.isWatchAppInstalled
+    }
+
+    /// Replan and send when the candidates, site or elements change, the first
+    /// listed pass has ended, or the last copy is half an hour old.
+    func syncIfNeeded(force: Bool = false, now: Date = .now) async {
+        guard canSend, let store, let autoSwitch, !store.satellites.isEmpty,
+              !FactoryResetService.didReset else { return }
+        let inputs = LiveActivityController.inputs(store: store, autoSwitch: autoSwitch)
+        let key = "\(inputs.usePriorities)|\(inputs.records.map(\.id))|\(inputs.observer.stableKey)|\(inputs.minElevation)|\(inputs.utc)|\(LiveActivityController.elementsFingerprint(inputs.records.map(\.epoch)))"
+        let expired = firstLOS.map { $0 <= now } ?? false
+        guard force || key != lastKey || expired || now.timeIntervalSince(lastSent) > Self.maxAge else { return }
+        let siteName = store.preferences.observer.name
+        let payload = await Task.detached(priority: .utility) {
+            Self.plan(inputs, siteName: siteName, now: now)
+        }.value
+        guard let data = try? payload.encoded() else { return }
+        do {
+            try WCSession.default.updateApplicationContext([OrbitDeckWatchPayload.contextKey: data])
+            lastKey = key; lastSent = now; latest = data
+            firstLOS = payload.passes.first?.los
+            ODLog.shared.log("Sent \(payload.passes.count) passes to the watch (\(data.count) bytes)",
+                             category: Self.logCategory)
+        } catch {
+            ODLog.shared.log("Watch update failed: \(error.localizedDescription)", category: Self.logCategory)
+        }
+    }
+
+    /// CPU-bound (SGP4): call from a detached task.
+    nonisolated static func plan(_ inputs: LiveActivityController.Inputs, siteName: String,
+                                 now: Date) -> OrbitDeckWatchPayload {
+        var passes: [OrbitDeckWatchPayload.Pass] = []
+        for record in inputs.records {
+            if Task.isCancelled { break }
+            let found = (try? OrbitPredictor.predictPasses(record, observer: inputs.observer, from: now,
+                                                           minElevation: inputs.minElevation, maxCount: 4,
+                                                           horizonDays: 1)) ?? []
+            // Passes longer than 12 h are always-visible high orbits.
+            for pass in found where pass.los > now && pass.duration < 12 * 3600 {
+                passes.append(entry(record, pass, observer: inputs.observer))
+            }
+        }
+        passes.sort { $0.aos < $1.aos }
+        return OrbitDeckWatchPayload(generatedAt: now, siteName: String(siteName.prefix(40)), utc: inputs.utc,
+                                     priorities: inputs.usePriorities,
+                                     passes: Array(passes.prefix(passCount)))
+    }
+
+    nonisolated static func entry(_ record: SatelliteRecord, _ pass: PredictedPass,
+                                  observer: ObserverSite) -> OrbitDeckWatchPayload.Pass {
+        let step = max(20, pass.duration / Double(OrbitDeckWatchPayload.maxTrackSamples - 1))
+        let path = (try? OrbitPredictor.skyPath(record, observer: observer, pass: pass, step: step)) ?? []
+        let track = path.prefix(OrbitDeckWatchPayload.maxTrackSamples + 1)
+        return OrbitDeckWatchPayload.Pass(
+            satellite: String(record.name.prefix(40)), norad: record.id,
+            aos: pass.aos, tca: pass.tca, los: pass.los,
+            maxElevation: (pass.maxElevation * 10).rounded() / 10,
+            aosAzimuth: pass.aosAzimuth.rounded(), losAzimuth: pass.losAzimuth.rounded(),
+            trackOffsets: track.map { Int($0.date.timeIntervalSince(pass.aos).rounded()) },
+            trackAzimuths: track.map { Int(($0.azimuth * 10).rounded()) },
+            trackElevations: track.map { Int(($0.elevation * 10).rounded()) })
+    }
+
+    fileprivate func replyData() async -> Data? {
+        await syncIfNeeded(force: latest == nil)
+        return latest
+    }
+}
+
+extension WatchSyncService: WCSessionDelegate {
+    nonisolated func session(_ session: WCSession, activationDidCompleteWith state: WCSessionActivationState,
+                             error: Error?) {
+        guard state == .activated else { return }
+        Task { @MainActor in await self.syncIfNeeded(force: true) }
+    }
+
+    nonisolated func sessionDidBecomeInactive(_ session: WCSession) {}
+
+    /// The person switched watches: reconnect, then send the new one a copy.
+    nonisolated func sessionDidDeactivate(_ session: WCSession) {
+        session.activate()
+    }
+
+    nonisolated func sessionWatchStateDidChange(_ session: WCSession) {
+        Task { @MainActor in await self.syncIfNeeded(force: true) }
+    }
+
+    /// The watch app opened and asks for the latest passes.
+    nonisolated func session(_ session: WCSession, didReceiveMessage message: [String: Any],
+                             replyHandler: @escaping ([String: Any]) -> Void) {
+        guard message[OrbitDeckWatchPayload.requestKey] != nil else { replyHandler([:]); return }
+        nonisolated(unsafe) let reply = replyHandler
+        Task { @MainActor in
+            let data = await self.replyData()
+            reply(data.map { [OrbitDeckWatchPayload.contextKey: $0] } ?? [:])
+        }
     }
 }
 #endif

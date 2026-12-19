@@ -77,13 +77,16 @@ struct RigControlSettingsView: View {
                 }
 
                 // Connection type. Icom network only appears for LAN-capable radios. Icom BLE only appears for bluetooth-capable radios.
-                Picker("Connection", selection: transportBinding(index)) {
-                    Text(CATTransportKind.ble.label).tag(CATTransportKind.ble)
-                    if catalogSpec?.hasBluetooth == true { Text(CATTransportKind.bleicom.label).tag(CATTransportKind.bleicom)
+                AdaptiveMenuRow("Connection") {
+                    Picker("Connection", selection: transportBinding(index)) {
+                        Text(CATTransportKind.ble.label).tag(CATTransportKind.ble)
+                        if catalogSpec?.hasBluetooth == true { Text(CATTransportKind.bleicom.label).tag(CATTransportKind.bleicom)
+                        }
+                        if catalogSpec?.hasLan == true { Text(CATTransportKind.network.label).tag(CATTransportKind.network)
+                        }
+                        Text(CATTransportKind.rigctld.label).tag(CATTransportKind.rigctld)
                     }
-                    if catalogSpec?.hasLan == true { Text(CATTransportKind.network.label).tag(CATTransportKind.network)
-                    }
-                    Text(CATTransportKind.rigctld.label).tag(CATTransportKind.rigctld)
+                    .pickerStyle(.menu).labelsHidden()
                 }
 
                 if slot.transport == .rigctld {
@@ -109,9 +112,12 @@ struct RigControlSettingsView: View {
             .textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.odField)
         portField(index, label: "Port")
         if rig.config.twoRadios == false, slot.role == .both {
-            Picker("Full duplex", selection: bindTuning(\.rigctldVFOMode)) {
-                Text("VFO mode (VFOA/VFOB)").tag(true)
-                Text("Split (TX VFO)").tag(false)
+            AdaptiveMenuRow("Full duplex") {
+                Picker("Full duplex", selection: bindTuning(\.rigctldVFOMode)) {
+                    Text("VFO mode (VFOA/VFOB)").tag(true)
+                    Text("Split (TX VFO)").tag(false)
+                }
+                .pickerStyle(.menu).labelsHidden()
             }
             if !rig.config.tuning.rigctldVFOMode {
                 Toggle("Use split VFO for full duplex", isOn: bindTuning(\.rigctldUseSplit))
@@ -129,11 +135,14 @@ struct RigControlSettingsView: View {
     @ViewBuilder private func radioSlotFields(index: Int, spec: RadioSpec?) -> some View {
         let slotBind = bindSlot(index)
         if !rig.config.twoRadios, let spec {
-            Picker("Controls", selection: controlChoice(index)) {
-                if spec.fullDuplex { Text("Uplink + downlink (MAIN/SUB)").tag("both") }
-                if spec.supportsSplit { Text("Uplink + downlink (split VFO)").tag("split") }
-                Text(RigRole.downlink.label).tag("downlink")
-                if !spec.rxOnly { Text(RigRole.uplink.label).tag("uplink") }
+            AdaptiveMenuRow("Controls") {
+                Picker("Controls", selection: controlChoice(index)) {
+                    if spec.fullDuplex { Text("Uplink + downlink (MAIN/SUB)").tag("both") }
+                    if spec.supportsSplit { Text("Uplink + downlink (split VFO)").tag("split") }
+                    Text(RigRole.downlink.label).tag("downlink")
+                    if !spec.rxOnly { Text(RigRole.uplink.label).tag("uplink") }
+                }
+                .pickerStyle(.menu).labelsHidden()
             }
             if rig.config.slots[index].splitVFO, spec.supportsSplit {
                 Text(splitHelp(spec))
@@ -388,9 +397,12 @@ struct RigControlSettingsView: View {
                     .keyboardType(.numbersAndPunctuation).frame(width: 130).textFieldStyle(.odField)
                 Text("Hz").foregroundStyle(ODTheme.muted)
             }
-            Picker("Uplink CTCSS (other satellites)", selection: bindTuning(\.uplinkToneHz)) {
-                Text("Off").tag(0.0)
-                ForEach(CTCSS.availableHz, id: \.self) { Text(String(format: "%.1f Hz", $0)).tag($0) }
+            AdaptiveMenuRow("Uplink CTCSS (other satellites)") {
+                Picker("Uplink CTCSS (other satellites)", selection: bindTuning(\.uplinkToneHz)) {
+                    Text("Off").tag(0.0)
+                    ForEach(CTCSS.availableHz, id: \.self) { Text(String(format: "%.1f Hz", $0)).tag($0) }
+                }
+                .pickerStyle(.menu).labelsHidden()
             }
             if let sat = store.selectedSatellite {
                 satelliteToneRows(sat)
@@ -444,11 +456,14 @@ struct RigControlSettingsView: View {
         let builtIn = SatelliteTones.builtInTone(norad: sat.id, uplinkHz: uplinkHz)
         let fallback = builtIn ?? rig.config.tuning.uplinkToneHz
         let fallbackText = fallback > 0 ? String(format: "%.1f Hz", fallback) : "off"
-        Picker("CTCSS for \(sat.name)", selection: satToneBinding(sat.id)) {
-            // Short, so the menu value doesn't crowd the label; the source is in the note below.
-            Text("Default (\(fallbackText))").tag(-1.0)
-            Text("Off").tag(0.0)
-            ForEach(CTCSS.availableHz, id: \.self) { Text(String(format: "%.1f Hz", $0)).tag($0) }
+        AdaptiveMenuRow("CTCSS for \(sat.name)") {
+            Picker("CTCSS for \(sat.name)", selection: satToneBinding(sat.id)) {
+                // Short, so the menu value doesn't crowd the label; the source is in the note below.
+                Text("Default (\(fallbackText))").tag(-1.0)
+                Text("Off").tag(0.0)
+                ForEach(CTCSS.availableHz, id: \.self) { Text(String(format: "%.1f Hz", $0)).tag($0) }
+            }
+            .pickerStyle(.menu).labelsHidden()
         }
         let r = SatelliteTones.resolve(norad: sat.id, uplinkHz: uplinkHz, tuning: rig.config.tuning)
         Text("In effect for \(sat.name): \(r.hz > 0 ? String(format: "%.1f Hz", r.hz) : "no tone") (\(r.source.rawValue)). Sent only on FM uplinks; turned off again on a transponder without one and when you disconnect.")

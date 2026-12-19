@@ -1,0 +1,54 @@
+# OrbitDeck 1.2 — change log since 1.1 (working notes)
+
+Running log of everything added or changed since **1.1 (5)**, for the 1.2 App Store notes and the website/documentation update. The website (`docs/`) has been updated only for the AMSAT feed move so far; the watch app and layout changes still need documenting.
+
+Builds so far: 1.2 (1), in progress. The build each item landed in is shown in brackets.
+
+---
+
+## Highlights (for the App Store "What's New")
+
+- **Apple Watch app** — your next passes on your wrist, with live countdowns, AOS/max/LOS details and a sky plot that follows the satellite during the pass. Uses the same satellites as the Live Activity (auto-switch priorities, else favorites). [1]
+- **AMSAT's new orbital-data address** — elements now come from orbdata.amsat.org, AMSAT's new home for its twice-daily bulletins. Nothing to change on your side. [1]
+- **Live Activity fixes** — readable in Light Mode, no more cut-off times or names in the Dynamic Island on narrow islands, and a clearer Apple Watch Smart Stack layout. [1]
+- **iPhone Duo and narrow screens** — drop-down menus, pass lists and detail cards adapt to the folded and unfolded displays instead of squeezing or shrinking text. [1]
+
+---
+
+## Orbital data
+
+- **AMSAT feed moved to orbdata.amsat.org** — the built-in AMSAT source is now `https://orbdata.amsat.org/gpdata/current/daily-bulletin.json` (same OMM JSON, same path; AMSAT publishes shortly after 00:00 and 12:00 UTC). A source-URL override saved against the old `newark192.amsat.org` host is rewritten to the new host on launch, keeping its path. Settings caption, Help/website and privacy page updated. Tests: `AMSATFeedHostTests`. [1]
+- The automatic refresh already only fetches when the catalog is over a day old, which matches AMSAT's once-or-twice-a-day guidance. [1]
+
+## Live Activity / Dynamic Island / Apple Watch Smart Stack
+
+- **Lock Screen in Light Mode** — the activity now uses the system background with semantic text colors instead of a 75% black tint under hard-coded white text, whose secondary lines (times, "Then …", the "in" label) disappeared wherever the tint wasn't drawn. Accent uses a deeper teal on light backgrounds. [1]
+- **Compact island on limited width** (iPhone Duo, landscape, two activities) — the AOS/LOS time drops "Z"/AM-PM, then the arrow, instead of truncating to "19…". [1]
+- **Expanded island** — a long name ("TEVEL2-9 (RADFXSAT-2)") falls back to its short form instead of truncating. [1]
+- **Smart Stack (Apple Watch, CarPlay)** — a rise/set arrow replaces "in", which read like an AOS countdown during a pass; the stale and "no more passes" hints have shorter fallbacks instead of "Open OrbitDeck to upd…"; the AOS/LOS line falls back to a shorter clock. [1]
+
+## Layout: drop-downs, iPhone Duo and narrow screens
+
+- **Adaptive drop-down rows** (`AdaptiveMenuRow`) — label and menu on one line when both fit, label above the menu otherwise, so neither wraps nor truncates. Applied across Settings (Location source, GP Source and Group, Higher priority rises), CAT (Connection, Full duplex, Controls, CTCSS rows), Rotator (Protocol, Sun/Moon below horizon, Azimuth range), FT4/Packet/APRS settings rows, Home and Orbital Analysis transponder rows, AMSAT name, Printable, Second satellite / Satellite pickers, DX Doppler transponder, and the Bench-tools choice fields. [1]
+- **Single-line menus on Radio** — Transponder and "Plan for pass" no longer wrap onto two centered lines on a narrow screen. [1]
+- **Shorter display text** where segments truncated (full wording kept for VoiceOver): Link / Playbook / Passband, Now / Raster / Eclipses, True rule / Fixed DL / Fixed UL, Cluster; pass menus show minutes without seconds. No stored values changed. [1]
+- **Frequency step control** — the 10 Hz … 5 kHz segments move to their own row under the −/+ buttons when they don't fit between them. [1]
+- **Detail rows** (`MetricRow`, used on Radio, pass details and many cards) — a value too wide for the row moves under its label at full size instead of shrinking to 60% (Radio's TCA was visibly smaller than AOS/LOS). [1]
+- **Home live tiles** — four across only when every value fits at full size, else two by two (Range Rate no longer shrinks); "Below horizon" stays on one line. [1]
+- **Passes list** — each row's duration and direction ("17m 34s", "N→W") were hidden, leaving only the icons; the label style is now explicit. Affected every iPhone in 1.1. [1]
+- **FT4 decode filter** and the **favorites pass timeline** bar switch to two rows when they don't fit one. [1]
+- Verified on the iPhone Duo simulator folded (466 pt) and unfolded (951 pt), including live fold/unfold relayout. The project already met the resizability requirements (generated launch screen, all iPad orientations, no `UIRequiresFullScreen`, SwiftUI lifecycle, no `UIScreen.main`/idiom/orientation checks). [1]
+
+## Apple Watch app
+
+- **iPhone side (done)** — `WatchSyncService` plans the next 12 passes from the same inputs as the Live Activity and sends them, each with a coarse az/el track (≤ 41 samples), as the WatchConnectivity application context. It replans when the satellites, site or elements change, when the first pass sets, or every 30 minutes; answers a refresh request from an open watch app; does nothing without a paired watch that has the app; clears the watch on factory reset. Tests: `WatchPayloadTests` (interpolation, azimuth wrap through north, JSON round-trip, real SGP4 plan under 40 KB). [1]
+- **Watch app** — target `OrbitDeckWatch Watch App` (bundle `com.prstoetzer.OrbitDeckIOS.watchkitapp`, display name OrbitDeck, watchOS 10+, embedded in the iPhone app). Pass list with live countdowns; pass detail with the AOS/LOS countdown first, then the sky plot with the live azimuth/elevation interpolated from the iPhone's track, then AOS/max/LOS facts. Works offline from the last received copy. DEBUG-only sample previews for the list and an in-progress pass. [1]
+
+## Known issues / follow-ups
+
+- iPhone Duo unfolded: Auto Switching opened from the sidebar starts scrolled, hiding its title and Edit button until pulled down.
+- Settings doesn't keep its scroll position across a fold/unfold.
+- CAT sheet (folded): "Follow selection while connected" and "Follow radio tuning (One / True Rule)" wrap inside a narrow label.
+- Watch: the template test targets (`OrbitDeckWatch Watch AppTests`, `…UITests`) only hold Xcode's placeholder tests — fill or delete them in Xcode. Payload logic is covered by `WatchPayloadTests` in the iPhone tests.
+- Watch: complication / Smart Stack widget for the next pass; opening the watch app from the Live Activity (`WKSupportsLiveActivityLaunchAttributeTypes`).
+- Website: document the watch app and the layout changes; new screenshots (watch, iPhone Duo).

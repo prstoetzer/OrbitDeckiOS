@@ -44,6 +44,8 @@ struct TransponderPicker: View, @MainActor Equatable {
             }
         }
         .pickerStyle(.menu)
+        .lineLimit(1)
+        .truncationMode(.middle)
     }
 
     private var resolvedID: String? {
@@ -53,6 +55,71 @@ struct TransponderPicker: View, @MainActor Equatable {
 
     static func == (lhs: TransponderPicker, rhs: TransponderPicker) -> Bool {
         lhs.transponders == rhs.transponders && lhs.selection == rhs.selection
+    }
+}
+
+/// A label and a menu (or any compact control) on one row when both fit at
+/// their natural width; otherwise the label on top and the control below it, so
+/// neither the label wraps nor the selected value truncates. Used for drop-downs
+/// whose label or option text is long, on narrow screens (iPhone Duo's cover
+/// display, split view) and at large Dynamic Type.
+struct AdaptiveMenuRow<Label: View, Control: View>: View {
+    @ViewBuilder var label: () -> Label
+    @ViewBuilder var control: () -> Control
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                label()
+                Spacer(minLength: 8)
+                control().fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                label()
+                control()
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+}
+
+/// A menu picker whose closed label is guaranteed one line (middle-truncated).
+/// Outside a Form a plain `.menu` Picker ignores `lineLimit` and wraps a long
+/// selection onto two centered lines (Radio's "Mode U/V (B) Lin — 145.950 MHz"
+/// on a narrow screen); a Menu with an explicit label doesn't.
+struct SingleLineMenuPicker<Value: Hashable, Options: View>: View {
+    let title: String
+    @Binding var selection: Value
+    /// The text shown for the current selection.
+    let current: String
+    @ViewBuilder var options: () -> Options
+
+    var body: some View {
+        Menu {
+            Picker(title, selection: $selection) { options() }
+                .pickerStyle(.inline)
+                .labelsHidden()
+        } label: {
+            HStack(spacing: 4) {
+                Text(current)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption2.weight(.semibold))
+                    .accessibilityHidden(true)
+            }
+        }
+        .accessibilityLabel(title)
+        .accessibilityValue(current)
+    }
+}
+
+extension AdaptiveMenuRow where Label == Text {
+    /// A plain-text label.
+    init(_ title: String, @ViewBuilder control: @escaping () -> Control) {
+        self.init(label: { Text(title) }, control: control)
     }
 }
 
@@ -141,6 +208,12 @@ enum ODFormat {
 
     static var utc: DateFormatter { useLocalTime ? localFull : utcFull }
     static var utcShort: DateFormatter { useLocalTime ? localShort : utcShortFixed }
+
+    private static let utcMinuteFixed = fixedUTC("MMM d HH:mm 'UTC'")
+    private static let localMinute = local("MMM d HH:mm zzz", "MMM d h:mm a zzz")
+    /// `utcShort` without the seconds ("Dec 19 14:32 UTC"), for menu options and
+    /// other tight spots where the seconds only crowd out the rest of the label.
+    static var shortMinute: DateFormatter { useLocalTime ? localMinute : utcMinuteFixed }
 
     /// Always-UTC date+time stamp, regardless of the local-time display preference —
     /// the QSO log and ADIF are UTC by ham convention.
@@ -1451,19 +1524,36 @@ struct PreciseAdjuster: View {
                     }
                 }
             }
-            HStack(spacing: 8) {
-                nudge(-1, symbol: "minus")
-                Picker("Step", selection: Binding(get: { stepIndex ?? steps.count / 2 }, set: { stepIndex = $0 })) {
-                    ForEach(steps.indices, id: \.self) { Text(stepLabel(steps[$0])).tag($0) }
+            // − [step] + on one row when the step segments fit; otherwise the
+            // segments get their own full-width row under the buttons, rather
+            // than truncating to "10…" between them.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    nudge(-1, symbol: "minus")
+                    stepPicker
+                    nudge(1, symbol: "plus")
                 }
-                .pickerStyle(.segmented)
-                nudge(1, symbol: "plus")
+                VStack(spacing: 6) {
+                    HStack {
+                        nudge(-1, symbol: "minus")
+                        Spacer()
+                        nudge(1, symbol: "plus")
+                    }
+                    stepPicker
+                }
             }
             if showSlider {
                 Slider(value: Binding(get: { clamp(value) }, set: { value = clamp($0) }),
                        in: range, step: sliderStep)
             }
         }
+    }
+
+    private var stepPicker: some View {
+        Picker("Step", selection: Binding(get: { stepIndex ?? steps.count / 2 }, set: { stepIndex = $0 })) {
+            ForEach(steps.indices, id: \.self) { Text(stepLabel(steps[$0])).tag($0) }
+        }
+        .pickerStyle(.segmented)
     }
 
     private func nudge(_ direction: Double, symbol: String) -> some View {

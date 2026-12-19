@@ -59,6 +59,7 @@ struct OrbitDeckIOSApp: App {
                     // After bootstrap so the first tick sees the loaded catalog/selection.
                     autoSwitch.attach(store)
                     liveActivity.attach(store: store, autoSwitch: autoSwitch)
+                    WatchSyncService.shared.attach(store: store, autoSwitch: autoSwitch)
                 }
                 .onChange(of: scenePhase) { _, phase in
                     switch phase {
@@ -66,6 +67,7 @@ struct OrbitDeckIOSApp: App {
                         // A Live Activity can only start (or be scheduled) in the foreground.
                         liveActivity.didBecomeActive()
                         Task { await liveActivity.refresh() }
+                        Task { await WatchSyncService.shared.syncIfNeeded() }
                     case .background:
                         liveActivity.didEnterBackground()
                         qsoLog.flushFT4Traffic()   // the coalesced FT4 activity write

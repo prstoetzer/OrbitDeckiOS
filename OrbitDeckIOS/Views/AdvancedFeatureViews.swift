@@ -268,9 +268,7 @@ struct OscarLocatorView: View {
             } label: {
                 Label("Go live", systemImage: "dot.radiowaves.left.and.right")
             }
-            HStack {
-                Text("Printable")
-                Spacer(minLength: 12)
+            AdaptiveMenuRow("Printable") {
                 Picker("Printable", selection: $pdfKind) {
                     ForEach(OscarPDFKind.allCases) { Text($0.rawValue).tag($0) }
                 }

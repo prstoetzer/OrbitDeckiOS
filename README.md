@@ -80,7 +80,7 @@ OrbitDeck retrieves publicly available data and identifies itself politely:
 | Service | Used for |
 |---------|----------|
 | CelesTrak | General Perturbations (GP) orbital elements, New Launches, debris groups |
-| AMSAT | Daily bulletin GP feed; satellite status (status.amsat.org) |
+| AMSAT | Daily bulletin GP feed (orbdata.amsat.org); satellite status (status.amsat.org) |
 | NOAA SWPC | Solar flux, planetary Kp and A index (and sunspot number as a fallback) |
 | hamqsl.com (N0NBH) | Observed sunspot number (the amateur-community reference) |
 | SatNOGS | Transponder database and new-launch discovery |

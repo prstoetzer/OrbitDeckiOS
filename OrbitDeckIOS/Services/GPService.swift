@@ -37,7 +37,23 @@ struct CelesTrakGroup: Identifiable, Sendable {
 }
 
 struct GPService {
-    static let amsatURL = URL(string: "https://newark192.amsat.org/gpdata/current/daily-bulletin.json")!
+    /// AMSAT's OMM/GP JSON bulletin. AMSAT moved its orbital data to
+    /// orbdata.amsat.org in December 2026 (same paths, published twice a day
+    /// shortly after 00:00 and 12:00 UTC).
+    static let amsatURL = URL(string: "https://orbdata.amsat.org/gpdata/current/daily-bulletin.json")!
+    /// Hosts that served AMSAT's GP data before the move; an override saved
+    /// against one of them is rewritten to `amsatURL`'s host.
+    static let retiredAMSATHosts: Set<String> = ["newark192.amsat.org"]
+
+    /// Rewrites an operator URL that points at a retired AMSAT GP host to the
+    /// same path on orbdata.amsat.org; returns any other text unchanged.
+    static func migratedAMSATURLString(_ text: String) -> String {
+        guard var parts = URLComponents(string: text.trimmingCharacters(in: .whitespaces)),
+              let host = parts.host?.lowercased(), retiredAMSATHosts.contains(host) else { return text }
+        parts.scheme = "https"
+        parts.host = amsatURL.host
+        return parts.string ?? text
+    }
     static let celestrakBase = "https://celestrak.org/NORAD/elements/gp.php?FORMAT=json&GROUP="
 
     static let celestrakGroups: [CelesTrakGroup] = [
@@ -64,7 +80,7 @@ struct GPService {
     static func sourceURL(preferences: StorePreferences) throws -> URL {
         switch preferences.sourceKind {
         case .amsat:
-            if let o = preferences.amsatURLOverride, !o.isEmpty { return try httpsURL(o) }
+            if let o = preferences.amsatURLOverride, !o.isEmpty { return try httpsURL(migratedAMSATURLString(o)) }
             return amsatURL
         case .celestrak:
             if let o = preferences.celestrakURLOverride, !o.isEmpty { return try httpsURL(o) }

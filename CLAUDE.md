@@ -8,6 +8,7 @@ Use **American English** everywhere: user-facing text, code comments, commit mes
 
 - New app source files are not picked up by the Xcode target automatically (the app target is not a synchronized folder), so add new code to existing in-target files. The `OrbitDeckIOSTests` folder *is* synchronized: new test files there are compiled automatically.
 - `OrbitDeckWidgets/` is the widget extension (the next-pass Live Activity / Dynamic Island). It is a synchronized folder too. Its `OrbitDeckPassAttributes` is duplicated in `OrbitDeckIOS/Models/OrbitStore.swift` (the app target can't see extension files); keep the two copies identical.
+- `OrbitDeckWatch Watch App/` is the Apple Watch app (embedded in the iPhone app; a synchronized folder). Its `OrbitDeckWatchPayload` (`WatchPayload.swift`) is duplicated in `OrbitDeckIOS/Models/OrbitStore.swift` for the same reason; keep the two copies identical. The target enables member-import visibility, so `ObservableObject`/`@Published` need `import Combine`.
 - Never edit `OrbitDeckIOS.xcodeproj/project.pbxproj` by hand.
 
 ## Licensing

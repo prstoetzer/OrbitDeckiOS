@@ -186,11 +186,12 @@ struct OrbitalAnalysisView: View {
                     if satellite.transponders.count > 1 {
                         // Labeled like a MetricRow so the menu sits on the value
                         // column instead of floating indented under the title.
-                        HStack {
+                        AdaptiveMenuRow {
                             Text("Transponder").foregroundStyle(ODTheme.muted)
-                            Spacer(minLength: 12)
+                        } control: {
                             TransponderPicker(transponders: satellite.transponders, selection: $selectedTransponderID)
                                 .equatable()
+                                .labelsHidden()
                         }
                     }
                     let cal = store.downlinkCalibrationHz(for: satellite.id, transponder: transponder.id, invert: transponder.invert)
