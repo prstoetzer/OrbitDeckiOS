@@ -102,6 +102,9 @@ struct RadioView: View {
                             SectionCard("CW keyer") { CWKeyerPanel(satellite: satellite) }
                         }
 
+                        // EME: the radio (and optionally the rotator) on the Moon.
+                        if rig.config.isConfigured { MoonRadioCard() }
+
                         if let tx = selectedTransponder(satellite) {
                             switch tab {
                             case .link: linkBudgetView(satellite: satellite, transponder: tx)

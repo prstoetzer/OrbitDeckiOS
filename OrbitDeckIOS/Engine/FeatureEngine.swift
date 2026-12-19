@@ -717,7 +717,7 @@ enum FeatureEngine {
         return windows
     }
 
-    private static func moonTopocentricRangeKm(site: ObserverSite, at date: Date) -> Double {
+    static func moonTopocentricRangeKm(site: ObserverSite, at date: Date) -> Double {
         let jd = date.julianDate
         let moon = moonSolution(jd)
         let distance = moon.distanceKm

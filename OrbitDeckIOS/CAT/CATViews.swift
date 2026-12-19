@@ -357,6 +357,9 @@ struct RigControlSettingsView: View {
                 Text("How long Doppler pauses on the leg you just tuned so it doesn't fight you mid-turn, then resumes.")
                     .font(.caption).foregroundStyle(ODTheme.muted)
             }
+            Toggle("RX isofrequency Doppler", isOn: bindTuning(\.isoDoppler))
+            Text("Adds the ISO tune mode on the Home rig card: the receive dial stays where you park it and the uplink is set so your own signal comes back on that dial all pass. Linear SSB/CW transponders only; anything else runs as Uplink only. Turning this off keeps an ISO choice saved for when it's back on.")
+                .font(.caption).foregroundStyle(ODTheme.muted)
             Stepper("Update rate: \(rig.config.tuning.updateMs) ms", value: bindTuning(\.updateMs), in: 100...2000, step: 50)
             if rig.config.effectiveUpdateMs > rig.config.tuning.updateMs, let baud = rig.config.slowestSerialBaud {
                 Text("Effective rate: \(rig.config.effectiveUpdateMs) ms — slowed for the \(baud)-baud serial link so each update's commands fit on the wire. Takes effect at the next connect.")
@@ -938,30 +941,44 @@ struct HomeRigControlCard: View {
                         Label(why, systemImage: "mic.slash.fill")
                             .font(.caption.weight(.semibold)).foregroundStyle(ODTheme.warning)
                     }
-                    MetricRow("Downlink", ODFormat.frequency(rig.downlinkDialHz), valueColor: ODTheme.good)
+                    if rig.moonTarget {
+                        Label("Radio tracking the Moon (EME) — Radio screen", systemImage: "moon.fill")
+                            .font(.caption.weight(.semibold)).foregroundStyle(ODTheme.accent)
+                    }
+                    MetricRow(rig.moonTarget ? "RX" : "Downlink", ODFormat.frequency(rig.downlinkDialHz), valueColor: ODTheme.good)
                     if rig.uplinkDialHz > 0 {
-                        MetricRow("Uplink", ODFormat.frequency(rig.uplinkDialHz), valueColor: ODTheme.warning)
+                        MetricRow(rig.moonTarget ? "TX" : "Uplink", ODFormat.frequency(rig.uplinkDialHz), valueColor: ODTheme.warning)
                     }
-                    HStack(spacing: 8) {
-                        tuneModeMenu
-                        Spacer()
-                        if let beacon = rig.beaconTransponder(for: satellite), selectTransponder != nil, !rig.tuningOtherSatellite {
-                            Button {
-                                selectTransponder?(beacon.id)
-                            } label: {
-                                Label("Beacon", systemImage: "dot.radiowaves.right")
-                            }
-                            .buttonStyle(.bordered).controlSize(.small)
-                            .disabled(selectedTransponderID == beacon.id)
-                            .accessibilityHint("Tunes the satellite's beacon or telemetry downlink")
+                    if rig.moonTarget {
+                        Button {
+                            rig.moonTarget = false
+                        } label: {
+                            Label("Back to \(satellite.name)", systemImage: "arrow.uturn.backward")
                         }
-                    }
-                    if rig.tiltTuning || rig.trackedSatellite.flatMap({ rig.transponder(for: $0) })?.isLinear == true {
-                        Toggle("Tilt to tune passband", isOn: $rig.tiltTuning)
-                    }
-                    if rig.tiltTuning {
-                        Text("Roll the phone left or right to move through the passband — the further you tilt, the faster it moves. Hold it level to stop.")
-                            .font(.caption2).foregroundStyle(ODTheme.muted)
+                        .buttonStyle(.bordered).controlSize(.small)
+                    } else {
+                        HStack(spacing: 8) {
+                            tuneModeMenu
+                            Spacer()
+                            if let beacon = rig.beaconTransponder(for: satellite), selectTransponder != nil, !rig.tuningOtherSatellite {
+                                Button {
+                                    selectTransponder?(beacon.id)
+                                } label: {
+                                    Label("Beacon", systemImage: "dot.radiowaves.right")
+                                }
+                                .buttonStyle(.bordered).controlSize(.small)
+                                .disabled(selectedTransponderID == beacon.id)
+                                .accessibilityHint("Tunes the satellite's beacon or telemetry downlink")
+                            }
+                        }
+                        isoFallbackNote
+                        if rig.tiltTuning || rig.trackedSatellite.flatMap({ rig.transponder(for: $0) })?.isLinear == true {
+                            Toggle("Tilt to tune passband", isOn: $rig.tiltTuning)
+                        }
+                        if rig.tiltTuning {
+                            Text("Roll the phone left or right to move through the passband — the further you tilt, the faster it moves. Hold it level to stop.")
+                                .font(.caption2).foregroundStyle(ODTheme.muted)
+                        }
                     }
                     Toggle("Track Doppler", isOn: Binding(
                         get: { rig.config.tuning.trackDoppler },
@@ -1022,21 +1039,34 @@ struct HomeRigControlCard: View {
     }
 
     /// Live tune-mode selector, shown compactly as its current mode.
+    /// The ISO choice is offered only with the RX isofrequency option on; with it off, a
+    /// saved ISO choice shows (and runs) as Uplink only but stays saved.
     private var tuneModeMenu: some View {
-        Menu {
+        let shown = rig.config.tuning.effectiveTuneMode
+        return Menu {
             Picker("Tune mode", selection: Binding(
-                get: { rig.config.tuning.tuneMode },
+                get: { rig.config.tuning.effectiveTuneMode },
                 set: { rig.config.tuning.tuneMode = $0; rig.persist() }
             )) {
-                ForEach(CATTuneMode.allCases) { Text($0.label).tag($0) }
+                ForEach(CATTuneMode.allCases.filter { $0 != .isoRX || rig.config.tuning.isoDoppler }) {
+                    Text($0.label).tag($0)
+                }
             }
         } label: {
-            Label("Tune: \(rig.config.tuning.tuneMode.shortLabel)", systemImage: "slider.horizontal.3")
+            Label("Tune: \(shown.shortLabel)", systemImage: "slider.horizontal.3")
                 .font(.caption.weight(.semibold))
         }
         .buttonStyle(.bordered).controlSize(.small)
-        .tint(rig.config.tuning.tuneMode == .full ? ODTheme.accent : ODTheme.warning)
-        .accessibilityLabel("Tune mode: \(rig.config.tuning.tuneMode.label)")
+        .tint(shown == .full ? ODTheme.accent : ODTheme.warning)
+        .accessibilityLabel("Tune mode: \(shown.label)")
+    }
+
+    /// ISO chosen, but this transponder can't run it.
+    @ViewBuilder private var isoFallbackNote: some View {
+        if rig.config.tuning.effectiveTuneMode == .isoRX, !rig.isoActive {
+            Text("RX isofrequency needs a linear SSB/CW transponder: running as Uplink only here.")
+                .font(.caption2).foregroundStyle(ODTheme.muted)
+        }
     }
 
     private var statusTitle: String {
@@ -1202,6 +1232,129 @@ struct HamlibServerStatusRows: View {
                 Text(verbatim: lastCommand).font(.caption.monospaced()).lineLimit(1).truncationMode(.tail)
             }
         }
+    }
+}
+
+// MARK: - Moon (EME)
+
+/// Radio screen: point the radio (and optionally the rotator) at the Moon for EME, with
+/// own-echo Doppler on the band frequency entered here.
+struct MoonRadioCard: View {
+    @EnvironmentObject private var store: OrbitStore
+    @EnvironmentObject private var rig: RigController
+    @EnvironmentObject private var rotator: RotatorController
+    @State private var entry = ""
+    @FocusState private var entryFocused: Bool
+
+    var body: some View {
+        SectionCard("Moon (EME)") {
+            Toggle(isOn: Binding(get: { rig.moonTarget }, set: { on in
+                rig.moonTarget = on
+                // Leaving the Moon takes a rotator we sent there back to the satellite.
+                if !on, rotator.target == .moon { rotator.setTarget(kind: .satellite) }
+            })) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Track Moon").font(.subheadline)
+                    Text("The radio follows your own echo's Doppler instead of a satellite.")
+                        .font(.caption2).foregroundStyle(ODTheme.muted)
+                }
+            }
+            .toggleStyle(.switch)
+            if rotator.config.isConfigured {
+                Toggle("Point the rotator at the Moon too", isOn: Binding(
+                    get: { rotator.target == .moon },
+                    set: { rotator.setTarget(kind: $0 ? .moon : .satellite) }))
+                    .toggleStyle(.switch)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Band frequency (MHz)").font(.caption).foregroundStyle(ODTheme.muted)
+                TextField("e.g. 144.120", text: $entry)
+                    .keyboardType(.decimalPad)
+                    .font(.body.monospacedDigit())
+                    .textFieldStyle(.odField)
+                    .focused($entryFocused)
+                    .onSubmit(commitEntry)
+                    .onChange(of: entryFocused) { _, focused in if !focused { commitEntry() } }
+                    .toolbar {
+                        ToolbarItemGroup(placement: .keyboard) {
+                            Spacer()
+                            Button("Done") { entryFocused = false }
+                        }
+                    }
+                HStack(spacing: 6) {
+                    ForEach(MoonEME.bandPresets, id: \.hz) { preset in
+                        Button(preset.label) { setFrequency(preset.hz) }
+                            .buttonStyle(.bordered).controlSize(.small)
+                            .tint(rig.config.tuning.emeFrequencyHz == preset.hz ? ODTheme.accent : ODTheme.muted)
+                    }
+                }
+                if !entry.isEmpty, parsedEntry == nil {
+                    Text("Enter the frequency in MHz (144.120).").font(.caption2).foregroundStyle(ODTheme.warning)
+                }
+            }
+            Picker("Doppler", selection: Binding(get: { rig.config.tuning.emeDoppler },
+                                                 set: { rig.config.tuning.emeDoppler = $0; rig.persist() })) {
+                ForEach(EMEDopplerMode.allCases) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            Picker("Mode", selection: Binding(get: { rig.config.tuning.emeMode },
+                                              set: { rig.config.tuning.emeMode = $0; rig.persist() })) {
+                Text("CW").tag(RigMode.cw)
+                Text("USB").tag(RigMode.usb)
+            }
+            .pickerStyle(.segmented)
+            Text(rig.config.tuning.emeDoppler == .ownEcho
+                 ? "Own echo: TX stays on the entered frequency and RX moves with the two-way Doppler, so you hear your echoes."
+                 : "Fixed RX: RX stays on the entered frequency and TX is pre-corrected so your echoes land on it.")
+                .font(.caption2).foregroundStyle(ODTheme.muted)
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                live(at: context.date)
+            }
+            if rig.moonTarget, !rig.connected {
+                Text("Connect the radio (CAT) to tune it.").font(.caption2).foregroundStyle(ODTheme.muted)
+            }
+        }
+        .onAppear { entry = mhz(rig.config.tuning.emeFrequencyHz) }
+    }
+
+    @ViewBuilder private func live(at date: Date) -> some View {
+        let site = store.preferences.observer
+        let f = rig.config.tuning.emeFrequencyHz
+        let look = RotatorController.bodyLook(sun: false, site: site, at: date)
+        let rr = MoonEME.rangeRateKmS(site: site, at: date)
+        let dials = MoonEME.dials(frequencyHz: f, rangeRateKmS: rr, mode: rig.config.tuning.emeDoppler)
+        let snapshot = FeatureEngine.emeSnapshot(site: site, frequencyMHz: Double(f) / 1_000_000, at: date)
+        MetricRow("Moon az / el", String(format: "%.1f° / %.1f°", look.az, look.el),
+                  valueColor: look.el >= 0 ? ODTheme.good : ODTheme.muted)
+        MetricRow("Range rate", String(format: "%+.1f m/s", rr * 1000))
+        MetricRow("Echo Doppler", String(format: "%+.0f Hz", MoonEME.echoDopplerHz(frequencyHz: Double(f), rangeRateKmS: rr)))
+        MetricRow("RX (tune)", ODFormat.frequency(dials.rx), valueColor: ODTheme.good)
+        MetricRow("TX (tune)", ODFormat.frequency(dials.tx), valueColor: ODTheme.warning)
+        MetricRow("Path loss (est.)", String(format: "%.1f dB", snapshot.pathLossDb))
+        if look.el < 0 {
+            Text("The Moon is below the horizon.").font(.caption2).foregroundStyle(ODTheme.muted)
+        }
+    }
+
+    private func setFrequency(_ hz: Int64) {
+        rig.config.tuning.emeFrequencyHz = hz
+        rig.persist()
+        entry = mhz(hz)
+    }
+
+    private func mhz(_ hz: Int64) -> String { String(format: "%.6f", Double(hz) / 1_000_000) }
+
+    /// The typed frequency in Hz (MHz with a decimal point, or a whole MHz number); nil
+    /// while it isn't a usable amateur VHF+ frequency.
+    private var parsedEntry: Int64? {
+        let text = entry.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces)
+        guard let v = Double(text), v >= 1, v < 300_000 else { return nil }
+        return Int64((v * 1_000_000).rounded())
+    }
+
+    private func commitEntry() {
+        if let hz = parsedEntry, hz != rig.config.tuning.emeFrequencyHz { setFrequency(hz) }
+        entry = mhz(rig.config.tuning.emeFrequencyHz)
     }
 }
 

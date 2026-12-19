@@ -62,6 +62,23 @@ final class RigController: ObservableObject {
     private var holdScopeMismatch = false
     /// Which transponder of the selected satellite CAT tracks.
     @Published var transponderID: String?
+    /// True while RX isofrequency is in effect (ISO chosen, the option on, and an eligible
+    /// transponder): the downlink is parked and the uplink follows it.
+    @Published private(set) var isoActive = false
+    /// The radio tracks the Moon (EME) instead of a satellite: echo Doppler on the band
+    /// frequency in `CATTuning.emeFrequencyHz` (see `moonTick`). Never persisted — off at
+    /// launch — and never shown in satellite-only places (pass reminders, Live Activity,
+    /// the watch, hams.at).
+    @Published var moonTarget = false {
+        didSet {
+            guard moonTarget != oldValue else { return }
+            // Re-engage (layout, modes) on the next tick: the Moon's, or the satellite's again.
+            lastEngageKey = ""
+            if moonTarget { tiltTuning = false }
+            ODLog.shared.log("radio target: \(moonTarget ? "Moon (EME)" : "satellite")", category: "cat")
+            if connected { Task { await stepDopplerNow() } }
+        }
+    }
     /// True while the passband offset is pinned at the transponder edge (clamped in `tick`).
     @Published private(set) var atPassbandEdge = false
     /// The satellite CAT is engaged on (nil = not yet / disconnected). During a pass it
@@ -193,8 +210,10 @@ final class RigController: ObservableObject {
         if connected, dopplerHeld() { Task { await stepDopplerNow() } }   // FT4 is slot-gated
     }
 
-    /// "<NORAD>|<transponder id>" CAT is tracking now, or "" if none.
+    /// "<NORAD>|<transponder id>" CAT is tracking now, or "" if none ("moon" while the radio
+    /// tracks the Moon, so no satellite-scoped FT4 hold or data-mode request applies).
     private func currentSatTp() -> String {
+        if moonTarget { return "moon" }
         guard let sat = trackedSatellite, let tp = transponder(for: sat) else { return "" }
         return "\(sat.id)|\(tp.id)"
     }
@@ -294,6 +313,10 @@ final class RigController: ObservableObject {
     /// Previous tick's commanded downlink dial + time, for the adaptive-deadband (D2)
     /// Doppler-slew estimate. Reset in startLoop().
     private var lastTickRxReal: Int64 = 0
+    private var lastTickTxReal: Int64 = 0
+    /// RX isofrequency: the parked receive dial (rig units), 0 = not known yet. Cleared on
+    /// each engage (a new satellite, transponder or mode).
+    private var isoParkedRxRig: Int64 = 0
     private var lastTickTime = Date.distantPast
     /// While the operator is turning the dial on the followed leg, Doppler on that leg is
     /// paused until this time (a short settle window) so we don't fight them mid-turn.
@@ -935,7 +958,7 @@ final class RigController: ObservableObject {
     private func startLoop() {
         timer?.cancel()
         lastSentRx = 0; lastSentTx = 0; lastEngageKey = ""; uplinkDeferTicks = 0
-        lastTickRxReal = 0; lastTickTime = .distantPast
+        lastTickRxReal = 0; lastTickTxReal = 0; lastTickTime = .distantPast; isoParkedRxRig = 0
         // A GCD timer on the main queue — reliable here, unlike a MainActor
         // `while { await Task.sleep }` loop, which can peg the main thread and
         // freeze the UI on this device. The overlap guard skips a tick if the
@@ -986,6 +1009,8 @@ final class RigController: ObservableObject {
         guard connected else { return }
         resolveEngagement()
         guard config.tuning.trackDoppler else { return bailLog("Track Doppler is off") }
+        // Moon (EME) radio target: its own tuning path, no satellite involved.
+        if moonTarget, let store { return await moonTick(observer: store.preferences.observer) }
         guard let store, let sat = trackedSatellite else { return bailLog("no satellite selected") }
         guard let tp = transponder(for: sat) else { return bailLog("no transponder for \(sat.name) — select one on the Home card") }
         if sat.id == store.selectedSatellite?.id { engagedTpID = tp.id }
@@ -1041,7 +1066,7 @@ final class RigController: ObservableObject {
                 lastEngageSatTp = satTp
             }
             lastEngageKey = key
-            lastSentRx = 0; lastSentTx = 0; uplinkDeferTicks = 0
+            lastSentRx = 0; lastSentTx = 0; uplinkDeferTicks = 0; isoParkedRxRig = 0
             rigctldCurrentVFO.removeAll()     // re-select the VFO once after an engage
             ODLog.shared.log("engage \(sat.name)/\(tp.id): dl=\(dlMode.rawValue) ul=\(ulMode.rawValue) \(isFM ? "FM" : "linear") tone=\(tone.hz > 0 ? String(format: "%.1f Hz", tone.hz) : "off") (\(tone.source.rawValue))", category: "cat")
             await reconcileLayout(tp: tp)
@@ -1062,7 +1087,6 @@ final class RigController: ObservableObject {
         // the operator's dial; Doppler resumes on it next tick. The other leg is always
         // re-commanded from the updated offset below, so following never starves tuning.
         // The live tune mode decides whether (and which leg) the rule follows.
-        let tuneMode = config.tuning.tuneMode
         if config.tuning.followActive, !cwSendingHold {
             let followLeg = config.tuning.effectiveFollowLeg
             let last = (followLeg == .downlink) ? lastSentRx : lastSentTx
@@ -1108,35 +1132,55 @@ final class RigController: ObservableObject {
         if rrNow > 0 { leadSec *= 1.0 + 0.25 * min(1.0, rrNow / 1.5) }
         let when = Date().addingTimeInterval(leadSec)
         guard let look = try? OrbitPredictor.look(sat, observer: observer, at: when) else { return }
-        let offset = tp.isLinear ? Int64(config.tuning.passbandOffsetHz.rounded()) : 0
-        let downlink = tp.downlinkCenter + offset
-        let uplink: Int64 = {
-            let u = tp.uplinkCenter
-            guard tp.isLinear, u > 0 else { return u }
-            return (tp.invert ? u - offset : u + offset) + cwUplinkOffset
-        }()
         let cal = store.downlinkCalibrationHz(for: sat.id, transponder: tp.id, invert: tp.invert) + Double(config.tuning.calDownlinkHz)
-        let corrected = OrbitPredictor.dopplerFrequencies(downlinkHz: downlink, uplinkHz: uplink,
-                                                          rangeRateKmS: look.rangeRateKmS,
-                                                          downlinkCalibrationHz: cal,
-                                                          uplinkCalibrationHz: Double(config.tuning.calUplinkHz))
+        let hasUplink = tp.uplinkCenter > 0
+        // RX isofrequency: the receive dial is parked (read back each tick, so a dial move
+        // is honored) and the uplink is placed so your own signal returns on it.
+        var parkedRxReal: Int64?
+        if config.tuning.effectiveTuneMode == .isoRX,
+           IsoDoppler.eligible(tp, downlink: dlMode, uplink: ulMode, digital: useDataModeForDigital) {
+            parkedRxReal = await isoParkedRx(tp: tp, cal: cal, rangeRateKmS: rrNow, dlMode: dlMode)
+        }
+        let targets = DopplerPlanner.targets(tuning: config.tuning, tp: tp, downlinkMode: dlMode, uplinkMode: ulMode,
+                                             digital: useDataModeForDigital, uplinkExtraHz: cwUplinkOffset,
+                                             txRangeRateKmS: look.rangeRateKmS, rxRangeRateKmS: rrNow,
+                                             parkedRxHz: parkedRxReal, downlinkCalibrationHz: cal,
+                                             uplinkCalibrationHz: Double(config.tuning.calUplinkHz))
+        if targets.iso != isoActive { isoActive = targets.iso }
+        // ISO passband indicator: where the parked RX sits in the passband (heard at the
+        // RX range rate), so the Home slider and readouts show it. Moved in 10 Hz steps so
+        // the cards aren't re-rendered every tick.
+        if let heard = targets.heardOffsetHz, tp.isLinear, tp.bandwidth > 0 {
+            let half = Double(tp.bandwidth) / 2
+            let shown = min(half, max(-half, heard))
+            let current = config.tuning.passbandOffsetHz
+            if abs(shown - current) >= 10 || (abs(shown) >= half && shown != current) {
+                config.tuning.passbandOffsetHz = shown
+                clampPassband(tp)
+            }
+        }
         // Transverter LO: the rig tunes (real − LO).
-        let rxReal = corrected.rx, txReal = corrected.tx
+        let rxReal = targets.rx, txReal = targets.tx
         if downlinkDialHz != rxReal { downlinkDialHz = rxReal }
         if uplinkDialHz != txReal { uplinkDialHz = txReal }
         let rxRig = rxReal - config.tuning.xvtrDownlinkHz
         let txRig = txReal - config.tuning.xvtrUplinkHz
-        lastTargetTx = uplink > 0 ? txRig : 0
+        lastTargetTx = hasUplink ? txRig : 0
         lastTargetRx = rxRig
 
         // D2 — adaptive deadband: when the downlink Doppler is slewing fast (near TCA),
         // shrink the deadband so the dial updates more often exactly when it matters;
         // relax it back to the configured value away from TCA to spare the CI-V/BLE bus.
-        // Slew (Hz/s) = the per-tick change in the commanded downlink dial.
+        // Slew (Hz/s) = the per-tick change in the commanded downlink dial. With RX
+        // isofrequency the downlink is parked and the uplink carries both legs' Doppler
+        // (the parked RX's drift mapped through the transponder plus its own), so the
+        // commanded uplink's slew counts too.
         let nowTick = Date()
         let dt = max(0.02, nowTick.timeIntervalSince(lastTickTime))
-        let slewHzPerSec = lastTickRxReal == 0 ? 0 : abs(Double(rxReal - lastTickRxReal)) / dt
-        lastTickRxReal = rxReal; lastTickTime = nowTick
+        let rxSlew = lastTickRxReal == 0 ? 0 : abs(Double(rxReal - lastTickRxReal)) / dt
+        let txSlew = lastTickTxReal == 0 || txReal == 0 ? 0 : abs(Double(txReal - lastTickTxReal)) / dt
+        let slewHzPerSec = targets.iso ? max(rxSlew, txSlew) : rxSlew
+        lastTickRxReal = rxReal; lastTickTxReal = txReal; lastTickTime = nowTick
         // Ramp from the base deadband (slew ≤ 15 Hz/s) down to a floor (slew ≥ 35 Hz/s).
         // The floor is base/2 but never below 25 Hz and never ABOVE the base (so the tight
         // linear deadband is left alone; the coarse FM deadband is the one that benefits).
@@ -1149,17 +1193,26 @@ final class RigController: ObservableObject {
         // target dials, so a "connected but nothing moves" report is answerable.
         if Date().timeIntervalSince(lastFreqLogAt) >= 5 {
             lastFreqLogAt = Date()
-            ODLog.shared.log("tune rx=\(rxRig) tx=\(txRig) dl=\(dlMode.rawValue) ul=\(ulMode.rawValue)", category: "cat")
+            ODLog.shared.log("tune rx=\(rxRig) tx=\(txRig) dl=\(dlMode.rawValue) ul=\(ulMode.rawValue)\(targets.iso ? " iso" : "")", category: "cat")
         }
 
+        // Live tune mode: legs it leaves to the operator get no Doppler writes at all. A
+        // saved ISO choice that can't run here (option off, ineligible transponder) runs
+        // as "Uplink only".
+        await driveLinks(rxRig: rxRig, txRig: txRig, hasUplink: hasUplink, dlMode: dlMode, ulMode: ulMode,
+                         deadband: deadband, mode: targets.mode, follow: config.tuning.followActive)
+    }
+
+    /// Push one tick's dials (rig units) to the links, on the legs the tune mode drives.
+    private func driveLinks(rxRig: Int64, txRig: Int64, hasUplink: Bool, dlMode: RigMode, ulMode: RigMode,
+                            deadband: Int64, mode: CATTuneMode, follow: Bool) async {
         // During the settle window, hold Doppler off the followed leg (see follow block).
         let followLeg = config.tuning.effectiveFollowLeg
-        let settling = config.tuning.followActive && Date() < followSettleUntil
+        let settling = follow && Date() < followSettleUntil
         let settleDown = settling && followLeg == .downlink
         let settleUp = settling && followLeg == .uplink
-        // Live tune mode: legs it leaves to the operator get no Doppler writes at all.
-        let driveDownMode = tuneMode.drivesDownlink
-        let driveUp = tuneMode.drivesUplink && !cwSendingHold
+        let driveDownMode = mode.drivesDownlink
+        let driveUp = mode.drivesUplink && !cwSendingHold
         for link in links {
             // CW keyer sending: the uplink holds still; so does a downlink on the same VFO
             // (split, the FT-847 hold, a single-VFO radio). A full-duplex satellite radio's
@@ -1174,14 +1227,14 @@ final class RigController: ObservableObject {
                 }
             case .both:
                 // Downlink first (CardSat driveDownlink), then uplink.
-                let followUplink = config.tuning.followActive && followLeg == .uplink
+                let followUplink = follow && followLeg == .uplink
                 let dlMoved = driveDown && abs(rxRig - lastSentRx) >= deadband
                 if dlMoved, !settleDown { await sendFreq(link, leg: .downlink, hz: rxRig, mode: dlMode); lastSentRx = rxRig }
                 // Split rigs that swap VFOs to reach VFO B move the receiver on every uplink
                 // write, so give their uplink a wider deadband (never narrower than normal).
                 let ulDeadband = (link.split && splitNeedsSwap(link))
                     ? max(deadband, Int64(config.tuning.splitUplinkDeadbandHz)) : deadband
-                if driveUp, uplink > 0, !settleUp, abs(txRig - lastSentTx) >= ulDeadband {
+                if driveUp, hasUplink, !settleUp, abs(txRig - lastSentTx) >= ulDeadband {
                     if followUplink {
                         // OTR-uplink: write the uplink immediately (no defer) and LEAVE
                         // band access on the uplink, so the followed-uplink read stays
@@ -1205,7 +1258,7 @@ final class RigController: ObservableObject {
             case .downlink:
                 if driveDown, !settleDown, abs(rxRig - lastSentRx) >= deadband { await sendFreq(link, leg: .downlink, hz: rxRig, mode: dlMode); lastSentRx = rxRig }
             case .uplink:
-                if driveUp, uplink > 0, !settleUp, abs(txRig - lastSentTx) >= deadband { await sendFreq(link, leg: .uplink, hz: txRig, mode: ulMode); lastSentTx = txRig }
+                if driveUp, hasUplink, !settleUp, abs(txRig - lastSentTx) >= deadband { await sendFreq(link, leg: .uplink, hz: txRig, mode: ulMode); lastSentTx = txRig }
             }
         }
         // Feed-forward the current downlink residual (commanded target vs last-sent dial)
@@ -1214,6 +1267,39 @@ final class RigController: ObservableObject {
         // without CAT never sets this, so SSTV decoding is unaffected.
         let hasDownlink = driveDownMode && links.contains { $0.leg == .both || $0.leg == .downlink }
         SSTVDopplerFeed.set(hasDownlink ? Double(rxRig - lastSentRx) : 0)
+    }
+
+    /// RX isofrequency: the parked receive dial (real RF). Read back from the radio each
+    /// tick, so tuning the RX dial moves the operating point; the last value stands while a
+    /// read isn't safe (transmitting on a VFO the receiver shares) or the reply is off-band.
+    /// A radio that can't report its frequency keeps the last RX it was sent, or — never
+    /// tuned since the engage — is parked once where Doppler would put it now.
+    private func isoParkedRx(tp: TransponderRecord, cal: Double, rangeRateKmS: Double, dlMode: RigMode) async -> Int64? {
+        let xvtr = config.tuning.xvtrDownlinkHz
+        guard let link = followLink(for: .downlink) else { return nil }
+        let keyedOnRX = link.leg == .both && (link.split || link.txHold || !satRig(link)) && (pttKeyed || cwSendingHold)
+        if link.spec.canReadFreq {
+            if !keyedOnRX, let obs = await readLegFreq(link, leg: .downlink) {
+                let obsHz = Int64(obs)
+                if sameBand(obsHz, tp.downlinkCenter - xvtr) { isoParkedRxRig = obsHz }
+            }
+            if isoParkedRxRig == 0, lastSentRx != 0 { isoParkedRxRig = lastSentRx }
+            return isoParkedRxRig == 0 ? nil : isoParkedRxRig + xvtr
+        }
+        if isoParkedRxRig == 0 {
+            if lastSentRx != 0 {
+                isoParkedRxRig = lastSentRx
+            } else if !keyedOnRX {
+                let offset = tp.isLinear ? Int64(config.tuning.passbandOffsetHz.rounded()) : 0
+                let rx = OrbitPredictor.dopplerFrequencies(downlinkHz: tp.downlinkCenter + offset, uplinkHz: 0,
+                                                           rangeRateKmS: rangeRateKmS, downlinkCalibrationHz: cal).rx
+                if await sendFreq(link, leg: .downlink, hz: rx - xvtr, mode: dlMode) {
+                    isoParkedRxRig = rx - xvtr
+                    lastSentRx = isoParkedRxRig
+                }
+            }
+        }
+        return isoParkedRxRig == 0 ? nil : isoParkedRxRig + xvtr
     }
 
     /// Keep the passband trim inside the transponder and publish whether it's pinned at
@@ -1875,7 +1961,7 @@ final class RigController: ObservableObject {
         if links.contains(where: { $0.rxOnlyLayout }) {
             return "Transmit disabled: the radio is set up for a receive-only (beacon/telemetry) transponder."
         }
-        if let sat = trackedSatellite, let tp = transponder(for: sat), tp.uplinkCenter <= 0 {
+        if !moonTarget, let sat = trackedSatellite, let tp = transponder(for: sat), tp.uplinkCenter <= 0 {
             return "Transmit disabled: this \(sat.name) transponder has no uplink (receive only)."
         }
         return nil
@@ -2487,6 +2573,7 @@ extension RigController {
 
     /// The mode OrbitDeck would put on a leg for the current transponder, if known.
     func serverDerivedMode(leg: RigRole) -> RigMode? {
+        if moonTarget { return config.tuning.emeMode }
         // The satellite CAT is actually tuning (the engaged one during a locked pass).
         guard let sat = trackedSatellite, let tp = transponder(for: sat) else { return nil }
         var dl = RigMode.downlink(for: tp)
@@ -2552,6 +2639,55 @@ extension RigController {
         let result = await body()
         if took { isTicking = false }
         return result
+    }
+}
+
+// MARK: - Moon (EME) radio target
+
+extension RigController {
+    /// One tuning cycle on the Moon: own-echo Doppler f_rx = f_tx · (1 − 2ṙ/c) from the
+    /// topocentric Moon range rate, aimed (like the satellite loop) at the middle of the
+    /// next update interval. "Own echo" keeps TX on the entered frequency and moves RX;
+    /// "Fixed RX" keeps RX on it and pre-corrects TX. TX and RX share a band, so a single
+    /// radio gets the same-band layout (split VFO / the FT-847 hold).
+    fileprivate func moonTick(observer: ObserverSite) async {
+        let f = config.tuning.emeFrequencyHz
+        guard f > 0 else { return bailLog("no Moon (EME) frequency entered") }
+        bailLog("")
+        let mode: RigMode = config.tuning.emeMode == .usb ? .usb : .cw
+        let tp = MoonEME.transponder(frequencyHz: f, mode: mode)
+        let key = "moon|\(f)|\(mode.rawValue)"
+        // No mode, band or layout changes while the CW keyer is sending.
+        if key != lastEngageKey, cwSendingHold { return }
+        if key != lastEngageKey {
+            lastEngageKey = key
+            lastSentRx = 0; lastSentTx = 0; uplinkDeferTicks = 0; isoParkedRxRig = 0
+            rigctldCurrentVFO.removeAll()
+            if isoActive { isoActive = false }
+            ODLog.shared.log("engage Moon (EME) \(f) Hz \(mode.rawValue) \(config.tuning.emeDoppler.rawValue)", category: "cat")
+            await reconcileLayout(tp: tp)
+            await applyBandAssignment(tp: tp)
+            await alignSplitBand(tp: tp)
+            await applyModes(dlMode: mode, ulMode: mode, isFM: false, toneHz: 0)
+        }
+        let leadSec = (Double(config.tuning.leadMs) + Double(config.effectiveUpdateMs) * 0.5) / 1000.0
+        let rr = MoonEME.rangeRateKmS(site: observer, at: Date().addingTimeInterval(leadSec))
+        let dials = MoonEME.dials(frequencyHz: f, rangeRateKmS: rr, mode: config.tuning.emeDoppler)
+        // The global oscillator trims apply as on a satellite; transverter LOs too.
+        let rxReal = dials.rx + Int64(config.tuning.calDownlinkHz)
+        let txReal = dials.tx + Int64(config.tuning.calUplinkHz)
+        if downlinkDialHz != rxReal { downlinkDialHz = rxReal }
+        if uplinkDialHz != txReal { uplinkDialHz = txReal }
+        let rxRig = rxReal - config.tuning.xvtrDownlinkHz
+        let txRig = txReal - config.tuning.xvtrUplinkHz
+        lastTargetTx = txRig
+        lastTargetRx = rxRig
+        if Date().timeIntervalSince(lastFreqLogAt) >= 5 {
+            lastFreqLogAt = Date()
+            ODLog.shared.log(String(format: "tune Moon rx=%lld tx=%lld rr=%+.4f km/s", rxRig, txRig, rr), category: "cat")
+        }
+        await driveLinks(rxRig: rxRig, txRig: txRig, hasUplink: true, dlMode: mode, ulMode: mode,
+                         deadband: Int64(config.tuning.linearDeadbandHz), mode: .full, follow: false)
     }
 }
 
