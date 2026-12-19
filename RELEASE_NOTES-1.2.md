@@ -13,6 +13,11 @@ Builds so far: 1.2 (1), in progress. The build each item landed in is shown in b
 - **Live Activity fixes** — readable in Light Mode, no more cut-off times or names in the Dynamic Island on narrow islands, and a clearer Apple Watch Smart Stack layout. [1]
 - **IC-705 / IC-905 Bluetooth** — OrbitDeck now shares the radio's single per-phone pairing with other apps on the same iPhone. After updating, delete the old "ORBITDECK APP" entry on the radio and pair once more (Pairing Reception). [1]
 - **iPhone Duo and narrow screens** — drop-down menus, pass lists and detail cards adapt to the folded and unfolded displays instead of squeezing or shrinking text. [1]
+- **Send CW from your phone** — macros (F1–F12 with {MYCALL}/{CALL}/{SAVEQSO}…), a live type-ahead keyboard and instant Stop, through the radio's own keyer (Icom, Kenwood, FlexRadio) or as MCW audio; CW-uplink toggle for linear transponders. [1]
+- **FlexRadio SmartSDR** — FLEX-6000/8000 and Aurora over your network: two slices, full duplex, Doppler, PTT and CW. [1]
+- **Moon** — Moon rise/set in Next Passes, the Moon on the map, and EME Doppler for the radio ("Track Moon"). [1]
+- **More rotators** — Green Heron RT-21 and Hy-Gain DCU-1, SPID MD-01/02 over the network, AntRunner; a North end-stop guard and a GS-232 command gap. [1]
+- **SSDV pictures, Audio Explorer, satellite notices** — decode SSDV images from packet satellites, browse pass recordings as a zoomable waveform with markers, and see when a satellite is off or inactive. [1]
 
 ---
 
@@ -53,6 +58,21 @@ Builds so far: 1.2 (1), in progress. The build each item landed in is shown in b
 - **iPhone side of the link** — the WatchConnectivity session starts at app launch instead of after the catalog loads, so a watch request on a cold launch gets an answer. Syncs are serialized so a request and a scheduled replan can't plan twice at once. [1]
 - **`-odWatchSamplePasses`** (DEBUG launch argument for the watch app) — shows five sample passes, one in progress, for simulator testing and screenshots without a phone link. The watch simulator's WatchConnectivity daemon is unreliable. [1]
 
+## OscarWatch-Tracker parity (behavioral reference only; no GPL code used)
+
+- **CW keying over CAT** — Icom CI-V `17` (30-char frames, `17 FF` stop, speed `14 0C`), Kenwood `KY`/`KS` with buffer polling, FlexRadio CWX. New `PTTOwner.cw` lease (FT4/packet/voice refused while sending; stopped by max key time, Stop all, disconnect, background). Uplink Doppler held while text is on the air; same-VFO downlink held too. F1–F12 macros with `{MYCALL} {CALL} {GRID} {RST} {SAT} {SAVEQSO}`, live keyboard, WPM pushed on connect/change only. MCW audio fallback for radios without a CAT keyer. **CW uplink** toggle (linear transponders) with a pitch offset so your signal returns as a tone. Tests: `CWKeyerTests`. [1]
+- **RX isofrequency Doppler ("ISO")** — opt-in (Settings → Rig Control → Tuning). RX parked, uplink set so your return lands on the parked RX all pass (non-inverting and inverting); only on linear SSB/CW rows, otherwise runs as Uplink only. Saved ISO choice survives turning the option off. Tests: `IsoDopplerAndEMETests`. [1]
+- **Moon (EME)** — "Moon (EME)" card on Radio: Track Moon (optionally the rotator too), own-echo or fixed-RX Doppler from the topocentric range rate, live az/el, Doppler and path loss. Next Passes: optional Moon rise/set rows (in-progress windows, short windows, detail sheet), kept out of alarms, hams.at, Live Activity and the watch. Ground track: Moon marker and visibility ring. Tests: `MoonWindowTests`. [1]
+- **FlexRadio SmartSDR CAT** — FLEX-6300…8600M and Aurora AU-510/520 over TCP 4992: slice planning (adopt or create), antennas, full duplex for cross-band, `slice tune` Doppler with status read-back (follow-dial/ISO), `xmit` PTT, CWX, CTCSS. Discovery listener is built but iOS needs the multicast entitlement to receive the broadcast, so **enter the radio's IP**. No DAX audio. Tests: `FlexRadioTests` (incl. a fake radio on localhost). [1]
+- **Rotators** — North end-stop guard for 0–360° rotators (no short-way moves across North, hysteresis near North, park sent once) and seam handling for ±180°/450°; GS-232 command gap (0–1000 ms, default 150) with latest-target coalescing; Hy-Gain DCU-1 and Green Heron RT-21 (azimuth); SPID MD-01/02 over TCP (port 23) with opt-in below-horizon park; AntRunner (GRBL over BLE serial). `docs/rotator.html` updated. Tests: `RotatorParityTests`. [1]
+- **Log** — ADIF `SAT_MODE` (e.g. "U/V", derived from the uplink/downlink bands, overridable); POTA/SOTA/WWFF references (own and theirs, default "my reference", ADIF in/out, shown with "Show award references"); LoTW SAT_NAME map extended (QMR-KWT-2 → RS95S, HADES → SO-121/124/125, Tevel, Fox, GreenCube…). Tests: `LogFT4ExtrasTests`. [1]
+- **FT4** — optional "Sound when someone calls me" (rate-limited; haptic only when the phone's audio could reach the radio); "Mark worked stations" (Off / Any satellite / This satellite) from a cached log index; optional TX audio delay after PTT. [1]
+- **Satellite notices** — SatNOGS transmitter/satellite status (inactive, dead, re-entered, future), AMSAT "no Heard reports" hint, and your own notes per satellite; badges in lists, banners on Radio and pass detail. Per-satellite packet TXD and FT4 TX audio delay overrides. Tests: `SatelliteNoticeTests`. [1]
+- **9600 G3RUH packet** — four equalized receive branches (flat, two high-frequency lifts, low-frequency restore) for data ports that roll off or are AC-coupled; stricter Auto 9600 selection; hints that 9600 needs the radio's data port and a USB/Icom network audio path. Tests: `G3RUHRobustnessTests`. [1]
+- **SSDV picture receive** — from 1200/9600 packet frames (with or without sync byte), CRC-32 and RS(255,223) repair, partial pictures with gray gaps, autosave to the SSTV gallery; toggle on the Packet card, auto-listen for SSDV satellites. Written from the public format description. Tests: `SSDVTests`. [1]
+- **Audio Explorer** — tap a recording in Log: zoomable waveform and spectrogram (cached beside the clip), playback with skips, UTC at the playhead, AOS/TCA/LOS markers and your own markers. Tests: `AudioExplorerTests`. [1]
+- **Fix** — the iPhone could hang on launch (white screen) when two watch syncs overlapped; the waiting sync spun on the main actor. [1]
+
 ## Known issues / follow-ups
 
 - iPhone Duo unfolded: Auto Switching opened from the sidebar starts scrolled, hiding its title and Edit button until pulled down.
@@ -61,3 +81,6 @@ Builds so far: 1.2 (1), in progress. The build each item landed in is shown in b
 - Watch: the template test targets (`OrbitDeckWatch Watch AppTests`, `…UITests`) only hold Xcode's placeholder tests — fill or delete them in Xcode. Payload logic is covered by `WatchPayloadTests` in the iPhone tests.
 - Watch: complication / Smart Stack widget for the next pass; opening the watch app from the Live Activity (`WKSupportsLiveActivityLaunchAttributeTypes`).
 - Website: document the watch app and the layout changes; new screenshots (watch, iPhone Duo).
+- Website/help: document CW keying, ISO Doppler, Moon/EME, FlexRadio, new rotators, SSDV, Audio Explorer, notices.
+- Hardware/on-air verification needed for all new radio, rotator, modem and SSDV paths (none tested on real equipment yet).
+- FlexRadio discovery needs the `com.apple.developer.networking.multicast` entitlement (request from Apple) — manual IP until then.

@@ -243,7 +243,7 @@ struct SettingsView: View {
                 } label: {
                     Label("CAT / rig control", systemImage: "antenna.radiowaves.left.and.right")
                 }
-                Text("Doppler-tune your transceiver from OrbitDeck over a BLE serial adapter or an Icom network (Wi-Fi) connection. Control is on the Home screen once a radio is configured.")
+                Text("Doppler-tune your transceiver from OrbitDeck over a BLE serial adapter, an Icom network (Wi-Fi) connection or a FlexRadio on your network. Control is on the Home screen once a radio is configured.")
                     .font(.caption).foregroundStyle(ODTheme.muted)
             }
 

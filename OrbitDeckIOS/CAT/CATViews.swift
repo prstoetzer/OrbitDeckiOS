@@ -18,7 +18,7 @@ struct RigControlSettingsView: View {
         Form {
             Section {
                 Toggle("Enable CAT control", isOn: bind(\.enabled))
-                Text("Drive your transceiver's frequency (Doppler tuning) from OrbitDeck over a BLE serial adapter or an Icom network (Wi-Fi) connection. Bluetooth Classic (SPP) adapters are not supported on iOS.")
+                Text("Drive your transceiver's frequency (Doppler tuning) from OrbitDeck over a BLE serial adapter, an Icom network (Wi-Fi) connection or a FlexRadio SmartSDR radio on your network. Bluetooth Classic (SPP) adapters are not supported on iOS.")
                     .font(.caption).foregroundStyle(ODTheme.muted)
             }
 
