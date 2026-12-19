@@ -2161,13 +2161,27 @@ final class WatchSyncService: NSObject, ObservableObject {
     /// The last payload, for replying to a watch's request without replanning.
     private var latest: Data?
 
+    private var activated = false
+    /// The sync in progress, so overlapping triggers (the loop, a watch request,
+    /// activation) wait for one plan instead of each running SGP4.
+    private var inFlight: Task<Void, Never>?
+
+    /// Starts WatchConnectivity. Called from the app's init, so a watch request
+    /// that wakes OrbitDeck in the background gets an answer (empty until the
+    /// catalog has loaded) instead of timing out while `attach` waits for it.
+    func activate() {
+        guard !activated, WCSession.isSupported() else { return }
+        activated = true
+        let session = WCSession.default
+        session.delegate = self
+        session.activate()
+    }
+
     func attach(store: OrbitStore, autoSwitch: AutoSwitchController) {
         self.store = store
         self.autoSwitch = autoSwitch
         guard WCSession.isSupported() else { return }
-        let session = WCSession.default
-        session.delegate = self
-        session.activate()
+        activate()
         loop?.cancel()
         loop = Task { [weak self] in
             while !Task.isCancelled {
@@ -2192,7 +2206,15 @@ final class WatchSyncService: NSObject, ObservableObject {
 
     /// Replan and send when the candidates, site or elements change, the first
     /// listed pass has ended, or the last copy is half an hour old.
-    func syncIfNeeded(force: Bool = false, now: Date = .now) async {
+    func syncIfNeeded(force: Bool = false) async {
+        while let running = inFlight { await running.value }
+        let task = Task { await self.sync(force: force, now: .now) }
+        inFlight = task
+        await task.value
+        if inFlight == task { inFlight = nil }
+    }
+
+    private func sync(force: Bool, now: Date) async {
         guard canSend, let store, let autoSwitch, !store.satellites.isEmpty,
               !FactoryResetService.didReset else { return }
         let inputs = LiveActivityController.inputs(store: store, autoSwitch: autoSwitch)

@@ -2,39 +2,34 @@ import SwiftUI
 
 /// The pass list: the satellites the iPhone plans for (auto-switch priorities, else
 /// favorites), earliest first, with a live countdown on each row.
+///
+/// Performance: nothing here redraws on a fixed clock. Countdowns are timer text
+/// (the system ticks them), the list redraws only when a pass rises or sets, and
+/// the detail screen redraws only its live sky section, once a second, during the
+/// pass. 1.2 (1) rebuilt the whole detail screen every second (with new date
+/// formatters each time) and the whole list every minute, which made the app
+/// sluggish on a real watch and could drop the detail screen mid-tap.
 struct ContentView: View {
     @EnvironmentObject private var store: WatchStore
 
     var body: some View {
         NavigationStack {
-            // Redraw each minute so passes drop off the list as they set (the
-            // countdowns themselves are timer text and tick on their own).
-            TimelineView(.everyMinute) { context in
-                content(at: context.date)
-            }
-            .navigationTitle("OrbitDeck")
-        }
-    }
-
-    @ViewBuilder
-    private func content(at now: Date) -> some View {
-        if let payload = store.payload, !payload.upcoming(at: now).isEmpty {
-            List {
-                ForEach(payload.upcoming(at: now)) { pass in
-                    NavigationLink(value: pass) {
-                        PassRow(pass: pass, utc: payload.utc, now: now)
+            Group {
+                if let payload = store.payload {
+                    PassList(payload: payload, isRequesting: store.isRequesting) {
+                        store.requestRefresh(force: true)
+                    }
+                } else {
+                    EmptyStateView(hasPayload: false, isRequesting: store.isRequesting) {
+                        store.requestRefresh(force: true)
                     }
                 }
-                Section {
-                    UpdatedFooter(payload: payload, isRequesting: store.isRequesting)
-                }
             }
+            .navigationTitle("OrbitDeck")
+            // Declared once, outside anything that redraws, so a pushed pass stays
+            // pushed when the list updates underneath it.
             .navigationDestination(for: OrbitDeckWatchPayload.Pass.self) { pass in
-                PassDetailView(pass: pass, utc: payload.utc)
-            }
-        } else {
-            EmptyStateView(hasPayload: store.payload != nil, isRequesting: store.isRequesting) {
-                store.requestRefresh()
+                PassDetailView(pass: pass, utc: store.payload?.utc ?? true)
             }
         }
     }
@@ -44,22 +39,52 @@ extension OrbitDeckWatchPayload.Pass: Hashable {
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
 }
 
+/// Redraws when a pass rises (its row switches to the LOS countdown) or sets (it
+/// drops off the list), and at no other time.
+private struct PassList: View {
+    let payload: OrbitDeckWatchPayload
+    let isRequesting: Bool
+    let refresh: () -> Void
+
+    var body: some View {
+        let now = Date.now
+        let events = payload.passes.flatMap { [$0.aos, $0.los] }.filter { $0 > now }.sorted()
+        TimelineView(.explicit([now] + events)) { context in
+            let passes = payload.upcoming(at: context.date)
+            if passes.isEmpty {
+                EmptyStateView(hasPayload: true, isRequesting: isRequesting, refresh: refresh)
+            } else {
+                List {
+                    ForEach(passes) { pass in
+                        NavigationLink(value: pass) {
+                            PassRow(pass: pass, utc: payload.utc, drawnAt: context.date)
+                        }
+                    }
+                    Section {
+                        UpdatedFooter(payload: payload, isRequesting: isRequesting)
+                    }
+                }
+            }
+        }
+    }
+}
+
 // MARK: - Rows
 
 private struct PassRow: View {
     let pass: OrbitDeckWatchPayload.Pass
     let utc: Bool
-    let now: Date
+    /// When the list was last drawn (the timer's start; it counts down to its end).
+    let drawnAt: Date
 
-    private var inPass: Bool { pass.aos <= now }
+    private var inPass: Bool { pass.aos <= drawnAt }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(WatchFormat.shortName(pass.satellite))
                 .font(.headline)
                 .lineLimit(1)
-                .minimumScaleFactor(0.7)
-            // "↑ 14:05Z · 54°" (rising at) or "↓ 14:16Z" while up.
+            // "↗ 14:05Z · 54°" (rises at) or "↘ 14:16Z · 54°" (sets at) while up.
             HStack(spacing: 4) {
                 Image(systemName: inPass ? "arrow.down.right" : "arrow.up.right")
                     .font(.caption2.weight(.bold))
@@ -69,15 +94,15 @@ private struct PassRow: View {
             }
             .font(.footnote.monospacedDigit())
             .lineLimit(1)
-            .minimumScaleFactor(0.8)
-            Text(timerInterval: now...max(now, inPass ? pass.los : pass.aos), countsDown: true)
+            // Timer text: the system updates it every second without redrawing the row.
+            Text(timerInterval: drawnAt...max(drawnAt, inPass ? pass.los : pass.aos), countsDown: true)
                 .font(.title3.monospacedDigit().weight(.semibold))
                 .foregroundStyle(inPass ? .orange : .green)
                 .lineLimit(1)
         }
         .padding(.vertical, 2)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(WatchFormat.spokenSummary(pass, utc: utc, now: now))
+        .accessibilityLabel(WatchFormat.spokenSummary(pass, utc: utc, inPass: inPass))
     }
 }
 
@@ -135,55 +160,95 @@ private struct EmptyStateView: View {
 // MARK: - Detail
 
 /// One pass: countdown, the AOS / max / LOS facts, and during the pass a sky
-/// pointer that follows the satellite (interpolated from the iPhone's track).
+/// plot that follows the satellite (interpolated from the iPhone's track).
+/// Only the live section redraws, and only during the pass.
 private struct PassDetailView: View {
     let pass: OrbitDeckWatchPayload.Pass
     let utc: Bool
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            let now = context.date
-            let inPass = pass.aos <= now && now < pass.los
-            ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
-                    // The title shows the short name; spell out the full one only when it differs.
-                    if WatchFormat.shortName(pass.satellite) != pass.satellite {
-                        Text(pass.satellite)
-                            .font(.headline)
-                            .lineLimit(2)
-                    }
-                    if now < pass.los {
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text(inPass ? "LOS in" : "AOS in")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                            Text(timerInterval: now...(inPass ? pass.los : pass.aos), countsDown: true)
-                                .font(.title2.monospacedDigit().weight(.semibold))
-                                .foregroundStyle(inPass ? .orange : .green)
-                                .lineLimit(1)
-                        }
-                    } else {
-                        Text("Pass ended").foregroundStyle(.secondary)
-                    }
-                    if inPass, let look = pass.look(at: now) {
-                        SkyPointer(pass: pass, look: look)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 110)
-                        HStack {
-                            Fact(title: "AZ", value: "\(Int(look.azimuth.rounded()))° \(WatchFormat.compass(look.azimuth))")
-                            Spacer(minLength: 4)
-                            Fact(title: "EL", value: "\(Int(look.elevation.rounded()))°", alignment: .trailing)
-                        }
-                    }
-                    Divider()
-                    FactRow(title: "AOS", value: "\(WatchFormat.clock(pass.aos, utc: utc)) \(WatchFormat.compass(pass.aosAzimuth))")
-                    FactRow(title: "Max", value: "\(Int(pass.maxElevation.rounded()))° at \(WatchFormat.clock(pass.tca, utc: utc))")
-                    FactRow(title: "LOS", value: "\(WatchFormat.clock(pass.los, utc: utc)) \(WatchFormat.compass(pass.losAzimuth))")
-                    FactRow(title: "Length", value: WatchFormat.duration(pass.duration))
+        ScrollView {
+            VStack(alignment: .leading, spacing: 8) {
+                // The title shows the short name; spell out the full one only when it differs.
+                if WatchFormat.shortName(pass.satellite) != pass.satellite {
+                    Text(pass.satellite)
+                        .font(.headline)
+                        .lineLimit(2)
                 }
+                TimelineView(PassSchedule(aos: pass.aos, los: pass.los)) { context in
+                    LiveSection(pass: pass, now: context.date)
+                }
+                Divider()
+                FactRow(title: "AOS", value: "\(WatchFormat.clock(pass.aos, utc: utc)) \(WatchFormat.compass(pass.aosAzimuth))")
+                FactRow(title: "Max", value: "\(Int(pass.maxElevation.rounded()))° at \(WatchFormat.clock(pass.tca, utc: utc))")
+                FactRow(title: "LOS", value: "\(WatchFormat.clock(pass.los, utc: utc)) \(WatchFormat.compass(pass.losAzimuth))")
+                FactRow(title: "Length", value: WatchFormat.duration(pass.duration))
             }
         }
         .navigationTitle(WatchFormat.shortName(pass.satellite))
+    }
+}
+
+/// Redraws at the draw time, at AOS, once a second during the pass (once a minute
+/// with the wrist down / Always On), and at LOS — never before AOS or after LOS,
+/// where the countdown is timer text that ticks by itself.
+private struct PassSchedule: TimelineSchedule {
+    let aos: Date
+    let los: Date
+
+    func entries(from start: Date, mode: TimelineScheduleMode) -> AnyIterator<Date> {
+        let step: TimeInterval = mode == .lowFrequency ? 60 : 1
+        var last: Date?
+        return AnyIterator {
+            guard let previous = last else { last = start; return start }
+            let next: Date
+            if previous < aos {
+                next = aos
+            } else if previous.addingTimeInterval(step) < los {
+                next = previous.addingTimeInterval(step)
+            } else if previous < los {
+                next = los
+            } else {
+                return nil
+            }
+            last = next
+            return next
+        }
+    }
+}
+
+/// The countdown and, during the pass, where to look.
+private struct LiveSection: View {
+    let pass: OrbitDeckWatchPayload.Pass
+    let now: Date
+
+    var body: some View {
+        let inPass = pass.aos <= now && now < pass.los
+        VStack(alignment: .leading, spacing: 8) {
+            if now < pass.los {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(inPass ? "LOS in" : "AOS in")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Text(timerInterval: now...(inPass ? pass.los : pass.aos), countsDown: true)
+                        .font(.title2.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(inPass ? .orange : .green)
+                        .lineLimit(1)
+                }
+            } else {
+                Text("Pass ended").foregroundStyle(.secondary)
+            }
+            if inPass, let look = pass.look(at: now) {
+                SkyPlot(pass: pass, look: look)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 110)
+                HStack {
+                    Fact(title: "AZ", value: "\(Int(look.azimuth.rounded()))° \(WatchFormat.compass(look.azimuth))")
+                    Spacer(minLength: 4)
+                    Fact(title: "EL", value: "\(Int(look.elevation.rounded()))°", alignment: .trailing)
+                }
+            }
+        }
     }
 }
 
@@ -195,7 +260,7 @@ private struct Fact: View {
     var body: some View {
         VStack(alignment: alignment, spacing: 0) {
             Text(title).font(.caption2).foregroundStyle(.secondary)
-            Text(value).font(.body.monospacedDigit().weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
+            Text(value).font(.body.monospacedDigit().weight(.semibold)).lineLimit(1)
         }
         .accessibilityElement(children: .combine)
     }
@@ -215,7 +280,7 @@ private struct FactRow: View {
             }
             VStack(alignment: .leading, spacing: 0) {
                 Text(title).foregroundStyle(.secondary)
-                Text(value).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                Text(value).monospacedDigit().lineLimit(1)
             }
         }
         .font(.footnote)
@@ -223,41 +288,37 @@ private struct FactRow: View {
     }
 }
 
-/// A small sky plot: north up, horizon at the rim, zenith in the center; the pass
-/// track and a dot where the satellite is now.
-private struct SkyPointer: View {
+/// A small sky plot drawn in one Canvas pass: north up, horizon at the rim,
+/// zenith in the center, the pass track and a dot where the satellite is now.
+private struct SkyPlot: View {
     let pass: OrbitDeckWatchPayload.Pass
     let look: (azimuth: Double, elevation: Double)
 
     var body: some View {
-        GeometryReader { geo in
-            let size = min(geo.size.width, geo.size.height)
-            let radius = size / 2 - 6
-            let center = CGPoint(x: geo.size.width / 2, y: geo.size.height / 2)
-            ZStack {
-                Circle().stroke(.secondary.opacity(0.5), lineWidth: 1)
-                    .frame(width: radius * 2, height: radius * 2)
-                Circle().stroke(.secondary.opacity(0.25), lineWidth: 1)
-                    .frame(width: radius, height: radius)
-                Text("N").font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary)
-                    .position(x: center.x, y: center.y - radius - 1)
-                Path { path in
-                    let count = min(pass.trackOffsets.count, pass.trackAzimuths.count, pass.trackElevations.count)
-                    for i in 0..<count {
-                        let p = Self.point(az: Double(pass.trackAzimuths[i]) / 10,
-                                           el: Double(pass.trackElevations[i]) / 10,
-                                           center: center, radius: radius)
-                        if i == 0 { path.move(to: p) } else { path.addLine(to: p) }
-                    }
-                }
-                .stroke(.cyan.opacity(0.6), lineWidth: 2)
-                Circle()
-                    .fill(.orange)
-                    .frame(width: 10, height: 10)
-                    .position(Self.point(az: look.azimuth, el: look.elevation, center: center, radius: radius))
+        Canvas { context, size in
+            let radius = min(size.width, size.height) / 2 - 6
+            let center = CGPoint(x: size.width / 2, y: size.height / 2)
+            context.stroke(Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius,
+                                                  width: radius * 2, height: radius * 2)),
+                           with: .color(.gray.opacity(0.6)), lineWidth: 1)
+            context.stroke(Path(ellipseIn: CGRect(x: center.x - radius / 2, y: center.y - radius / 2,
+                                                  width: radius, height: radius)),
+                           with: .color(.gray.opacity(0.3)), lineWidth: 1)
+            context.draw(Text("N").font(.system(size: 9, weight: .bold)).foregroundStyle(.gray),
+                         at: CGPoint(x: center.x, y: center.y - radius - 1))
+            var track = Path()
+            let count = min(pass.trackOffsets.count, pass.trackAzimuths.count, pass.trackElevations.count)
+            for i in 0..<count {
+                let p = Self.point(az: Double(pass.trackAzimuths[i]) / 10, el: Double(pass.trackElevations[i]) / 10,
+                                   center: center, radius: radius)
+                if i == 0 { track.move(to: p) } else { track.addLine(to: p) }
             }
+            context.stroke(track, with: .color(.cyan.opacity(0.6)), lineWidth: 2)
+            let dot = Self.point(az: look.azimuth, el: look.elevation, center: center, radius: radius)
+            context.fill(Path(ellipseIn: CGRect(x: dot.x - 5, y: dot.y - 5, width: 10, height: 10)),
+                         with: .color(.orange))
         }
-        .accessibilityElement(children: .ignore)
+        .accessibilityElement()
         .accessibilityLabel("Satellite at azimuth \(Int(look.azimuth.rounded())) degrees, \(WatchFormat.spokenCompass(look.azimuth)), elevation \(Int(look.elevation.rounded())) degrees")
     }
 
@@ -270,6 +331,7 @@ private struct SkyPointer: View {
 
 // MARK: - Formatting
 
+@MainActor
 enum WatchFormat {
     /// "ISS (ZARYA)" → "ISS", "AO-7_[U/v]" → "AO-7".
     static func shortName(_ name: String) -> String {
@@ -278,25 +340,23 @@ enum WatchFormat {
         return short.isEmpty ? name : short
     }
 
-    static func clock(_ date: Date, utc: Bool) -> String {
-        let formatter = DateFormatter()
-        if utc {
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.timeZone = TimeZone(secondsFromGMT: 0)
-            formatter.dateFormat = "HH:mm'Z'"
-        } else {
-            formatter.timeStyle = .short
-        }
-        return formatter.string(from: date)
-    }
-
-    static func spokenClock(_ date: Date, utc: Bool) -> String {
-        guard utc else { return clock(date, utc: false) }
+    /// Built once: creating a DateFormatter is expensive, and 1.2 (1) built one
+    /// for every time shown, on every redraw.
+    private static let utcClock: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
         formatter.dateFormat = "HH:mm"
-        return formatter.string(from: date) + " UTC"
+        return formatter
+    }()
+
+    /// "14:05Z", or the local short time ("2:05 PM") following the watch's settings.
+    static func clock(_ date: Date, utc: Bool) -> String {
+        utc ? utcClock.string(from: date) + "Z" : date.formatted(date: .omitted, time: .shortened)
+    }
+
+    static func spokenClock(_ date: Date, utc: Bool) -> String {
+        utc ? utcClock.string(from: date) + " UTC" : date.formatted(date: .omitted, time: .shortened)
     }
 
     static func duration(_ seconds: TimeInterval) -> String {
@@ -319,8 +379,8 @@ enum WatchFormat {
     static func compass(_ azimuth: Double) -> String { points[index(azimuth)] }
     static func spokenCompass(_ azimuth: Double) -> String { spokenPoints[index(azimuth)] }
 
-    static func spokenSummary(_ pass: OrbitDeckWatchPayload.Pass, utc: Bool, now: Date) -> String {
-        let timing = pass.aos <= now
+    static func spokenSummary(_ pass: OrbitDeckWatchPayload.Pass, utc: Bool, inPass: Bool) -> String {
+        let timing = inPass
             ? "overhead, sets at \(spokenClock(pass.los, utc: utc))"
             : "rises at \(spokenClock(pass.aos, utc: utc)) in the \(spokenCompass(pass.aosAzimuth))"
         return "\(pass.satellite), \(timing), maximum elevation \(Int(pass.maxElevation.rounded())) degrees"
@@ -332,36 +392,11 @@ enum WatchFormat {
 }
 
 #if DEBUG
-/// Sample passes for previews: one in progress (sky plot live) and three upcoming.
-private enum PreviewData {
-    static func pass(_ name: String, norad: UInt, aosIn minutes: Double, length: Double,
-                     maxEl: Double, from az0: Double, to az1: Double) -> OrbitDeckWatchPayload.Pass {
-        let aos = Date().addingTimeInterval(minutes * 60)
-        let steps = 20
-        let offsets = (0...steps).map { Int(length * 60 * Double($0) / Double(steps)) }
-        let az = (0...steps).map { Int(((az0 + (az1 - az0) * Double($0) / Double(steps)) * 10).rounded()) }
-        let el = (0...steps).map { Int((sin(Double.pi * Double($0) / Double(steps)) * maxEl * 10).rounded()) }
-        return OrbitDeckWatchPayload.Pass(
-            satellite: name, norad: norad, aos: aos, tca: aos.addingTimeInterval(length * 30),
-            los: aos.addingTimeInterval(length * 60), maxElevation: maxEl, aosAzimuth: az0, losAzimuth: az1,
-            trackOffsets: offsets, trackAzimuths: az, trackElevations: el)
-    }
-
-    static let payload = OrbitDeckWatchPayload(
-        generatedAt: Date(), siteName: "Home", utc: true, priorities: false,
-        passes: [
-            pass("SO-50", norad: 27607, aosIn: -4, length: 12, maxEl: 48, from: 200, to: 30),
-            pass("ISS (ZARYA)", norad: 25544, aosIn: 23, length: 10, maxEl: 72, from: 300, to: 120),
-            pass("TEVEL2-9 (RADFXSAT-2)", norad: 99001, aosIn: 61, length: 13, maxEl: 18, from: 10, to: 160),
-            pass("AO-91", norad: 43017, aosIn: 140, length: 14, maxEl: 35, from: 160, to: 340),
-        ])
-}
-
 #Preview("Sample passes") {
-    ContentView().environmentObject(WatchStore(preview: PreviewData.payload))
+    ContentView().environmentObject(WatchStore(preview: WatchStore.samplePayload()))
 }
 
 #Preview("Pass in progress") {
-    NavigationStack { PassDetailView(pass: PreviewData.payload.passes[0], utc: true) }
+    NavigationStack { PassDetailView(pass: WatchStore.samplePayload().passes[0], utc: true) }
 }
 #endif

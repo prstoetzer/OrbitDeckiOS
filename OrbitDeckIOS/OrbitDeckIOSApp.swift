@@ -22,6 +22,8 @@ struct OrbitDeckIOSApp: App {
         // Background refresh for the next-pass Live Activity; must be registered
         // before launch finishes, including a cold launch in the background.
         LiveActivityController.registerBackgroundRefresh()
+        // Listen for the watch from the start (see WatchSyncService.activate).
+        WatchSyncService.shared.activate()
     }
 
     var body: some Scene {
