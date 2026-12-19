@@ -751,6 +751,17 @@ struct HomeFT4Card: View {
         return FT4Engine.isGrid(grid4) ? "CQ \(myCall) \(grid4)" : "CQ \(myCall)"
     }
 
+    /// TX audio start delay, global or (with "Use for <satellite> only") per satellite.
+    private var ft4AudioDelayControl: some View {
+        let satellite = store.selectedSatellite
+        return PerSatelliteDelayControl(
+            title: "TX audio delay", global: $ft4.txAudioDelayMs,
+            override: satellite.flatMap { store.txDelayOverride(for: $0.id).ft4AudioDelayMs },
+            setOverride: { ms in if let id = satellite?.id { store.setFT4AudioDelayOverride(ms, for: id) } },
+            satelliteName: satellite?.name,
+            range: SatelliteTxDelayOverride.ft4Range, step: 50)
+    }
+
     /// Watchdog, waterfall and decoder options.
     private var decoderSetup: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -760,6 +771,9 @@ struct HomeFT4Card: View {
                         value: $ft4.watchdogMinutes, in: 2...15).font(.caption)
             }
             Text("Stops transmitting (CQ, auto-sequence or a repeated message) when nothing addressed to you has been decoded for that long.")
+                .font(.caption2).foregroundStyle(ODTheme.muted)
+            ft4AudioDelayControl.font(.caption)
+            Text("Waits this long after CAT keys the radio before the TX audio starts, for an amplifier or sequencer that needs time to switch. Not used with VOX.")
                 .font(.caption2).foregroundStyle(ODTheme.muted)
             HStack {
                 Text("Waterfall").font(.caption)
@@ -1311,6 +1325,17 @@ struct HomePacketCard: View {
         return (km, brg)
     }
 
+    /// TXD, global or (with "Use for <satellite> only") for the selected satellite.
+    private var packetTxDelayControl: some View {
+        let satellite = store.selectedSatellite
+        return PerSatelliteDelayControl(
+            title: "TX delay", global: $packet.settings.txDelayMs,
+            override: satellite.flatMap { store.txDelayOverride(for: $0.id).packetTxDelayMs },
+            setOverride: { ms in if let id = satellite?.id { store.setPacketTxDelayOverride(ms, for: id) } },
+            satelliteName: satellite?.name,
+            range: SatelliteTxDelayOverride.packetRange, step: 50)
+    }
+
     @ViewBuilder private var setup: some View {
         VStack(alignment: .leading, spacing: 10) {
             // A menu rather than a segmented control: "Built-in modem · BLE KISS · KISS TCP"
@@ -1349,7 +1374,7 @@ struct HomePacketCard: View {
                 Text("KISS over TCP to Direwolf (port 8001), UZ7HO soundmodem (8100) or a network TNC on your LAN. That software runs the modem and keys the radio; OrbitDeck sends and receives frames as with the BLE TNC, and reconnects if the link drops.")
                     .font(.caption).foregroundStyle(ODTheme.muted)
             } else {
-                Stepper("TX delay: \(packet.settings.txDelayMs) ms", value: $packet.settings.txDelayMs, in: 50...1000, step: 50)
+                packetTxDelayControl
                 VStack(alignment: .leading, spacing: 3) {
                     HStack {
                         Text("TX audio level").font(.caption2.weight(.semibold)).foregroundStyle(ODTheme.muted)

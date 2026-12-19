@@ -1576,3 +1576,218 @@ struct PreciseAdjuster: View {
 
     private func clamp(_ v: Double) -> Double { min(range.upperBound, max(range.lowerBound, v)) }
 }
+
+// MARK: - Satellite operating notices
+
+extension SatelliteNoticeSeverity {
+    var color: Color {
+        switch self {
+        case .info: ODTheme.accent
+        case .warning: ODTheme.warning
+        case .inactive: Color.red
+        }
+    }
+}
+
+/// A small icon for list rows: the most severe current notice for a satellite.
+/// Draws nothing when there are none.
+struct SatelliteNoticeBadge: View {
+    let notices: [SatelliteNotice]
+
+    var body: some View {
+        if let top = SatelliteNotices.topSeverity(notices) {
+            Image(systemName: top.systemImage)
+                .font(.caption)
+                .foregroundStyle(top.color)
+                .accessibilityElement()
+                .accessibilityLabel(accessibilityText(top))
+        }
+    }
+
+    private func accessibilityText(_ top: SatelliteNoticeSeverity) -> String {
+        let lead = notices.first?.text ?? ""
+        return notices.count == 1
+            ? "Notice, \(top.label): \(lead)"
+            : "\(notices.count) notices, most severe \(top.label): \(lead)"
+    }
+}
+
+/// The current notices for one satellite (SatNOGS, the AMSAT heuristic and the
+/// operator's note), for the Radio screen and pass detail. `editable` adds an
+/// "Add operating note" / "Edit my note" control.
+struct SatelliteNoticeBanner: View {
+    @EnvironmentObject private var store: OrbitStore
+    let satellite: SatelliteRecord
+    var editable = true
+    @State private var amsat: SatelliteNotice?
+    @State private var editing = false
+
+    private var notices: [SatelliteNotice] {
+        SatelliteNotices.merge(store.notices(for: satellite.id), amsat.map { [$0] } ?? [])
+    }
+
+    var body: some View {
+        let list = notices
+        Group {
+            if !list.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(list) { notice in
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Image(systemName: notice.severity.systemImage)
+                                .foregroundStyle(notice.severity.color)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(notice.text)
+                                    .font(.subheadline)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Text(caption(notice))
+                                    .font(.caption2)
+                                    .foregroundStyle(ODTheme.muted)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(notice.accessibilityText)
+                    }
+                    if editable { noteButton }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(tint(list).opacity(0.12))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(tint(list).opacity(0.5), lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+            } else if editable {
+                noteButton.frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .task(id: satellite.id) {
+            amsat = nil
+            amsat = await store.amsatNotice(for: satellite)
+        }
+        .sheet(isPresented: $editing) {
+            SatelliteNoteEditor(satellite: satellite)
+                .environmentObject(store)
+        }
+    }
+
+    private var noteButton: some View {
+        Button {
+            editing = true
+        } label: {
+            Label(store.userNote(for: satellite.id) == nil ? "Add operating note" : "Edit my note",
+                  systemImage: "square.and.pencil")
+                .font(.caption)
+        }
+        .buttonStyle(.borderless)
+    }
+
+    private func tint(_ list: [SatelliteNotice]) -> Color {
+        (SatelliteNotices.topSeverity(list) ?? .info).color
+    }
+
+    private func caption(_ notice: SatelliteNotice) -> String {
+        var parts = [notice.source.label]
+        if let start = notice.start { parts.append("from \(ODFormat.shortMinute.string(from: start))") }
+        if let end = notice.end { parts.append("until \(ODFormat.shortMinute.string(from: end))") }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// Add, edit or remove the operator's own operating note for a satellite
+/// ("Mode B this week", "Off until the 20th", …). Stored in the preferences,
+/// so it's in the settings backup.
+struct SatelliteNoteEditor: View {
+    @EnvironmentObject private var store: OrbitStore
+    @Environment(\.dismiss) private var dismiss
+    let satellite: SatelliteRecord
+    @State private var note = SatelliteUserNote()
+    @State private var hasStart = false
+    @State private var hasEnd = false
+    @State private var start = Date()
+    @State private var end = Date().addingTimeInterval(7 * 86400)
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("e.g. Mode B this week, or off during eclipses", text: $note.text, axis: .vertical)
+                        .lineLimit(2...6)
+                    Picker("Severity", selection: $note.severity) {
+                        ForEach(SatelliteNoticeSeverity.allCases) { Text($0.label).tag($0) }
+                    }
+                } header: {
+                    Text(satellite.name)
+                } footer: {
+                    Text("Shown on the Radio screen, in the pass detail and next to \(satellite.name) in the lists. Saved with your settings and included in a backup.")
+                }
+                Section("Applies") {
+                    Toggle("Starting", isOn: $hasStart)
+                    if hasStart { DatePicker("From", selection: $start) }
+                    Toggle("Ending", isOn: $hasEnd)
+                    if hasEnd { DatePicker("Until", selection: $end) }
+                }
+                if store.userNote(for: satellite.id) != nil {
+                    Section {
+                        Button("Delete note", role: .destructive) {
+                            store.setUserNote(nil, for: satellite.id)
+                            dismiss()
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Operating note")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        var saved = note
+                        saved.start = hasStart ? start : nil
+                        saved.end = hasEnd ? end : nil
+                        store.setUserNote(saved, for: satellite.id)
+                        dismiss()
+                    }
+                    .disabled(hasStart && hasEnd && end < start)
+                }
+            }
+            .onAppear {
+                guard let existing = store.userNote(for: satellite.id) else { return }
+                note = existing
+                if let s = existing.start { hasStart = true; start = s }
+                if let e = existing.end { hasEnd = true; end = e }
+            }
+        }
+    }
+}
+
+/// A TX delay stepper with "Use for <satellite> only": while on, the stepper
+/// edits the selected satellite's override instead of the global value.
+struct PerSatelliteDelayControl: View {
+    let title: String
+    @Binding var global: Int
+    /// The selected satellite's override (nil = use the global).
+    let override: Int?
+    let setOverride: (Int?) -> Void
+    let satelliteName: String?
+    let range: ClosedRange<Int>
+    let step: Int
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let override {
+                Stepper("\(title): \(override) ms", value: Binding(get: { override }, set: { setOverride($0) }),
+                        in: range, step: step)
+            } else {
+                Stepper("\(title): \(global) ms", value: $global, in: range, step: step)
+            }
+            if let satelliteName {
+                Toggle("Use for \(satelliteName) only", isOn: Binding(
+                    get: { override != nil },
+                    set: { setOverride($0 ? global : nil) }))
+                if override != nil {
+                    Text("Other satellites use \(global) ms.")
+                        .font(.caption2).foregroundStyle(ODTheme.muted)
+                }
+            }
+        }
+    }
+}

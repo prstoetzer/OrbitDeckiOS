@@ -2216,7 +2216,7 @@ enum OrbitBackupService {
 
     static let categories: [OrbitBackupCategory] = [
         OrbitBackupCategory(id: "preferences",
-                            title: "Station, sites, favorites, min elevation, display options, manual & extra satellites, per-satellite calibrations",
+                            title: "Station, sites, favorites, min elevation, display options, manual & extra satellites, per-satellite calibrations, operating notes and TX delays",
                             keys: ["OrbitDeckIOS.preferences.v1"]),
         OrbitBackupCategory(id: "transponderCal", title: "Per-transponder calibration offsets",
                             keys: ["orbitdeck.calibration.transponderOffsets"]),
@@ -2225,6 +2225,7 @@ enum OrbitBackupService {
         OrbitBackupCategory(id: "autoSwitch", title: "Automatic satellite switching", keys: ["OrbitDeckIOS.autoSwitch"]),
         OrbitBackupCategory(id: "digital", title: "FT4, packet, SSTV, CW, PSKReporter and audio levels",
                             keys: ["orbitdeck.ft4.dataMode", "orbitdeck.ft4.autoCalibrate", "orbitdeck.ft4.pounceTargets",
+                                   FT4Settings.txAudioDelayKey,
                                    "orbitdeck.ft4.cqBlockList", "orbitdeck.ft4.hashedCalls", "orbitdeck.packet",
                                    "orbitdeck.pskreporter.enabled",
                                    "orbitdeck.sstv.chromaSmoothing", "orbitdeck.sstv.autoArm", "orbitdeck.sstv.autoMinElevation",

@@ -31,6 +31,8 @@ struct SatellitesView: View {
     @State private var visibleScannedAt: Date?
     /// NORAD → newest AMSAT "Heard" report (last 24 h), from the cached summary.
     @State private var heardByNorad: [UInt: Date] = [:]
+    /// The satellite whose operating note is being edited (context menu).
+    @State private var noteEditorSatellite: SatelliteRecord?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -133,6 +135,10 @@ struct SatellitesView: View {
                 .onChange(of: mode) { _, _ in if mode == .visible { Task { await scanVisible() } } }
                 .task(id: store.satellites.count) { await loadHeardMarks() }
         }
+        .sheet(item: $noteEditorSatellite) { satellite in
+            SatelliteNoteEditor(satellite: satellite)
+                .environmentObject(store)
+        }
         .sheet(isPresented: $showingImportedElements) {
             ImportedElementsSheet()
                 .environmentObject(store)
@@ -228,6 +234,7 @@ struct SatellitesView: View {
                                 .foregroundStyle(ODTheme.warning)
                         }
                         heardMark(satellite.id)
+                        SatelliteNoticeBadge(notices: store.notices(for: satellite.id))
                     }
                     catalogMetadata(satellite)
                         .font(.caption.monospacedDigit())
@@ -281,6 +288,11 @@ struct SatellitesView: View {
             } label: {
                 Label("Transponders", systemImage: "antenna.radiowaves.left.and.right")
             }
+            Button {
+                noteEditorSatellite = satellite
+            } label: {
+                Label(store.userNote(for: satellite.id) == nil ? "Add Note" : "Edit Note", systemImage: "square.and.pencil")
+            }
         }
     }
 
@@ -325,6 +337,7 @@ struct SatellitesView: View {
                     HStack(spacing: 6) {
                         Text(entry.satellite.name).foregroundStyle(.primary)
                         heardMark(entry.satellite.id)
+                        SatelliteNoticeBadge(notices: store.notices(for: entry.satellite.id))
                     }
                     Text(verbatim: "NORAD \(entry.satellite.id)")
                         .font(.caption.monospacedDigit()).foregroundStyle(ODTheme.muted)
