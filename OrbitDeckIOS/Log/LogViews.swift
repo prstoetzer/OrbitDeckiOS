@@ -175,6 +175,7 @@ struct LogScreen: View {
     @State private var selection: Set<UUID> = []
     @State private var confirmResend: UploadFlags?
     @StateObject private var player = RecordingPlayer()
+    @State private var exploring: RecordingEntry?
 
     /// Selected QSO ids (the list's selection can also hold recording rows).
     private var selectedQSOs: Set<UUID> { selection.intersection(qso.qsos.map(\.id)) }
@@ -272,6 +273,15 @@ struct LogScreen: View {
             }
         }
         .sheet(item: $exportURL) { url in ShareSheet(items: [url]) }
+        // A sheet for the same reason as Awards (no navigationDestination on this screen).
+        .sheet(item: $exploring) { r in
+            NavigationStack {
+                AudioExplorerScreen(entry: r)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) { Button("Done") { exploring = nil } }
+                    }
+            }
+        }
         .fileImporter(isPresented: $importing,
                       allowedContentTypes: [UTType(filenameExtension: "adi") ?? .plainText, .plainText, .data]) { result in
             if case .success(let url) = result { importADIF(url) }
@@ -413,21 +423,40 @@ struct LogScreen: View {
                     .font(.title2).foregroundStyle(ODTheme.accent)
             }
             .buttonStyle(.borderless)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 4) {
-                    if r.isMemo == true { Image(systemName: "mic.fill").font(.caption).foregroundStyle(ODTheme.muted) }
-                    Text(r.sat.isEmpty ? (r.isMemo == true ? "Voice memo" : "Recording") : r.sat)
-                        .font(.subheadline.weight(.semibold))
+            .accessibilityLabel(player.playingID == r.id ? "Stop" : "Play")
+            // Tapping the row opens the Audio Explorer (waveform, markers, scrubbing).
+            Button { explore(r) } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 4) {
+                            if r.isMemo == true { Image(systemName: "mic.fill").font(.caption).foregroundStyle(ODTheme.muted) }
+                            Text(r.sat.isEmpty ? (r.isMemo == true ? "Voice memo" : "Recording") : r.sat)
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        Text("\(ODFormat.utcStamp(r.start)) · \(ODFormat.duration(r.duration))")
+                            .font(.caption).foregroundStyle(ODTheme.muted)
+                    }
+                    Spacer()
                 }
-                Text("\(ODFormat.utcStamp(r.start)) · \(ODFormat.duration(r.duration))")
-                    .font(.caption).foregroundStyle(ODTheme.muted)
+                .contentShape(Rectangle())
             }
-            Spacer()
+            .buttonStyle(.plain)
+            .accessibilityHint("Opens the Audio Explorer")
             ShareLink(item: QSOStore.recordingsDir.appendingPathComponent(r.filename)) {
                 Image(systemName: "square.and.arrow.up")
             }
+            .buttonStyle(.borderless)
+        }
+        .contextMenu {
+            Button { explore(r) } label: { Label("Explore", systemImage: "waveform.badge.magnifyingglass") }
+            Button(role: .destructive) { qso.deleteRecording(r) } label: { Label("Delete", systemImage: "trash") }
         }
         .swipeActions { Button(role: .destructive) { qso.deleteRecording(r) } label: { Label("Delete", systemImage: "trash") } }
+    }
+
+    private func explore(_ r: RecordingEntry) {
+        player.stop()
+        exploring = r
     }
 
     private func togglePlay(_ r: RecordingEntry) {
