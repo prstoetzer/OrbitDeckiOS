@@ -3765,22 +3765,40 @@ enum G3RUHModulator {
 ///
 /// Rates below 38.4 kHz (Icom network audio is 16 kHz, under 2 samples per bit)
 /// are first interpolated by an integer factor with a windowed-sinc FIR, so the
-/// clock recovery has ≥ 4 samples per bit. Then a 2-pole low-pass at 6.5 kHz
-/// trims out-of-band noise, and the slicer bank:
+/// clock recovery has ≥ 4 samples per bit (48 kHz gives 5, 44.1 kHz a non-integer
+/// 4.59 — the DPLL doesn't care). The audio then goes to several receive
+/// branches, one per `Equalizer`: flat, a high-frequency lift for a data port with
+/// a soft top end (or leftover de-emphasis), and a low-frequency restore for an
+/// AC-coupled input that sags on long runs. Each branch has a 4-pole low-pass at
+/// 6.5 kHz and a slicer bank:
 ///  • two exponential DC trackers (≈ 8 and ≈ 32 bits), for a slowly drifting offset;
 ///  • a peak/valley midpoint, which follows a DC step (a CAT Doppler retune) in a
 ///    few bits, plus the midpoint ± 15% of the eye height for asymmetric eyes.
 /// Each slicer's DPLL locates zero crossings by linear interpolation between
 /// samples and nudges its phase so crossings fall on bit boundaries; it samples
 /// at mid-bit (interpolated), then descrambles and feeds its HDLC decoder.
+/// Polarity needs no search: an inverted discriminator inverts the descrambler
+/// output, which NRZI decoding ignores. Duplicate frames from the bank are dropped.
 final class G3RUHDemodulator: PacketDemodulator {
+    /// A receive branch's equalizer.
+    enum Equalizer: Equatable, Sendable {
+        case flat
+        /// Undoes a one-pole low-pass at `hz`: a data port that rolls off early,
+        /// or the residual tilt of audio taken after (partial) de-emphasis.
+        case lift(hz: Double)
+        /// Puts back the low frequencies a one-pole high-pass at `hz` removed (an
+        /// AC-coupled input), leaky so a DC offset can't run away.
+        case lowRestore(hz: Double)
+    }
+
+    static let defaultEqualizers: [Equalizer] = [.flat, .lift(hz: 3000), .lift(hz: 1500), .lowRestore(hz: 150)]
+
     let inputRate: Double
     private let rate: Double                  // after interpolation
     private let factor: Int
     private let interpTaps: [Double]          // polyphase: tap p + j·factor for phase p
     private var interpHistory: [Double]
     private var interpIndex = 0
-    private var lp1: Biquad, lp2: Biquad
 
     private enum Threshold { case fastMean, slowMean, envelope(Double) }
 
@@ -3792,16 +3810,61 @@ final class G3RUHDemodulator: PacketDemodulator {
         var hdlc = HDLC.Decoder()
     }
 
-    private var slicers: [Slicer]
+    private final class Branch {
+        let equalizer: Equalizer
+        // Equalizer coefficients/state.
+        let liftPole: Double                  // lift: z-plane pole of the low-pass being undone
+        let restoreAlpha: Double, restoreLeak: Double
+        var lastInput = 0.0, restoreState = 0.0
+        var lp1: Biquad, lp2: Biquad
+        var meanFast = 0.0, meanSlow = 0.0
+        var hi = 0.0, lo = 0.0
+        var slicers: [Slicer]
+
+        init(_ eq: Equalizer, rate: Double) {
+            equalizer = eq
+            switch eq {
+            case .flat:
+                liftPole = 0; restoreAlpha = 0; restoreLeak = 0
+            case .lift(let hz):
+                liftPole = exp(-2 * Double.pi * hz / rate); restoreAlpha = 0; restoreLeak = 0
+            case .lowRestore(let hz):
+                liftPole = 0
+                restoreAlpha = 1 - exp(-2 * Double.pi * hz / rate)
+                restoreLeak = restoreAlpha / 8              // DC gain ≈ 9, settles in ~80 bits at 150 Hz
+            }
+            lp1 = Biquad.lowPass(fc: 6500, fs: rate)
+            lp2 = Biquad.lowPass(fc: 6500, fs: rate, q: 0.54)
+            slicers = [Threshold.fastMean, .slowMean, .envelope(0), .envelope(0.15), .envelope(-0.15)]
+                .map { Slicer(threshold: $0) }
+        }
+
+        func equalize(_ x: Double) -> Double {
+            switch equalizer {
+            case .flat:
+                return x
+            case .lift:
+                // Inverse of y[n] = (1 − p)·x[n] + p·y[n−1].
+                let y = (x - liftPole * lastInput) / (1 - liftPole)
+                lastInput = x
+                return y
+            case .lowRestore:
+                // Inverse of a one-pole high-pass y = (1 − a)(x − L[n−1]), L tracking x.
+                let y = x / (1 - restoreAlpha) + restoreState
+                restoreState += (y - restoreState) * restoreAlpha - restoreState * restoreLeak
+                return y
+            }
+        }
+    }
+
+    private let branches: [Branch]
     private let step: Double                  // bits per (interpolated) sample
     private let fastDC: Double, slowDC: Double, release: Double
-    private var meanFast = 0.0, meanSlow = 0.0
-    private var hi = 0.0, lo = 0.0
     private var recent: [(fcs: UInt16, at: Int)] = []
     private var sampleCount = 0
     private var lastInFrameSample = -1_000_000
 
-    init(sampleRate: Double) {
+    init(sampleRate: Double, equalizers: [Equalizer] = G3RUHDemodulator.defaultEqualizers) {
         inputRate = sampleRate
         let f = sampleRate < 38_400 ? Int((38_400 / sampleRate).rounded(.up)) : 1
         factor = f
@@ -3819,15 +3882,13 @@ final class G3RUHDemodulator: PacketDemodulator {
             return sinc * w * Double(f)
         }
         interpHistory = Array(repeating: 0, count: 16)
-        lp1 = Biquad.lowPass(fc: 6500, fs: rate)
-        lp2 = Biquad.lowPass(fc: 6500, fs: rate, q: 0.54)
         step = G3RUHModulator.baud / rate
         let samplesPerBit = rate / G3RUHModulator.baud
         fastDC = 1 / (8 * samplesPerBit)
         slowDC = 1 / (32 * samplesPerBit)
         release = 1 / (24 * samplesPerBit)
-        slicers = [Threshold.fastMean, .slowMean, .envelope(0), .envelope(0.15), .envelope(-0.15)]
-            .map { Slicer(threshold: $0) }
+        let r = rate
+        branches = (equalizers.isEmpty ? [.flat] : equalizers).map { Branch($0, rate: r) }
     }
 
     var channelBusy: Bool { sampleCount - lastInFrameSample < Int(rate * 0.25) }
@@ -3854,41 +3915,50 @@ final class G3RUHDemodulator: PacketDemodulator {
     }
 
     private func demodulate(_ input: Double, into frames: inout [AX25Frame]) {
-        let x = lp2.process(lp1.process(input))
         sampleCount += 1
-        meanFast += (x - meanFast) * fastDC
-        meanSlow += (x - meanSlow) * slowDC
+        var anyInFrame = false
+        for branch in branches {
+            if run(branch, input, into: &frames) { anyInFrame = true }
+        }
+        if anyInFrame { lastInFrameSample = sampleCount }
+    }
+
+    /// One sample through one branch; true if any of its slicers is inside a frame.
+    private func run(_ b: Branch, _ input: Double, into frames: inout [AX25Frame]) -> Bool {
+        let x = b.lp2.process(b.lp1.process(b.equalize(input)))
+        b.meanFast += (x - b.meanFast) * fastDC
+        b.meanSlow += (x - b.meanSlow) * slowDC
         // Peak/valley: jump out to new extremes, relax toward the signal otherwise.
-        hi += (x - hi) * (x > hi ? 0.5 : release)
-        lo += (x - lo) * (x < lo ? 0.5 : release)
-        let mid = (hi + lo) / 2, eye = hi - lo
+        b.hi += (x - b.hi) * (x > b.hi ? 0.5 : release)
+        b.lo += (x - b.lo) * (x < b.lo ? 0.5 : release)
+        let mid = (b.hi + b.lo) / 2, eye = b.hi - b.lo
 
         var anyInFrame = false
-        for k in slicers.indices {
+        for k in b.slicers.indices {
             let thr: Double
-            switch slicers[k].threshold {
-            case .fastMean: thr = meanFast
-            case .slowMean: thr = meanSlow
+            switch b.slicers[k].threshold {
+            case .fastMean: thr = b.meanFast
+            case .slowMean: thr = b.meanSlow
             case .envelope(let bias): thr = mid + bias * eye
             }
-            let d = x - thr, prev = slicers[k].prev
-            let prevPhase = slicers[k].phase
-            slicers[k].phase += step
+            let d = x - thr, prev = b.slicers[k].prev
+            let prevPhase = b.slicers[k].phase
+            b.slicers[k].phase += step
             if (d >= 0) != (prev >= 0), prev != d {
                 // Crossing between the previous and this sample, at fraction f.
                 let f = prev / (prev - d)
                 var cross = prevPhase + f * step
                 cross -= cross.rounded(.down)
-                let gain = slicers[k].hdlc.inFrame ? 0.12 : 0.3
-                slicers[k].phase = max(0, slicers[k].phase - (cross - 0.5) * gain)
+                let gain = b.slicers[k].hdlc.inFrame ? 0.12 : 0.3
+                b.slicers[k].phase = max(0, b.slicers[k].phase - (cross - 0.5) * gain)
             }
-            if slicers[k].phase >= 1 {
-                slicers[k].phase -= 1
+            if b.slicers[k].phase >= 1 {
+                b.slicers[k].phase -= 1
                 // Mid-bit fell (phase / step) samples ago: interpolate the decision.
-                let back = min(1, max(0, slicers[k].phase / step))
+                let back = min(1, max(0, b.slicers[k].phase / step))
                 let v = d + (prev - d) * back
-                let level = slicers[k].scrambler.descramble(v >= 0)
-                if let bytes = slicers[k].hdlc.push(level: level), let frame = AX25Frame.decode(bytes) {
+                let level = b.slicers[k].scrambler.descramble(v >= 0)
+                if let bytes = b.slicers[k].hdlc.push(level: level), let frame = AX25Frame.decode(bytes) {
                     let fcs = AX25FCS.compute(bytes)
                     recent.removeAll { sampleCount - $0.at > Int(rate) }
                     if !recent.contains(where: { $0.fcs == fcs }) {
@@ -3897,10 +3967,10 @@ final class G3RUHDemodulator: PacketDemodulator {
                     }
                 }
             }
-            slicers[k].prev = d
-            if slicers[k].hdlc.inFrame { anyInFrame = true }
+            b.slicers[k].prev = d
+            if b.slicers[k].hdlc.inFrame { anyInFrame = true }
         }
-        if anyInFrame { lastInFrameSample = sampleCount }
+        return anyInFrame
     }
 }
 
@@ -4340,10 +4410,20 @@ final class PacketEngine: ObservableObject {
         return ordered.first { $0.isTwoWay } ?? ordered.first ?? rig?.transponder(for: sat)
     }
 
-    /// A 9600-baud (G3RUH-family) packet transponder.
-    private static func is9600(_ tp: TransponderRecord) -> Bool {
+    /// A 9600-baud (G3RUH-family) packet transponder: named G3RUH/9600/9k6, or listed
+    /// at 9600 baud. Other rates (4800, 19200 GMSK, …) aren't the built-in modem's.
+    nonisolated static func is9600(_ tp: TransponderRecord) -> Bool {
         let h = "\(tp.mode) \(tp.description)".uppercased()
-        return tp.baud >= 4800 || h.contains("G3RUH") || h.contains("9600") || h.contains("9K6")
+        if h.contains("G3RUH") { return true }
+        if tp.baud > 0 { return tp.baud == 9600 }
+        return h.contains("9600") || h.contains("9K6")
+    }
+
+    /// GMSK/GFSK listed without "G3RUH": the built-in modem decodes it only if the
+    /// satellite scrambles G3RUH-style (most 9600 AX.25 birds do; not all).
+    nonisolated static func g3ruhUncertain(_ tp: TransponderRecord) -> Bool {
+        let h = "\(tp.mode) \(tp.description)".uppercased()
+        return is9600(tp) && !h.contains("G3RUH") && (h.contains("GMSK") || h.contains("GFSK"))
     }
 
     /// The built-in modem for this satellite: the profile's choice, or Auto from its
@@ -4485,6 +4565,9 @@ final class PacketEngine: ObservableObject {
         let offsets = settings.offsetDecoders
         let chosen = modem(for: satellite)
         runningModem = chosen
+        if chosen == .g3ruh9600, !audio.audioAvailable {
+            errorText = "9600 baud needs the radio's 9600/data port through a USB audio interface or Icom network audio. The phone's mic and Bluetooth audio are too filtered to carry it."
+        }
         demodQueue.sync {
             demod = chosen == .g3ruh9600 ? G3RUHDemodulator(sampleRate: rate)
                 : AFSKDemodulator(sampleRate: rate, offsetDecoders: offsets)

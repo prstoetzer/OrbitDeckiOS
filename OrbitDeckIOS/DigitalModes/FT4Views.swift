@@ -1117,8 +1117,12 @@ struct HomePacketCard: View {
                     .disabled(packet.isRunning)
                 }
                 if packet.modem(for: satellite) == .g3ruh9600 {
-                    Text("9600 baud needs the radio's 9600 data port (flat, wide discriminator audio and direct modulator input), with the receiver on the wide FM filter. Speaker and mic audio are too filtered to decode or send it.")
+                    Text("9600 baud needs the radio's 9600 data port (flat, wide discriminator audio and direct modulator input), with the receiver on the wide FM filter, through a USB audio interface or Icom network audio. Speaker, mic and Bluetooth audio are too filtered to decode or send it.")
                         .font(.caption2).foregroundStyle(ODTheme.warning)
+                    if packet.packetTransponder(for: satellite).map(PacketEngine.g3ruhUncertain) == true {
+                        Text("This satellite lists GMSK/GFSK: the built-in modem decodes it only if the satellite uses G3RUH scrambling.")
+                            .font(.caption2).foregroundStyle(ODTheme.muted)
+                    }
                 }
             }
             AdaptiveMenuRow {
@@ -1366,7 +1370,7 @@ struct HomePacketCard: View {
                     .disabled(packet.isRunning)
                 Toggle("Put the radio in data mode (CAT)", isOn: $packet.settings.useDataMode)
                     .disabled(packet.isRunning)
-                Text("1200-baud AFSK or 9600-baud G3RUH (chosen per satellite above) through your audio interface. OrbitDeck keys the radio over CAT when it can, otherwise use VOX. With CAT connected it also selects the radio's data mode (e.g. FM-D) while packet runs, so audio uses the data port; turn that off if you feed the mic jack. Set about 3 kHz deviation: send the test signal into a dummy load, start low and raise the level until the digipeated copy decodes. 9600 needs the 9600 data port and a receive path flat down to about 50 Hz. Off-frequency decoders catch 1200-baud stations slightly off frequency (residual Doppler); the 9600 decoder tracks the offset itself.")
+                Text("1200-baud AFSK or 9600-baud G3RUH (chosen per satellite above) through your audio interface. OrbitDeck keys the radio over CAT when it can, otherwise use VOX. With CAT connected it also selects the radio's data mode (e.g. FM-D) while packet runs, so audio uses the data port; turn that off if you feed the mic jack. Set about 3 kHz deviation: send the test signal into a dummy load, start low and raise the level until the digipeated copy decodes. 9600 needs the 9600 data port and a receive path flat down to about 50 Hz. Off-frequency decoders catch 1200-baud stations slightly off frequency (residual Doppler); the 9600 decoder tracks the offset itself and also tries equalized copies of the audio for a data port with a soft top end or an AC-coupled input.")
                     .font(.caption).foregroundStyle(ODTheme.muted)
             }
             Group {
