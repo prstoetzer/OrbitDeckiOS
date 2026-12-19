@@ -321,6 +321,12 @@ final class RigController: ObservableObject {
     /// While the operator is turning the dial on the followed leg, Doppler on that leg is
     /// paused until this time (a short settle window) so we don't fight them mid-turn.
     private var followSettleUntil = Date.distantPast
+    /// Dial-follow bookkeeping (`DialFollowGuard`): per leg, when we last wrote it, what we
+    /// wrote, and what it was before that (rig units); and missed follow reads in a row.
+    private var legWrittenAt: [RigRole: Date] = [:]
+    private var legWrittenHz: [RigRole: Int64] = [:]
+    private var legPreviousHz: [RigRole: Int64] = [:]
+    private var followReadMisses = 0
 
     private struct LiveLink {
         let slot: RigSlot
@@ -1140,26 +1146,47 @@ final class RigController: ObservableObject {
         // the operator's dial; Doppler resumes on it next tick. The other leg is always
         // re-commanded from the updated offset below, so following never starves tuning.
         // The live tune mode decides whether (and which leg) the rule follows.
+        // Protections (DialFollowGuard): a read just after our own write, or a late echo
+        // of the pre-write frequency, is not mistaken for the operator; any move past the
+        // radio's read-back rounding (15 Hz SSB/CW, 250 Hz FM) is the operator's, so even a
+        // slow turn is never overwritten; and a missed read holds the leg (up to 3 ticks)
+        // instead of writing over a dial that may just have been turned.
+        var holdFollowedLeg = false
         if config.tuning.followActive, !cwSendingHold {
             let followLeg = config.tuning.effectiveFollowLeg
             let last = (followLeg == .downlink) ? lastSentRx : lastSentTx
-            if last != 0, let fl = followLink(for: followLeg), !(fl.txHold && pttKeyed),
-               let obs = await readLegFreq(fl, leg: followLeg) {
-                let obsHz = Int64(obs)
-                let delta = obsHz - last
-                let thresh = max(Int64(30), deadband)
-                // Band-plausibility guard: only fold a read that's on the SAME band we last
-                // commanded for this leg (a wrong-VFO or garbled reply on a cross-band rig
-                // would otherwise corrupt the passband offset). Replaces the old 1 MHz cap.
-                if abs(delta) >= thresh, sameBand(obsHz, last) {
-                    let d = Double(delta)
-                    config.tuning.passbandOffsetHz += (followLeg == .downlink) ? d : (tp.invert ? -d : d)
-                    if followLeg == .downlink { lastSentRx = obsHz } else { lastSentTx = obsHz }
-                    // Pause Doppler on the followed leg for a short settle window so we don't
-                    // fight the operator while they're still turning (uplink gets a touch longer).
-                    let windowMs = followLeg == .uplink ? config.tuning.followUplinkResumeMs : config.tuning.followSettleMs
-                    followSettleUntil = Date().addingTimeInterval(Double(max(0, windowMs)) / 1000.0)
-                    if tp.isLinear, tp.bandwidth > 0 { clampPassband(tp) }
+            if last != 0, let fl = followLink(for: followLeg), !(fl.txHold && pttKeyed), fl.spec.canReadFreq {
+                let tolerance = DialFollowGuard.toleranceHz(fm: isFM, handheld: fl.spec.family == .kenwoodHandheld)
+                let read = await readLegFreq(fl, leg: followLeg).map { Int64($0) }
+                if let obsHz = read, sameBand(obsHz, last) {
+                    // Band-plausibility guard: only a read on the band we last commanded for
+                    // this leg counts (a wrong-VFO or garbled reply would corrupt the offset).
+                    followReadMisses = 0
+                    let verdict = DialFollowGuard.classify(
+                        observed: obsHz, lastSent: last, previousSent: legPreviousHz[followLeg] ?? 0,
+                        sinceWrite: Date().timeIntervalSince(legWrittenAt[followLeg] ?? .distantPast),
+                        tolerance: tolerance)
+                    switch verdict {
+                    case .still:
+                        break
+                    case .ignore:
+                        holdFollowedLeg = true
+                    case .moved(let delta):
+                        // Fold the operator's move into the passband offset. The followed leg
+                        // then LEADS: mark the observed dial as sent so it isn't re-commanded,
+                        // and pause Doppler on it until the settle window passes and a read
+                        // shows the dial still. The other leg follows from the new offset.
+                        let d = Double(delta)
+                        config.tuning.passbandOffsetHz += (followLeg == .downlink) ? d : (tp.invert ? -d : d)
+                        if followLeg == .downlink { lastSentRx = obsHz } else { lastSentTx = obsHz }
+                        holdFollowedLeg = true
+                        let windowMs = followLeg == .uplink ? config.tuning.followUplinkResumeMs : config.tuning.followSettleMs
+                        followSettleUntil = Date().addingTimeInterval(Double(max(0, windowMs)) / 1000.0)
+                        if tp.isLinear, tp.bandwidth > 0 { clampPassband(tp) }
+                    }
+                } else {
+                    followReadMisses += 1
+                    if followReadMisses <= DialFollowGuard.maxHeldMisses { holdFollowedLeg = true }
                 }
             }
         }
@@ -1253,15 +1280,17 @@ final class RigController: ObservableObject {
         // saved ISO choice that can't run here (option off, ineligible transponder) runs
         // as "Uplink only".
         await driveLinks(rxRig: rxRig, txRig: txRig, hasUplink: hasUplink, dlMode: dlMode, ulMode: ulMode,
-                         deadband: deadband, mode: targets.mode, follow: config.tuning.followActive)
+                         deadband: deadband, mode: targets.mode, follow: config.tuning.followActive,
+                         holdFollowed: holdFollowedLeg)
     }
 
     /// Push one tick's dials (rig units) to the links, on the legs the tune mode drives.
     private func driveLinks(rxRig: Int64, txRig: Int64, hasUplink: Bool, dlMode: RigMode, ulMode: RigMode,
-                            deadband: Int64, mode: CATTuneMode, follow: Bool) async {
-        // During the settle window, hold Doppler off the followed leg (see follow block).
+                            deadband: Int64, mode: CATTuneMode, follow: Bool, holdFollowed: Bool = false) async {
+        // During the settle window — or when this tick's dial read says to hold — keep
+        // Doppler off the followed leg (see the follow block in `tick`).
         let followLeg = config.tuning.effectiveFollowLeg
-        let settling = follow && Date() < followSettleUntil
+        let settling = follow && (holdFollowed || Date() < followSettleUntil)
         let settleDown = settling && followLeg == .downlink
         let settleUp = settling && followLeg == .uplink
         let driveDownMode = mode.drivesDownlink
@@ -1799,6 +1828,10 @@ final class RigController: ObservableObject {
     @discardableResult
     private func sendFreq(_ link: LiveLink, leg: RigRole, hz: Int64, mode: RigMode) async -> Bool {
         guard hz > 0 else { return true }
+        // Remembered for the dial-follow guard (post-write settle, late-echo rejection).
+        if legWrittenHz[leg] != hz { legPreviousHz[leg] = legWrittenHz[leg] ?? 0 }
+        legWrittenHz[leg] = hz
+        legWrittenAt[leg] = Date()
         if link.split { return await sendSplitFreq(link, leg: leg, hz: hz) }
         let u = UInt64(hz)
         switch link.spec.family {

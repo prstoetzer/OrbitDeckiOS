@@ -583,7 +583,8 @@ struct CATTuning: Codable, Sendable, Equatable {
     var passbandOffsetHz = 0.0       // linear-transponder passband offset
     // "One True Rule" read-back: follow the operator's dial on one leg and keep
     // the other leg mapped through the transponder. Downlink is the usual master.
-    var followRadio = false
+    /// On by default (1.2): with it off, every Doppler write overwrote a turned dial.
+    var followRadio = true
     var followLeg: RigRole = .downlink
     // After the operator moves the dial, pause CAT Doppler on the followed leg briefly so
     // reads settle before we resume tracking (a short window — much tighter than the
@@ -772,6 +773,7 @@ extension CATTuning {
         case satelliteToneHz, linearCW, tuneMode, followSelection, rigctldVFOMode
         case cwUplink, cwPitchHz
         case isoDoppler, emeFrequencyHz, emeDoppler, emeMode
+        case followDefaultOn
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CK.self)
@@ -793,6 +795,9 @@ extension CATTuning {
         t.uplinkToneHz = c.value(Double.self, .uplinkToneHz, t.uplinkToneHz)
         t.passbandOffsetHz = c.value(Double.self, .passbandOffsetHz, t.passbandOffsetHz)
         t.followRadio = c.value(Bool.self, .followRadio, t.followRadio)
+        // 1.2 turned dial following on by default. A config saved before that carries the
+        // old default (off), so it's switched on once; a later explicit "off" is kept.
+        if !c.value(Bool.self, .followDefaultOn, false) { t.followRadio = true }
         t.followLeg = c.value(RigRole.self, .followLeg, t.followLeg)
         t.followSettleMs = c.value(Int.self, .followSettleMs, t.followSettleMs)
         t.followUplinkResumeMs = c.value(Int.self, .followUplinkResumeMs, t.followUplinkResumeMs)
@@ -834,6 +839,7 @@ extension CATTuning {
         try c.encode(uplinkToneHz, forKey: .uplinkToneHz)
         try c.encode(passbandOffsetHz, forKey: .passbandOffsetHz)
         try c.encode(followRadio, forKey: .followRadio)
+        try c.encode(true, forKey: .followDefaultOn)
         try c.encode(followLeg, forKey: .followLeg)
         try c.encode(followSettleMs, forKey: .followSettleMs)
         try c.encode(followUplinkResumeMs, forKey: .followUplinkResumeMs)
@@ -1370,6 +1376,50 @@ struct DopplerTargets: Equatable, Sendable {
     /// ISO only: where the parked RX sits in the passband (heard satellite downlink −
     /// downlink center, at the RX range rate) — the passband indicator.
     var heardOffsetHz: Double? = nil
+}
+
+/// Protections for tuning the passband on the radio's own dial (One True Rule), kept
+/// apart from the radio I/O so they can be tested. Each Doppler tick reads the followed
+/// leg's dial and compares it with what OrbitDeck last wrote there.
+enum DialFollowGuard {
+    /// A read within this long of our own write may still show the frequency the radio
+    /// had before it (slow CAT, BLE buffering): don't read anything into it.
+    static let postWriteSettle: TimeInterval = 0.35
+    /// For this long after a write, a read that matches the frequency *before* the write
+    /// is a late echo of it, not the operator turning the dial back.
+    static let lateEchoWindow: TimeInterval = 1.0
+    /// Missed or implausible reads in a row during which the followed leg is held rather
+    /// than written (a failed poll mustn't overwrite a dial the operator just turned).
+    static let maxHeldMisses = 3
+
+    /// The smallest dial move treated as the operator tuning: just above the radios'
+    /// read-back rounding (10 Hz on Yaesu/Kenwood CAT; 5 kHz FM channel steps on the
+    /// Kenwood TH-D7x handhelds), far below any real knob turn. Any smaller difference
+    /// is rounding, and Doppler keeps writing.
+    static func toleranceHz(fm: Bool, handheld: Bool) -> Int64 {
+        if handheld { return fm ? 2_600 : 30 }
+        return fm ? 250 : 15
+    }
+
+    enum Verdict: Equatable {
+        /// The dial is where we left it: keep tracking.
+        case still
+        /// The operator moved the dial by this many Hz: fold it into the passband
+        /// offset and leave the dial alone this tick.
+        case moved(Int64)
+        /// Can't tell (too soon after our write, or a late echo): hold this leg this tick.
+        case ignore
+    }
+
+    static func classify(observed: Int64, lastSent: Int64, previousSent: Int64, sinceWrite: TimeInterval,
+                         tolerance: Int64) -> Verdict {
+        guard lastSent != 0 else { return .ignore }
+        if sinceWrite < postWriteSettle { return .ignore }
+        let delta = observed - lastSent
+        if abs(delta) < tolerance { return .still }
+        if previousSent != 0, sinceWrite < lateEchoWindow, abs(observed - previousSent) < tolerance { return .ignore }
+        return .moved(delta)
+    }
 }
 
 /// Doppler write thresholds per tick, kept apart from the radio I/O so they can be tested.

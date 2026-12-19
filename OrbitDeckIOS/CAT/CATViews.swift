@@ -378,7 +378,7 @@ struct RigControlSettingsView: View {
                     Text("Downlink").tag(RigRole.downlink)
                     Text("Uplink").tag(RigRole.uplink)
                 }
-                Text("Reads the radio so tuning you do on the dial is honored: the followed leg leads and the other leg stays mapped through the transponder, both Doppler-corrected. Requires a radio that reports its frequency (most supported radios do).")
+                Text("Reads the radio so tuning you do on the dial is honored: the followed leg leads and the other leg stays mapped through the transponder, both Doppler-corrected. Any move past the radio's rounding (15 Hz SSB/CW, 250 Hz FM) is kept, never overwritten. Requires a radio that reports its frequency (most supported radios do).")
                     .font(.caption).foregroundStyle(ODTheme.muted)
                 Stepper("Dial settle: \(rig.config.tuning.followSettleMs) ms", value: bindTuning(\.followSettleMs), in: 0...1500, step: 50)
                 Stepper("Uplink resume: \(rig.config.tuning.followUplinkResumeMs) ms", value: bindTuning(\.followUplinkResumeMs), in: 0...3000, step: 100)
