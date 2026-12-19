@@ -704,7 +704,7 @@ enum HelpLibrary {
         Use the CAT monitor and self-test in the rig-control screen when something doesn't respond.
         """),
         .init(id: "rotator", title: "Rotator control", area: "Rotator", body: """
-        Settings → Rotator control → Antenna rotator. Supported: GS-232, Easycomm I/II/III, SPID and SAEBRTrack over a Bluetooth LE serial adapter, or rotctld (Hamlib, TCP), PstRotator (UDP) and OZ9AAR URC over the network.
+        Settings → Rotator control → Antenna rotator. Supported: GS-232, Easycomm I/II/III, SPID Rot2Prog, SAEBRTrack, Hy-Gain DCU-1, Green Heron RT-21 (azimuth) and AntRunner (GRBL) over a Bluetooth LE serial adapter, or rotctld (Hamlib, TCP), PstRotator (UDP), OZ9AAR URC and SPID MD-01/02 (Ethernet, TCP) over the network. A 0–360° rotator is never driven across its North stop: a pass that hovers near North holds on the side the antenna is on until it is clearly past.
         OrbitDeck pre-positions before AOS, follows the pass, and can flip a 180° elevation rotator through the zenith on overhead passes. Like CAT, it runs only while the app is in the foreground. If a position command fails (a Wi-Fi or server blip), OrbitDeck retries it every 2–10 seconds until it goes through.
         The rotator screen has manual jog, go-to, Stop and Park controls, position read-back with a stall warning, Sun/Moon/fixed-bearing targets, a monitor and a self-test (including a small test move) for checking the link.
         """),

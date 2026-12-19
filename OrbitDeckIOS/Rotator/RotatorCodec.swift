@@ -12,7 +12,10 @@ enum RotatorCodec {
 
     /// Build the "point to az/el" command for a protocol. `azimuthOnly` (GS-232 only)
     /// sends the azimuth-only `Maaa` command for controllers without an elevation axis.
-    static func point(_ proto: RotatorProtocolKind, az: Double, el: Double, azimuthOnly: Bool = false) -> [UInt8] {
+    /// `negativeEl` (SPID only) lets elevation go below the horizon, down to
+    /// `RotatorConfig.spidMinElevation`; `feed` is the GRBL feed rate (AntRunner).
+    static func point(_ proto: RotatorProtocolKind, az: Double, el: Double, azimuthOnly: Bool = false,
+                      negativeEl: Bool = false, feed: Int = 2000) -> [UInt8] {
         switch proto {
         case .gs232:
             var a = az; if a < 0 { a += 360 }; if a > 450 { a = 450 }
@@ -25,10 +28,22 @@ enum RotatorCodec {
         case .easycomm2, .easycomm3:
             let (a, e) = ecClamp(az, el)
             return ascii(String(format: "AZ%.1f EL%.1f\r", a, e))
-        case .spid:
+        case .spid, .spidNet:
             var a = az; if a < 0 { a += 360 }; if a > 360 { a -= 360 }
-            var e = el; if e < 0 { e = 0 }; if e > 180 { e = 180 }
+            let floor = negativeEl ? Double(RotatorConfig.spidMinElevation) : 0
+            var e = el; if e < floor { e = floor }; if e > 180 { e = 180 }
             return spidFrame(cmd: 0x2F, az: a, el: e)
+        case .dcu1:
+            // DCU-1: set the heading, then execute it ("AP1xxx;AM1;"). Whole degrees.
+            return ascii(String(format: "AP1%03d;AM1;", heading(az, tenths: false)))
+        case .rt21:
+            // RT-21 "go immediately" form with tenths: "AP1xxx.y<CR>;" (no AM1; needed).
+            return ascii("AP1" + headingText(az) + "\r;")
+        case .antRunner:
+            // GRBL absolute move. Azimuth passes through unwrapped so the ±180° and
+            // 0–450° range settings reach the firmware as configured.
+            var e = el; if e < 0 { e = 0 }; if e > 180 { e = 180 }
+            return ascii(String(format: "G90 G1 X%.1f Y%.1f F%d\n", az, e, max(1, feed)))
         case .saebrtrack:
             // Compact whole-degree "AZnnnELnnn", LF-terminated (Arduino/SatPC32 style).
             var a = az; if a < 0 { a += 360 }; if a > 360 { a -= 360 }
@@ -55,8 +70,24 @@ enum RotatorCodec {
     /// The frame(s) to command a position. One datagram/frame for every protocol,
     /// matching CardSat exactly (PstRotator uses the combined
     /// `<PST><AZIMUTH>…</AZIMUTH><ELEVATION>…</ELEVATION></PST>` datagram).
-    static func pointDatagrams(_ proto: RotatorProtocolKind, az: Double, el: Double, azimuthOnly: Bool = false) -> [[UInt8]] {
-        [point(proto, az: az, el: el, azimuthOnly: azimuthOnly)]
+    static func pointDatagrams(_ proto: RotatorProtocolKind, az: Double, el: Double, azimuthOnly: Bool = false,
+                               negativeEl: Bool = false, feed: Int = 2000) -> [[UInt8]] {
+        [point(proto, az: az, el: el, azimuthOnly: azimuthOnly, negativeEl: negativeEl, feed: feed)]
+    }
+
+    /// DCU-1/RT-21 compass heading 0…359.9, in degrees or tenths (360 is sent as 0:
+    /// the controller turns within its own end-stops, which it knows).
+    private static func heading(_ az: Double, tenths: Bool) -> Int {
+        var a = az.truncatingRemainder(dividingBy: 360); if a < 0 { a += 360 }
+        let scale = tenths ? 10.0 : 1.0
+        let v = Int((a * scale).rounded())
+        return v >= Int(360 * scale) ? 0 : v
+    }
+
+    /// "xxx.y" with leading zeros (RT-21 tenths).
+    private static func headingText(_ az: Double) -> String {
+        let v = heading(az, tenths: true)
+        return String(format: "%03d.%d", v / 10, v % 10)
     }
 
     /// SPID Rot2Prog STATUS frame (asks the controller for its position).
@@ -84,7 +115,9 @@ enum RotatorCodec {
         switch proto {
         case .gs232: ascii("S\r")
         case .easycomm1, .easycomm2, .easycomm3: ascii("SA SE\r")
-        case .spid: spidFrame(cmd: 0x0F, az: 0, el: 0)
+        case .spid, .spidNet: spidFrame(cmd: 0x0F, az: 0, el: 0)
+        case .dcu1, .rt21: ascii(";")   // a bare semicolon stops rotation (short ramp-down)
+        case .antRunner: ascii("!")     // GRBL feed hold (real-time; the controller resets before the next move)
         case .saebrtrack: []            // no stop command (fire-and-forget); AZ/EL would goto 0
         case .rotctld: ascii("S\n")
         case .pstRotator: ascii("<PST><STOP>1</STOP></PST>")
@@ -98,7 +131,10 @@ enum RotatorCodec {
         switch proto {
         case .gs232: ascii(azimuthOnly ? "C\r" : "C2\r")
         case .easycomm1, .easycomm2, .easycomm3: ascii("AZ EL\r")
-        case .spid: spidStatus
+        case .spid, .spidNet: spidStatus
+        case .dcu1: ascii("AI1;")        // reply "xxx;"
+        case .rt21: ascii("BI1;")        // reply "xxx.y;" (with a leading SOH)
+        case .antRunner: ascii("?")      // GRBL real-time status report "<Idle|MPos:…>"
         case .saebrtrack: nil            // fire-and-forget; a bare AZ/EL query is misread as goto-0
         case .rotctld: ascii("p\n")
         case .pstRotator: nil            // reply comes on port+1; not used by the loop
@@ -110,7 +146,7 @@ enum RotatorCodec {
     /// `azimuthOnly` (GS-232 `C` reply, "AZ=aaa" / "+0aaa") elevation reads as 0.
     static func parsePosition(_ proto: RotatorProtocolKind, _ bytes: [UInt8], azimuthOnly: Bool = false) -> (az: Double, el: Double)? {
         switch proto {
-        case .spid:
+        case .spid, .spidNet:
             return spidReply(bytes)
         default:
             guard let s = String(bytes: bytes, encoding: .ascii) else { return nil }
@@ -127,9 +163,19 @@ enum RotatorCodec {
     /// terminator (CR/LF, or `}` for URC JSON) so a frame split across BLE
     /// notifications isn't parsed half-read (e.g. "EL4" of "EL45.6").
     static func completePosition(_ proto: RotatorProtocolKind, _ bytes: [UInt8], azimuthOnly: Bool = false) -> (az: Double, el: Double)? {
-        if proto == .spid { return spidReply(bytes) }
+        if proto.isSPID { return spidReply(bytes) }
         guard let last = bytes.last else { return nil }
-        let terminated = proto == .urc ? bytes.contains(UInt8(ascii: "}")) : (last == 0x0D || last == 0x0A)
+        let terminated: Bool
+        switch proto {
+        case .urc: terminated = bytes.contains(UInt8(ascii: "}"))
+        case .dcu1, .rt21: terminated = last == UInt8(ascii: ";")
+        case .antRunner:
+            // A whole "<…>" status report.
+            if let open = bytes.lastIndex(of: UInt8(ascii: "<")) {
+                terminated = bytes[open...].contains(UInt8(ascii: ">"))
+            } else { terminated = false }
+        default: terminated = last == 0x0D || last == 0x0A
+        }
         return terminated ? parsePosition(proto, bytes, azimuthOnly: azimuthOnly) : nil
     }
 
@@ -186,8 +232,58 @@ enum RotatorCodec {
             if let az = jsonNum("\"AZ\"") ?? jsonNum("\"az\""),
                let el = jsonNum("\"EL\"") ?? jsonNum("\"el\"") { return (az, el) }
             return nil
-        case .spid: return nil
+        case .dcu1, .rt21:
+            // "xxx;" (DCU-1 AI1;) or "<SOH>xxx.y;" (RT-21 BI1;): the last number that a
+            // semicolon terminates. Elevation is 0 (azimuth-only controllers).
+            let fields = s.split(separator: ";", omittingEmptySubsequences: true)
+            let closed = s.hasSuffix(";") ? fields[...] : fields.dropLast()
+            for f in closed.reversed() {
+                let num = f.filter { $0.isNumber || $0 == "." }
+                if !num.isEmpty, let az = Double(num) { return (az, 0) }
+            }
+            return nil
+        case .antRunner:
+            return grblPosition(s)
+        case .spid, .spidNet: return nil
         }
+    }
+
+    /// GRBL status report -> (X, Y) = (az, el): "<Idle|MPos:123.000,45.000,0.000|FS:0,0>"
+    /// (GRBL 1.1) or "<Idle,MPos:123.000,45.000,0.000,WPos:…>" (0.9). Machine position
+    /// is used; WPos only when the controller reports nothing else ($10 setting).
+    static func grblPosition(_ s: String) -> (az: Double, el: Double)? {
+        guard let open = s.range(of: "<", options: .backwards),
+              let close = s[open.upperBound...].firstIndex(of: ">") else { return nil }
+        let report = s[open.upperBound..<close]
+        for key in ["MPos:", "WPos:"] {
+            guard let k = report.range(of: key) else { continue }
+            let nums = report[k.upperBound...]
+                .prefix(while: { $0.isNumber || $0 == "." || $0 == "-" || $0 == "," })
+                .split(separator: ",").compactMap { Double($0) }
+            if nums.count >= 2 { return (nums[0], nums[1]) }
+        }
+        return nil
+    }
+
+    /// A GRBL line reply: `ok`, or a rejection (`error:n`, `ALARM:n`).
+    enum GrblReply: Equatable {
+        case ok
+        case rejected(String)
+    }
+
+    /// The first complete GRBL reply line in `bytes` (status reports, the startup
+    /// banner and `[MSG:…]` lines are skipped), nil if none has arrived yet.
+    static func grblReply(_ bytes: [UInt8]) -> GrblReply? {
+        let s = String(decoding: bytes, as: UTF8.self)
+        // Only lines that have their terminator: a split "err" + "or:9" isn't read early.
+        var lines = s.components(separatedBy: CharacterSet(charactersIn: "\r\n"))
+        if !(s.hasSuffix("\n") || s.hasSuffix("\r")) { lines.removeLast() }
+        for raw in lines {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line == "ok" { return .ok }
+            if line.lowercased().hasPrefix("error:") || line.hasPrefix("ALARM:") { return .rejected(line) }
+        }
+        return nil
     }
 
     /// Parse a signed decimal number at the start of the substring following `idx`.
