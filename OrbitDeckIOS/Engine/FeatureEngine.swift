@@ -3814,6 +3814,9 @@ private actor AmsatHeardStore {
     static let shared = AmsatHeardStore()
     private static let heardKey = "OrbitDeckIOS.amsat.heardCache"
     private static let fetchedKey = "OrbitDeckIOS.amsat.heardCache.fetchedAt"
+    /// API names reported in the same 24 h summary with no "Heard" report → their
+    /// report count (the operating-notice heuristic), written with the heard cache.
+    static let notHeardKey = "OrbitDeckIOS.amsat.notHeardCache"
     private var inFlight: Task<[String: Date], Never>?
 
     func recentlyHeard(maxAge: TimeInterval) async -> [String: Date] {
@@ -3826,8 +3829,13 @@ private actor AmsatHeardStore {
         let task = Task<[String: Date], Never> {
             guard let rows = try? await AmsatStatusService.fetchSummary(hours: 24) else { return cached }
             var heard: [String: Date] = [:]
-            for row in rows { if let d = row.lastHeard { heard[row.apiName] = d } }
+            var notHeard: [String: Int] = [:]
+            for row in rows {
+                if let d = row.lastHeard { heard[row.apiName] = d }
+                else if row.reports > 0, row.heard == 0 { notHeard[row.apiName] = row.reports }
+            }
             defaults.set(heard.mapValues(\.timeIntervalSince1970), forKey: Self.heardKey)
+            defaults.set(notHeard, forKey: Self.notHeardKey)
             defaults.set(Date().timeIntervalSince1970, forKey: Self.fetchedKey)
             return heard
         }
@@ -3949,6 +3957,21 @@ extension AmsatStatusService {
     /// offline. Plain async URLSession work — safe to call from any context.
     static func recentlyHeard(maxAge: TimeInterval = 600) async -> [String: Date] {
         await AmsatHeardStore.shared.recentlyHeard(maxAge: maxAge)
+    }
+
+    /// The operating-notice heuristic for one satellite: total reports over the
+    /// cached 24 h summary for its AMSAT names, and how many were "Heard". Uses the
+    /// same rate-limited cache as `recentlyHeard` (no extra request). Nil when the
+    /// satellite isn't on the board.
+    static func reportCounts(forSatelliteNamed name: String, maxAge: TimeInterval = 600) async -> (reports: Int, heard: Int)? {
+        let heard = await recentlyHeard(maxAge: maxAge)
+        let notHeard = UserDefaults.standard.dictionary(forKey: AmsatHeardStore.notHeardKey) as? [String: Int] ?? [:]
+        let names = [name]
+        if heard.keys.contains(where: { SatelliteNameMatch.matchIndex(apiName: $0, in: names) != nil }) {
+            return (reports: 1, heard: 1)
+        }
+        let reports = notHeard.filter { SatelliteNameMatch.matchIndex(apiName: $0.key, in: names) != nil }.values.reduce(0, +)
+        return reports > 0 ? (reports: reports, heard: 0) : nil
     }
 
     private static func requestData(_ url: URL, attempts: Int = 3) async throws -> Data {

@@ -57,6 +57,11 @@ struct OrbitDeckIOSApp: App {
                     recorder.attach(qsoLog)
                     sstv.attach(qsoLog)
                     ft4.attach(rig: rig, qso: qsoLog)
+                    // Per-satellite TX audio delay: follows the selected satellite.
+                    ft4.satelliteTxAudioDelayOverride = { [weak orbit = store] in
+                        guard let orbit, let id = orbit.selectedSatellite?.id else { return nil }
+                        return orbit.txDelayOverride(for: id).ft4AudioDelayMs
+                    }
                     voice.attach(rig: rig, hub: audio)
                     packet.attach(rig: rig, audio: audio, store: store, qso: qsoLog)
                     cwKeyer.attach(rig: rig, qso: qsoLog, store: store, decoder: cw, audio: audio)

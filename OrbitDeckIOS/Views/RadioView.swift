@@ -55,6 +55,7 @@ struct RadioView: View {
             if let satellite = store.selectedSatellite {
                 ScrollView {
                     VStack(spacing: 14) {
+                        SatelliteNoticeBanner(satellite: satellite)
                         SectionCard("Operating setup") {
                             if isLoading {
                                 HStack { ProgressView(); Text("Loading pass/transponder data…") }

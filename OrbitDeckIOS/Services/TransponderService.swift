@@ -108,7 +108,7 @@ struct TransponderService {
         rows.compactMap(parseRow)
     }
 
-    private static func parseRow(_ row: [String: Any]) -> TransponderRecord? {
+    static func parseRow(_ row: [String: Any]) -> TransponderRecord? {
         // Keep active AND inactive transmitters (the reference apps show both);
         // only skip rows with no tunable downlink frequency.
         guard int64(row["downlink_low"]) > 0 else { return nil }
@@ -136,7 +136,8 @@ struct TransponderService {
             baud: double(row["baud"]),
             service: service,
             alive: alive,
-            uplinkMode: uplinkMode
+            uplinkMode: uplinkMode,
+            status: (row["status"] as? String).flatMap { $0.isEmpty ? nil : $0.lowercased() }
         )
     }
 

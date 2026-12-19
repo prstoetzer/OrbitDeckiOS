@@ -185,9 +185,12 @@ struct ScheduleView: View {
             Button { store.select(entry.satelliteID) } label: {
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(entry.name)
-                            .foregroundStyle(entry.satelliteID == store.selectedSatellite?.id ? ODTheme.accent : .primary)
-                            .lineLimit(1)
+                        HStack(spacing: 5) {
+                            Text(entry.name)
+                                .foregroundStyle(entry.satelliteID == store.selectedSatellite?.id ? ODTheme.accent : .primary)
+                                .lineLimit(1)
+                            SatelliteNoticeBadge(notices: store.notices(for: entry.satelliteID))
+                        }
                         Text("\(ODFormat.compass(entry.pass.aosAzimuth)) → \(ODFormat.compass(entry.pass.losAzimuth)) · \(ODFormat.duration(entry.pass.duration))")
                             .font(.caption).foregroundStyle(ODTheme.muted)
                             .lineLimit(1).minimumScaleFactor(0.8)
@@ -301,6 +304,11 @@ struct PassesView: View {
     var body: some View {
         VStack(spacing: 0) {
             SelectedSatelliteHeader()
+            if let satellite = store.selectedSatellite, !store.notices(for: satellite.id).isEmpty {
+                SatelliteNoticeBanner(satellite: satellite, editable: false)
+                    .padding(.horizontal)
+                    .padding(.top, 8)
+            }
             minElevationBar
             content
         }
@@ -316,6 +324,7 @@ struct PassesView: View {
         .sheet(item: $detailPass) { pass in
             if let satellite = store.selectedSatellite {
                 PassDetailSheet(satellite: satellite, pass: pass, observer: store.preferences.observer)
+                    .environmentObject(store)
             }
         }
         .onChange(of: minEl) { _, _ in
@@ -581,6 +590,9 @@ private struct PassDetailSheet: View {
                     PolarSkyPlot(points: path, minimumElevation: 0)
                         .frame(maxHeight: 460)
                         .padding()
+
+                    SatelliteNoticeBanner(satellite: satellite)
+                        .padding(.horizontal)
 
                     SectionCard("Pass") {
                         MetricRow("Satellite", satellite.name)

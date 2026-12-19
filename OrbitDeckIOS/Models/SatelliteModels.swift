@@ -43,8 +43,13 @@ struct TransponderRecord: Identifiable, Codable, Equatable, Sendable {
     /// SatNOGS `uplink_mode` when it differs from or adds to `mode` (e.g. FM down,
     /// AFSK up). Optional for older caches; nil means "same as the downlink".
     var uplinkMode: String? = nil
+    /// SatNOGS transmitter `status` ("active", "inactive" or "invalid"). Optional
+    /// for older caches and manual entries; nil means unknown.
+    var status: String? = nil
 
     var isActive: Bool { alive ?? true }
+    /// SatNOGS flags the entry itself as wrong ("invalid"), not just off the air.
+    var isFlaggedInvalid: Bool { status?.lowercased() == "invalid" }
 
     // A true linear transponder has an uplink passband and a downlink passband.
     // Requiring an uplink (and a Transponder type or ≥5 kHz width) stops wide
@@ -242,10 +247,224 @@ struct StorePreferences: Codable, Sendable {
     /// Metric / US customary display preference (nil = follow the device region).
     var unitSystem: UnitSystem?
     var celestrakURLOverride: String?
+    /// The operator's own operating note per satellite (keyed by NORAD id string),
+    /// shown with the database notices. Optional for older blobs.
+    var satelliteNotes: [String: SatelliteUserNote]?
+    /// Per-satellite TX delay overrides (packet TXD, FT4 audio start), keyed by
+    /// NORAD id string. Optional for older blobs; a missing entry uses the global.
+    var satelliteTxDelays: [String: SatelliteTxDelayOverride]?
     // NOTE: CAT (rig control) configuration is intentionally NOT stored here.
     // It lives in its own UserDefaults key (see RigController) so that evolving
     // its schema can never break decoding of the main preferences blob and reset
     // the user's settings.
+}
+
+// MARK: - Satellite operating notices
+
+/// How much a notice matters to someone about to operate. Ordered: a higher raw
+/// value outranks a lower one.
+enum SatelliteNoticeSeverity: Int, Codable, CaseIterable, Comparable, Identifiable, Sendable {
+    case info = 0
+    case warning = 1
+    case inactive = 2
+
+    var id: Int { rawValue }
+    static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
+
+    var label: String {
+        switch self {
+        case .info: "Info"
+        case .warning: "Warning"
+        case .inactive: "Inactive"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .info: "info.circle.fill"
+        case .warning: "exclamationmark.triangle.fill"
+        case .inactive: "xmark.octagon.fill"
+        }
+    }
+}
+
+/// Where a notice came from.
+enum SatelliteNoticeSource: String, Codable, CaseIterable, Sendable {
+    case database      // SatNOGS satellite / transmitter fields
+    case amsatStatus   // heuristic from the AMSAT status board
+    case user          // the operator's own note
+
+    var label: String {
+        switch self {
+        case .database: "SatNOGS"
+        case .amsatStatus: "AMSAT status"
+        case .user: "My note"
+        }
+    }
+}
+
+/// One operating notice for a satellite: it's off, in another mode, on a
+/// schedule, or a transmitter is out of service.
+struct SatelliteNotice: Identifiable, Codable, Equatable, Sendable {
+    /// Stable per (satellite, source, kind) so merging can drop duplicates.
+    var id: String
+    var norad: UInt
+    var text: String
+    var severity: SatelliteNoticeSeverity
+    var start: Date?
+    var end: Date?
+    var source: SatelliteNoticeSource
+
+    /// In effect at `date`: no window, or inside it (both ends inclusive).
+    func isCurrent(at date: Date = .now) -> Bool {
+        if let start, date < start { return false }
+        if let end, date > end { return false }
+        return true
+    }
+
+    /// A VoiceOver sentence: "Warning from SatNOGS: …".
+    var accessibilityText: String { "\(severity.label) from \(source.label): \(text)" }
+}
+
+/// The operator's note for one satellite. Decoded key by key so a note saved by
+/// an older or newer build never fails the whole preferences blob.
+struct SatelliteUserNote: Codable, Equatable, Sendable {
+    var text: String = ""
+    var severity: SatelliteNoticeSeverity = .info
+    var start: Date?
+    var end: Date?
+
+    init(text: String = "", severity: SatelliteNoticeSeverity = .info, start: Date? = nil, end: Date? = nil) {
+        self.text = text; self.severity = severity; self.start = start; self.end = end
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        text = (try? c.decodeIfPresent(String.self, forKey: .text)) ?? ""
+        severity = ((try? c.decodeIfPresent(Int.self, forKey: .severity)) ?? nil)
+            .flatMap(SatelliteNoticeSeverity.init(rawValue:)) ?? .info
+        start = (try? c.decodeIfPresent(Date.self, forKey: .start)) ?? nil
+        end = (try? c.decodeIfPresent(Date.self, forKey: .end)) ?? nil
+    }
+
+    var isEmpty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    func notice(norad: UInt) -> SatelliteNotice {
+        SatelliteNotice(id: "\(norad)-user", norad: norad,
+                        text: text.trimmingCharacters(in: .whitespacesAndNewlines),
+                        severity: severity, start: start, end: end, source: .user)
+    }
+}
+
+/// Derives and merges operating notices. Pure, so it's shared by the store and tests.
+enum SatelliteNotices {
+    /// Notices from what the SatNOGS database says: the satellite's status
+    /// ("alive", "dead", "re-entered", "future") and its transmitters' status.
+    /// Manual transmitters (alive nil) count as active, so the operator's own
+    /// entry suppresses "no active transmitters".
+    nonisolated static func derive(norad: UInt, satelliteStatus: String?, transponders: [TransponderRecord]) -> [SatelliteNotice] {
+        var out: [SatelliteNotice] = []
+        func add(_ kind: String, _ text: String, _ severity: SatelliteNoticeSeverity) {
+            out.append(SatelliteNotice(id: "\(norad)-db-\(kind)", norad: norad, text: text,
+                                       severity: severity, source: .database))
+        }
+        switch satelliteStatus?.lowercased().trimmingCharacters(in: .whitespaces) {
+        case "dead": add("status", "Listed as dead in SatNOGS; not expected to be heard.", .inactive)
+        case "re-entered", "decayed": add("status", "Re-entered the atmosphere (SatNOGS).", .inactive)
+        case "future": add("status", "Not launched yet (SatNOGS lists it as future).", .info)
+        default: break
+        }
+        let satelliteIsOff = out.contains { $0.severity == .inactive }
+        let listed = transponders.filter { !$0.isFlaggedInvalid }
+        let invalid = transponders.filter(\.isFlaggedInvalid)
+        let inactive = listed.filter { !$0.isActive }
+        if !satelliteIsOff {
+            if !listed.isEmpty, inactive.count == listed.count {
+                add("tx-all", listed.count == 1
+                    ? "Its only transmitter is marked inactive in SatNOGS."
+                    : "All \(listed.count) transmitters are marked inactive in SatNOGS.", .warning)
+            } else {
+                // Only two-way (workable) transponders are worth a notice; a dead
+                // telemetry beacon on a bird with a live repeater isn't news.
+                let deadTwoWay = inactive.filter(\.isTwoWay)
+                if !deadTwoWay.isEmpty {
+                    add("tx-some", "Marked inactive in SatNOGS: \(names(deadTwoWay)).", .info)
+                }
+            }
+            if !invalid.isEmpty {
+                add("tx-invalid", "Flagged invalid in SatNOGS (frequencies may be wrong): \(names(invalid)).", .info)
+            }
+        }
+        return out
+    }
+
+    /// Up to three transmitter descriptions, then "+N more".
+    nonisolated static func names(_ list: [TransponderRecord]) -> String {
+        let labels = list.map { $0.description.isEmpty ? $0.kind : $0.description }
+        let head = labels.prefix(3).joined(separator: ", ")
+        return labels.count > 3 ? "\(head) +\(labels.count - 3) more" : head
+    }
+
+    /// The AMSAT heuristic: people reported the bird in the window but nobody
+    /// heard it. Nil when it was heard, or nobody reported at all (no signal).
+    nonisolated static func amsatNotice(norad: UInt, reports: Int, heard: Int, windowHours: Int) -> SatelliteNotice? {
+        guard reports > 0, heard == 0 else { return nil }
+        let noun = reports == 1 ? "report" : "reports"
+        return SatelliteNotice(id: "\(norad)-amsat", norad: norad,
+                               text: "No \"Heard\" reports on the AMSAT status board in the last \(windowHours) h (\(reports) \(noun), none heard).",
+                               severity: .info, source: .amsatStatus)
+    }
+
+    /// Current notices only, one per id (the first wins), most severe first;
+    /// within a severity the operator's own note leads, then the database, then AMSAT.
+    nonisolated static func merge(_ lists: [SatelliteNotice]..., at date: Date = .now) -> [SatelliteNotice] {
+        var seen = Set<String>()
+        var current: [SatelliteNotice] = []
+        for notice in lists.joined() where notice.isCurrent(at: date) && !notice.text.isEmpty {
+            if seen.insert(notice.id).inserted { current.append(notice) }
+        }
+        func rank(_ s: SatelliteNoticeSource) -> Int { s == .user ? 0 : (s == .database ? 1 : 2) }
+        return current.sorted {
+            $0.severity != $1.severity ? $0.severity > $1.severity : rank($0.source) < rank($1.source)
+        }
+    }
+
+    /// The most severe level among `notices`, or nil when there are none.
+    nonisolated static func topSeverity(_ notices: [SatelliteNotice]) -> SatelliteNoticeSeverity? {
+        notices.map(\.severity).max()
+    }
+}
+
+// MARK: - Per-satellite TX delay
+
+/// The operator's per-satellite TX delays. Each field is optional: nil uses the
+/// global setting. Decoded key by key so an unreadable field reads as "global".
+struct SatelliteTxDelayOverride: Codable, Equatable, Sendable {
+    /// Packet TXD (flags before the frame / the KISS TNC's TXDELAY), ms.
+    var packetTxDelayMs: Int?
+    /// FT4: wait this long after PTT keys before the TX audio starts, ms.
+    var ft4AudioDelayMs: Int?
+
+    init(packetTxDelayMs: Int? = nil, ft4AudioDelayMs: Int? = nil) {
+        self.packetTxDelayMs = packetTxDelayMs; self.ft4AudioDelayMs = ft4AudioDelayMs
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        packetTxDelayMs = (try? c.decodeIfPresent(Int.self, forKey: .packetTxDelayMs)) ?? nil
+        ft4AudioDelayMs = (try? c.decodeIfPresent(Int.self, forKey: .ft4AudioDelayMs)) ?? nil
+    }
+
+    var isEmpty: Bool { packetTxDelayMs == nil && ft4AudioDelayMs == nil }
+
+    static let packetRange = 50...1000
+    static let ft4Range = 0...1000
+
+    /// The delay in force: the override when set (clamped to `range`), else the global.
+    nonisolated static func resolve(override: Int?, global: Int, range: ClosedRange<Int>) -> Int {
+        guard let override else { return global }
+        return min(max(override, range.lowerBound), range.upperBound)
+    }
 }
 
 /// How OrbitDeck resolves the observer station.

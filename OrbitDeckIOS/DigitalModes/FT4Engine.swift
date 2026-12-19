@@ -135,6 +135,20 @@ final class FT4Engine: ObservableObject {
     @Published var subtraction = FT4Settings.bool(FT4Settings.subtractionKey, default: true) {
         didSet { UserDefaults.standard.set(subtraction, forKey: FT4Settings.subtractionKey); subtractionShared = subtraction }
     }
+    /// TX audio start delay (ms): after CAT PTT keys, wait this long before the burst's
+    /// audio plays, for radios/amplifiers/sequencers that need time to switch to TX.
+    /// 0 = start right away (the default). A satellite can override it (see
+    /// `satelliteTxAudioDelayOverride`).
+    @Published var txAudioDelayMs = FT4Settings.int(FT4Settings.txAudioDelayKey, default: 0, in: SatelliteTxDelayOverride.ft4Range) {
+        didSet { UserDefaults.standard.set(txAudioDelayMs, forKey: FT4Settings.txAudioDelayKey) }
+    }
+    /// The selected satellite's TX audio delay override, if any (set up by the app).
+    var satelliteTxAudioDelayOverride: (@MainActor () -> Int?)?
+    /// The TX audio start delay in force: the satellite's override, else the global.
+    var effectiveTxAudioDelayMs: Int {
+        SatelliteTxDelayOverride.resolve(override: satelliteTxAudioDelayOverride?(), global: txAudioDelayMs,
+                                         range: SatelliteTxDelayOverride.ft4Range)
+    }
 
     /// A deep re-decode of the previous slot is running.
     @Published private(set) var deepDecoding = false
@@ -298,6 +312,7 @@ final class FT4Engine: ObservableObject {
         didSet { if armedLease != nil { sessionKeyed = true } }
     }
     private var armedSlotIndex = -1         // starting-slot index we've armed for
+    private var armedKeyedAt: Date?         // when the pre-arm keyed (TX audio start delay)
     private var dialSteppedForSlot = -1     // guard against double-stepping the dial
     private var dialStepTask: Task<Void, Never>?   // the boundary's in-flight dial step
 
@@ -572,6 +587,7 @@ final class FT4Engine: ObservableObject {
                 return
             }
             self.armedLease = lease
+            self.armedKeyedAt = Date()
         }
     }
 
@@ -1459,6 +1475,8 @@ final class FT4Engine: ObservableObject {
         let burst = burstID
         let generation = sessionGeneration
         let pttAlreadyKeyed = preArmed != nil
+        let keyedEarlyAt = pttAlreadyKeyed ? armedKeyedAt : nil
+        let audioDelay = Double(effectiveTxAudioDelayMs) / 1000
         txSlotIndex = txSlot
         txOnAirMessage = txMessage
         status = "Transmitting: \(txMessage)"
@@ -1488,6 +1506,16 @@ final class FT4Engine: ObservableObject {
                     return
                 }
                 self.txLease = lease
+            }
+            // TX audio start delay: give the radio (amplifier, sequencer) time to switch
+            // to transmit after CAT keys it. A pre-armed key already had part of it.
+            // Only when we keyed over CAT; with VOX the audio itself keys the radio.
+            if audioDelay > 0, self.txLease != nil {
+                let wait = audioDelay - Date().timeIntervalSince(keyedEarlyAt ?? Date())
+                if wait > 0 {
+                    try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+                    guard self.sessionIsCurrent(generation), self.isTransmitting, self.burstID == burst else { return }
+                }
             }
             // Diagnostic: how late the burst starts relative to the slot boundary. WSJT-X
             // stations see this as the decode's dT; aim for well under a few hundred ms.
@@ -2443,6 +2471,8 @@ enum FT4Settings {
     static let workedBeforeKey = "orbitdeck.ft4.workedBefore"
     /// Play a short sound when a decode calls my callsign (Bool, default off).
     static let callAlertKey = "orbitdeck.ft4.callAlert"
+    /// Wait after CAT PTT keys before the TX audio starts (Int ms 0–1000, default 0).
+    static let txAudioDelayKey = "orbitdeck.ft4.txAudioDelayMs"
 
     /// A stored Bool, or `default` when the key was never written.
     static func bool(_ key: String, default def: Bool) -> Bool {
@@ -4376,6 +4406,11 @@ final class PacketEngine: ObservableObject {
         profile(for: norad).minElevationDeg ?? settings.minElevationDeg
     }
 
+    /// The TXD in force: the selected satellite's override, else the global setting.
+    var effectiveTxDelayMs: Int {
+        store?.packetTxDelayMs(global: settings.txDelayMs) ?? settings.txDelayMs
+    }
+
     /// A transponder suited to packet on this satellite (AFSK/APRS/packet digipeater),
     /// else whatever CAT is tracking. 1200-baud transponders come first unless the
     /// satellite's profile asks for 9600.
@@ -4654,7 +4689,7 @@ final class PacketEngine: ObservableObject {
             kissRetry = 0
             status = settings.transport == .tcpKISS ? "Connected — KISS TCP \(name)" : "Connected — radio TNC (KISS)"
             // KISS parameters: TXDELAY (10 ms units), persistence, slot time.
-            try? await link.send(KISS.encode([UInt8(clamping: settings.txDelayMs / 10)], command: 0x01))
+            try? await link.send(KISS.encode([UInt8(clamping: effectiveTxDelayMs / 10)], command: 0x01))
             try? await link.send(KISS.encode([UInt8(clamping: settings.persistence)], command: 0x02))
             try? await link.send(KISS.encode([UInt8(clamping: settings.slotTimeMs / 10)], command: 0x03))
             if settings.transport == .bleKISS { await tuneBBLink(for: satellite) }
@@ -5246,9 +5281,9 @@ final class PacketEngine: ObservableObject {
         }
         let audioOut = runningModem == .g3ruh9600
             ? G3RUHModulator.transmission(frame, sampleRate: source.sampleRate,
-                                          txDelayMs: settings.txDelayMs, amplitude: settings.outputLevel)
+                                          txDelayMs: effectiveTxDelayMs, amplitude: settings.outputLevel)
             : AFSKModulator.transmission(frame, sampleRate: source.sampleRate,
-                                         txDelayMs: settings.txDelayMs, amplitude: settings.outputLevel)
+                                         txDelayMs: effectiveTxDelayMs, amplitude: settings.outputLevel)
         await transmit(audioOut, label: "Transmitting…")
     }
 
