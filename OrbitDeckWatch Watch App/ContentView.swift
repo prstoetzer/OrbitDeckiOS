@@ -8,7 +8,8 @@ import SwiftUI
 /// the detail screen redraws only its live sky section, once a second, during the
 /// pass. 1.2 (1) rebuilt the whole detail screen every second (with new date
 /// formatters each time) and the whole list every minute, which made the app
-/// sluggish on a real watch and could drop the detail screen mid-tap.
+/// sluggish on a real watch and could drop the detail screen mid-tap. Timer text
+/// must not sit in a `List` (see `PassList`).
 struct ContentView: View {
     @EnvironmentObject private var store: WatchStore
 
@@ -47,25 +48,48 @@ private struct PassList: View {
     let refresh: () -> Void
 
     var body: some View {
-        let now = Date.now
-        let events = payload.passes.flatMap { [$0.aos, $0.los] }.filter { $0 > now }.sorted()
-        TimelineView(.explicit([now] + events)) { context in
+        TimelineView(PassEventSchedule(passes: payload.passes)) { context in
             let passes = payload.upcoming(at: context.date)
             if passes.isEmpty {
                 EmptyStateView(hasPayload: true, isRequesting: isRequesting, refresh: refresh)
             } else {
-                List {
-                    ForEach(passes) { pass in
-                        NavigationLink(value: pass) {
-                            PassRow(pass: pass, utc: payload.utc, drawnAt: context.date)
+                // A ScrollView, not a List: on watchOS a List re-measures its rows on
+                // every frame while any row holds timer text, which kept the main
+                // thread ~90% busy the whole time the app was open (1.2 builds 1–3).
+                ScrollView {
+                    LazyVStack(spacing: 6) {
+                        ForEach(passes) { pass in
+                            NavigationLink(value: pass) {
+                                PassRow(pass: pass, utc: payload.utc, drawnAt: context.date)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(.quaternary, in: .rect(cornerRadius: 14))
+                                    .contentShape(.rect(cornerRadius: 14))
+                            }
+                            .buttonStyle(.plain)
                         }
-                    }
-                    Section {
                         UpdatedFooter(payload: payload, isRequesting: isRequesting)
+                            .padding(.top, 4)
                     }
                 }
             }
         }
+    }
+}
+
+/// The list's redraw times: the start, then each AOS and LOS still ahead. Built
+/// only from the payload, never from `Date.now` in a view body. A schedule that
+/// changes on every body pass makes the TimelineView restart on every redraw,
+/// which kept the watch's main thread busy the whole time the app was open.
+private struct PassEventSchedule: TimelineSchedule {
+    let events: [Date]
+
+    init(passes: [OrbitDeckWatchPayload.Pass]) {
+        events = passes.flatMap { [$0.aos, $0.los] }.sorted()
+    }
+
+    func entries(from start: Date, mode: TimelineScheduleMode) -> [Date] {
+        [start] + events.filter { $0 > start }
     }
 }
 
@@ -101,6 +125,7 @@ private struct PassRow: View {
                 .lineLimit(1)
         }
         .padding(.vertical, 2)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(WatchFormat.spokenSummary(pass, utc: utc, inPass: inPass))
     }
@@ -124,7 +149,8 @@ private struct UpdatedFooter: View {
         }
         .font(.footnote)
         .foregroundStyle(.secondary)
-        .listRowBackground(Color.clear)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 8)
     }
 }
 
