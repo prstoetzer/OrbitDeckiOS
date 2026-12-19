@@ -160,7 +160,10 @@ final class QSOStore: ObservableObject {
     }
     func deleteRecording(_ r: RecordingEntry) {
         recordings.removeAll { $0.id == r.id }
-        try? FileManager.default.removeItem(at: Self.recordingsDir.appendingPathComponent(r.filename))
+        let url = Self.recordingsDir.appendingPathComponent(r.filename)
+        try? FileManager.default.removeItem(at: url)
+        // The Audio Explorer's cached waveform and markers sidecar go with the clip.
+        for companion in AudioEnvelopeCache.companionURLs(for: url) { try? FileManager.default.removeItem(at: companion) }
         save(recordings, "Recordings.json")
     }
     /// Append a batch of FT4 activity lines (once per slot) and persist, oldest-first
