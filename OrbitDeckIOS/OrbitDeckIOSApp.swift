@@ -15,6 +15,7 @@ struct OrbitDeckIOSApp: App {
     @StateObject private var autoSwitch = AutoSwitchController()
     @StateObject private var packet = PacketEngine()
     @StateObject private var cw = CWDecoder()
+    @StateObject private var cwKeyer = CWKeyer()
     @StateObject private var liveActivity = LiveActivityController()
     @Environment(\.scenePhase) private var scenePhase
 
@@ -40,6 +41,7 @@ struct OrbitDeckIOSApp: App {
                 .environmentObject(autoSwitch)
                 .environmentObject(packet)
                 .environmentObject(cw)
+                .environmentObject(cwKeyer)
                 .environmentObject(liveActivity)
                 .preferredColorScheme(.dark)
                 .task {
@@ -55,6 +57,7 @@ struct OrbitDeckIOSApp: App {
                     ft4.attach(rig: rig, qso: qsoLog)
                     voice.attach(rig: rig, hub: audio)
                     packet.attach(rig: rig, audio: audio, store: store, qso: qsoLog)
+                    cwKeyer.attach(rig: rig, qso: qsoLog, store: store, decoder: cw, audio: audio)
                     await store.bootstrap()
                     // After bootstrap so the first tick sees the loaded catalog/selection.
                     autoSwitch.attach(store)

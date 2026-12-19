@@ -382,6 +382,11 @@ struct RigControlSettingsView: View {
             Toggle("CW on linear transponders", isOn: bindTuning(\.linearCW))
             Text("Puts both legs in CW instead of USB/LSB on linear transponders (the dial shows the carrier, so your own signal returns at your CW pitch). FT4 keeps SSB while it runs.")
                 .font(.caption).foregroundStyle(ODTheme.muted)
+            Toggle("CW uplink only (SSB downlink)", isOn: bindTuning(\.cwUplink))
+                .disabled(rig.config.tuning.linearCW)
+            Stepper("CW pitch: \(rig.config.tuning.cwPitchHz) Hz", value: bindTuning(\.cwPitchHz), in: 300...1200, step: 10)
+            Text("CW uplink puts only the uplink in CW for the CW keyer, keeping the downlink in USB/LSB; the carrier is offset by the pitch so your signal comes back as that tone. Off restores the uplink's sideband.")
+                .font(.caption).foregroundStyle(ODTheme.muted)
             Stepper("Predictive lead: \(rig.config.tuning.leadMs) ms", value: bindTuning(\.leadMs), in: 0...500, step: 10)
             HStack {
                 Text("Downlink transverter LO")

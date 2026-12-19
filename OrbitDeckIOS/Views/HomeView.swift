@@ -765,6 +765,17 @@ struct HomeView: View {
             }
             if transponder.isLinear {
                 linearModePicker
+                if !rig.config.tuning.linearCW {
+                    Toggle(isOn: Binding(get: { rig.config.tuning.cwUplink },
+                                         set: { rig.config.tuning.cwUplink = $0; rig.persist() })) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("CW uplink").font(.subheadline)
+                            Text("Uplink in CW, downlink stays \(RigMode.downlink(for: transponder).label): send CW, hear it as a \(rig.config.tuning.cwPitchHz) Hz tone.")
+                                .font(.caption2).foregroundStyle(ODTheme.muted)
+                        }
+                    }
+                    .toggleStyle(.switch)
+                }
             }
             if transponder.isLinear, transponder.bandwidth > 0 {
                 passbandSlider(bandwidth: transponder.bandwidth)

@@ -52,6 +52,10 @@ final class RigController: ObservableObject {
     /// apart from FT4's `holdDoppler` so neither clears the other's hold: while it's on, the
     /// periodic loop AND `stepDopplerNow()` (FT4's per-slot step) leave the dial alone.
     private(set) var externalHold = false
+    /// Set while the CW keyer has text on the air (`setCWSendingHold`): the uplink isn't
+    /// retuned (a frequency change mid-element corrupts the keying on many radios), nor is
+    /// a downlink that shares the transmitting VFO. A separate downlink VFO keeps tracking.
+    private(set) var cwSendingHold = false
     /// "<NORAD>|<transponder id>" the FT4 hold applies to ("" = not yet known).
     private var holdSatTp = ""
     /// True while the hold is bypassed because CAT is on a different transponder (logged once).
@@ -999,6 +1003,15 @@ final class RigController: ObservableObject {
             if dlMode == .usb || dlMode == .lsb { dlMode = .cw }
             if ulMode == .usb || ulMode == .lsb { ulMode = .cw }
         }
+        // CW uplink only: the uplink leg sends CW, the downlink stays in its sideband. The
+        // carrier is offset by the CW pitch so it comes back as a tone, not at zero beat.
+        var cwUplinkOffset: Int64 = 0
+        if config.tuning.cwOnUplink(linear: tp.isLinear, digital: useDataModeForDigital), !config.tuning.linearCW {
+            if ulMode == .usb || ulMode == .lsb {
+                ulMode = .cw
+                cwUplinkOffset = config.tuning.cwUplinkOffsetHz(downlink: dlMode, invert: tp.invert)
+            }
+        }
         let isFM = dlMode.isFM
         var deadband = Int64(isFM ? config.tuning.fmDeadbandHz : config.tuning.linearDeadbandHz)   // adapted near TCA (D2)
         // Voice FM, SSTV and 1200-baud packet birds are narrow-band, so command FM-N on
@@ -1016,6 +1029,9 @@ final class RigController: ObservableObject {
         // A data-mode request made before any transponder was known adopts this one.
         for (client, satTp) in dataModeClients where satTp.isEmpty { dataModeClients[client] = "\(sat.id)|\(tp.id)" }
         let key = "\(sat.id)|\(tp.id)|\(dlMode.rawValue)|\(ulMode.rawValue)|\(useDataModeForDigital)|\(tone.hz)"
+        // No mode, band or layout changes while the CW keyer is sending: they'd land
+        // mid-message. They go out on the first tick after it.
+        if key != lastEngageKey, cwSendingHold { return }
         if key != lastEngageKey {
             // A passband trim belongs to one bird/transponder: reset it when that changes
             // (e.g. automatic switching) so an RS-44 trim doesn't follow onto the next one.
@@ -1047,7 +1063,7 @@ final class RigController: ObservableObject {
         // re-commanded from the updated offset below, so following never starves tuning.
         // The live tune mode decides whether (and which leg) the rule follows.
         let tuneMode = config.tuning.tuneMode
-        if config.tuning.followActive {
+        if config.tuning.followActive, !cwSendingHold {
             let followLeg = config.tuning.effectiveFollowLeg
             let last = (followLeg == .downlink) ? lastSentRx : lastSentTx
             if last != 0, let fl = followLink(for: followLeg), !(fl.txHold && pttKeyed),
@@ -1097,7 +1113,7 @@ final class RigController: ObservableObject {
         let uplink: Int64 = {
             let u = tp.uplinkCenter
             guard tp.isLinear, u > 0 else { return u }
-            return tp.invert ? u - offset : u + offset
+            return (tp.invert ? u - offset : u + offset) + cwUplinkOffset
         }()
         let cal = store.downlinkCalibrationHz(for: sat.id, transponder: tp.id, invert: tp.invert) + Double(config.tuning.calDownlinkHz)
         let corrected = OrbitPredictor.dopplerFrequencies(downlinkHz: downlink, uplinkHz: uplink,
@@ -1142,8 +1158,13 @@ final class RigController: ObservableObject {
         let settleDown = settling && followLeg == .downlink
         let settleUp = settling && followLeg == .uplink
         // Live tune mode: legs it leaves to the operator get no Doppler writes at all.
-        let driveDown = tuneMode.drivesDownlink, driveUp = tuneMode.drivesUplink
+        let driveDownMode = tuneMode.drivesDownlink
+        let driveUp = tuneMode.drivesUplink && !cwSendingHold
         for link in links {
+            // CW keyer sending: the uplink holds still; so does a downlink on the same VFO
+            // (split, the FT-847 hold, a single-VFO radio). A full-duplex satellite radio's
+            // receive band, or a separate downlink radio, keeps tracking.
+            let driveDown = driveDownMode && !(cwSendingHold && cwHoldsDownlink(link))
             switch link.leg {
             case .both where link.txHold:
                 // FT-847 same-band hold: the main VFO tracks the downlink; the uplink is
@@ -1191,7 +1212,7 @@ final class RigController: ObservableObject {
         // to the SSTV decoder so it can correct a mid-image Doppler step continuously. Zero
         // unless a downlink is actually being tracked; cleared on disconnect. An operator
         // without CAT never sets this, so SSTV decoding is unaffected.
-        let hasDownlink = driveDown && links.contains { $0.leg == .both || $0.leg == .downlink }
+        let hasDownlink = driveDownMode && links.contains { $0.leg == .both || $0.leg == .downlink }
         SSTVDopplerFeed.set(hasDownlink ? Double(rxRig - lastSentRx) : 0)
     }
 
@@ -2474,6 +2495,7 @@ extension RigController {
             if dl == .usb || dl == .lsb { dl = .cw }
             if ul == .usb || ul == .lsb { ul = .cw }
         }
+        if config.tuning.cwOnUplink(linear: tp.isLinear, digital: useDataModeForDigital), ul == .usb || ul == .lsb { ul = .cw }
         return leg == .uplink ? ul : dl
     }
 
@@ -2530,6 +2552,106 @@ extension RigController {
         let result = await body()
         if took { isTicking = false }
         return result
+    }
+}
+
+// MARK: - CW keyer over CAT
+
+/// The radio side of `CWKeyer`: text and speed frames for the uplink radio's built-in
+/// keyer (Icom CI-V 17 / 14 0C, Kenwood KY / KS), the Kenwood buffer check, an immediate
+/// stop, the transmitter claim and the Doppler hold. Text and speed writes wait for and
+/// hold the tick lock, so they never interleave with a tick's band-select + frequency pair.
+extension RigController {
+    /// The connected uplink radio's keyer dialect, or nil (`cwKeyerUnavailableReason`).
+    var cwKeyerDialect: CWKeyerDialect? {
+        guard connected, let link = keyableLink else { return nil }
+        return link.spec.cwKeyer
+    }
+
+    /// The radio configured to transmit (Radio 2 in a two-radio station, else Radio 1),
+    /// connected or not. nil when CAT isn't set up.
+    var configuredUplinkSpec: RadioSpec? {
+        guard config.isConfigured else { return nil }
+        if config.twoRadios, config.slots.count > 1, config.slots[1].enabled { return config.slots[1].spec }
+        return config.slots[0].spec
+    }
+
+    /// Why CW text can't be sent through the radio right now (nil = it can).
+    var cwKeyerUnavailableReason: String? {
+        guard config.isConfigured else { return "Set up a radio in Rig Control settings to send CW through its keyer." }
+        guard connected else { return "Connect the radio (CAT) to send CW." }
+        guard let link = keyableLink else { return "No transmitting radio is connected." }
+        if let why = link.spec.cwKeyerUnavailableReason { return why }
+        return pttBlockedReason
+    }
+
+    /// Whether `link`'s downlink writes would retune the VFO the keyer transmits on: the
+    /// single-radio split, the FT-847 same-band hold and a one-VFO radio carrying both legs.
+    /// A full-duplex satellite radio receives on its other band and a downlink-only radio
+    /// is a separate receiver, so those keep tracking.
+    private func cwHoldsDownlink(_ link: LiveLink) -> Bool {
+        guard link.leg == .both else { return false }
+        return link.split || link.txHold || !satRig(link)
+    }
+
+    /// Hold (or release) uplink Doppler for the CW keyer. Releasing re-arms the uplink so
+    /// the next tick brings it back on frequency straight away.
+    func setCWSendingHold(_ on: Bool) {
+        guard cwSendingHold != on else { return }
+        cwSendingHold = on
+        if !on { uplinkDeferTicks = 0 }
+        ODLog.shared.log("CW keyer: uplink Doppler \(on ? "held while sending" : "resumed")", category: "cat")
+    }
+
+    /// Claim the transmitter for the CW keyer without a PTT frame (the radio's keyer keys
+    /// it with break-in). nil when it can't send CW or another owner holds the transmitter.
+    func claimCWTransmitter() -> PTTLease? {
+        guard cwKeyerDialect != nil, pttBlockedReason == nil else { return nil }
+        return ptt.claim(.cw)
+    }
+
+    /// Send one chunk (≤ 30 characters Icom, ≤ 24 Kenwood) to the keyer. True when the
+    /// frames went out.
+    func cwSendText(_ text: String) async -> Bool {
+        guard connected, let link = keyableLink, let dialect = link.spec.cwKeyer else { return false }
+        let frames = dialect == .civ ? CATCodec.civSendCW(addr: civAddr(link), text: text) : CATCodec.kwSendCW(text: text)
+        guard !frames.isEmpty else { return true }
+        return await serverWithBus {
+            var ok = true
+            for f in frames where ok { ok = await sendRawChecked(link, f) }
+            return ok
+        }
+    }
+
+    /// Kenwood: whether the keyer buffer is full (`KY;` → `KY1;`). nil when unknown.
+    func cwBufferFull() async -> Bool? {
+        guard connected, let link = keyableLink, link.spec.cwKeyer == .kenwood else { return nil }
+        return await serverWithBus {
+            _ = await readReply(link, maxWait: 0.02)
+            await sendRaw(link, CATCodec.kwReadCWBuffer)
+            return CATCodec.kwParseCWBufferFull(await readReply(link, maxWait: 0.3))
+        }
+    }
+
+    /// Set the keyer speed (Icom 14 0C, 6–48 WPM; Kenwood KS). True when sent.
+    func cwSetSpeed(_ wpm: Int) async -> Bool {
+        guard connected, let link = keyableLink, let dialect = link.spec.cwKeyer else { return false }
+        let frame = dialect == .civ ? CATCodec.civSetKeyerSpeed(addr: civAddr(link), wpm: wpm)
+                                    : CATCodec.kwSetKeyerSpeed(wpm: wpm, range: link.spec.kenwoodKeyerWPMRange)
+        let ok = await serverWithBus { await sendRawChecked(link, frame) }
+        ODLog.shared.log("CW keyer speed \(wpm) WPM → \(link.spec.name)\(ok ? "" : " (not sent)")", category: "cat")
+        return ok
+    }
+
+    /// Stop the keyer now (Icom 17 FF; Kenwood KY0 then RX). Not behind the tick lock — a
+    /// stop must not wait for a tick — and not gated on `connected`, so a disconnect's
+    /// forced release still reaches the radio before the links close.
+    func cwStopNow() {
+        guard let link = keyableLink, let dialect = link.spec.cwKeyer else { return }
+        let frames: [[UInt8]] = dialect == .civ ? [CATCodec.civStopCW(addr: civAddr(link))]
+                                                : [CATCodec.kwStopCW, CATCodec.kwPTT(on: false)]
+        ODLog.shared.log("CW keyer stop → \(link.spec.name)", category: "cat")
+        Task { for f in frames { await sendRaw(link, f) } }
     }
 }
 
