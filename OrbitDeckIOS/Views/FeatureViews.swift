@@ -517,6 +517,9 @@ struct MutualView: View {
                         Text("3 days").tag(3.0)
                         Text("7 days").tag(7.0)
                         Text("10 days").tag(10.0)
+                        Text("14 days").tag(14.0)
+                        Text("30 days").tag(30.0)
+                        Text("60 days").tag(60.0)
                     }
                     Picker("Scope", selection: $allFavorites) {
                         Text("Selected satellite").tag(false)

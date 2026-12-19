@@ -87,15 +87,18 @@ final class WatchStore: NSObject, ObservableObject {
             guard !Task.isCancelled else { return }
             self?.isRequesting = false
         }
-        session.sendMessage([OrbitDeckWatchPayload.requestKey: true]) { [weak self] reply in
+        // WatchConnectivity calls both handlers on a background queue. They must be
+        // @Sendable (not main-actor closures inherited from this method), or the
+        // Swift 6 runtime isolation check traps the app when the reply arrives.
+        session.sendMessage([OrbitDeckWatchPayload.requestKey: true], replyHandler: { @Sendable [weak self] reply in
             let data = reply[OrbitDeckWatchPayload.contextKey] as? Data
             Task { @MainActor in
                 if let data { self?.apply(data) }
                 self?.finishRequest()
             }
-        } errorHandler: { [weak self] _ in
+        }, errorHandler: { @Sendable [weak self] _ in
             Task { @MainActor in self?.finishRequest() }
-        }
+        })
     }
 
     private func finishRequest() {

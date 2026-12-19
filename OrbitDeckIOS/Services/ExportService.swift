@@ -542,8 +542,8 @@ struct OrbitExportService {
     ) throws -> Data {
         let windows = try FeatureEngine.mutualWindows(
             satellite, home: home, dx: dx, from: generatedAt,
-            days: max(0.1, min(days, 30)), minimumElevation: minimumElevation,
-            step: 30, maxCount: 60
+            days: max(0.1, min(days, 60)), minimumElevation: minimumElevation,
+            step: 30, maxCount: 600
         )
 #if canImport(UIKit)
         let page = CGRect(x: 0, y: 0, width: 612, height: 792)
@@ -558,15 +558,24 @@ struct OrbitExportService {
             let widths: [CGFloat] = [80, 72, 72, 65, 75, 75]
             let headers = ["Day", "Start", "End", "Dur", "Home max", "DX max"]
             var x = margin
-            for (h, w) in zip(headers, widths) {
-                (h as NSString).draw(in: CGRect(x: x, y: y, width: w, height: 16), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 8.5), .foregroundColor: UIColor.label])
-                x += w
+            func drawHeaders() {
+                x = margin
+                for (h, w) in zip(headers, widths) {
+                    (h as NSString).draw(in: CGRect(x: x, y: y, width: w, height: 16), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 8.5), .foregroundColor: UIColor.label])
+                    x += w
+                }
+                y += 19
             }
-            y += 19
+            drawHeaders()
             let df = DateFormatter(); df.locale = Locale(identifier: "en_US_POSIX"); df.timeZone = TimeZone(secondsFromGMT: 0); df.dateFormat = "EEE MM-dd"
             let tf = DateFormatter(); tf.locale = df.locale; tf.timeZone = df.timeZone; tf.dateFormat = "HH:mm:ss"
-            for window in windows.prefix(35) {
-                if y > 730 { break }
+            // Long horizons (up to 60 days) run past one page: continue the table.
+            for window in windows {
+                if y > 745 {
+                    context.beginPage()
+                    y = 42
+                    drawHeaders()
+                }
                 let values = [df.string(from: window.start), tf.string(from: window.start), tf.string(from: window.end), durationHMS(window.duration), String(format: "%.0f°", window.myMaxElevation), String(format: "%.0f°", window.dxMaxElevation)]
                 x = margin
                 for (v, w) in zip(values, widths) {

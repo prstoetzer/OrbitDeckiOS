@@ -743,7 +743,7 @@ enum FeatureEngine {
         days: Double = 10,
         minimumElevation: Double = 0,
         step: TimeInterval = 10,
-        maxCount: Int = 40
+        maxCount: Int = 1000
     ) throws -> [MutualWindowRecord] {
         let satellite = Satellite(elements: record.elements)
         // Mutual visibility can only happen while the home station sees the
@@ -752,7 +752,9 @@ enum FeatureEngine {
         // on the window edges than the old 30 s full-timeline scan.
         let homePasses = try OrbitPredictor.predictPasses(
             record, observer: home, from: start,
-            minElevation: max(0, minimumElevation), maxCount: 200, horizonDays: days)
+            // Up to 60 days: allow ~20 home passes a day (a high-latitude LEO
+            // sees ~15) so a long horizon isn't cut short.
+            minElevation: max(0, minimumElevation), maxCount: max(200, Int(days * 20)), horizonDays: days)
         let fine = max(1, step)
         var results: [MutualWindowRecord] = []
 
