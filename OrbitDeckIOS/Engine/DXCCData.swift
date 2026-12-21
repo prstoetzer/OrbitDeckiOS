@@ -7,6 +7,7 @@ struct DXCCEntity: Identifiable, Hashable, Sendable {
     let latitude: Double
     let longitude: Double
     var id: String { prefix }
+    var localizedName: String { String(localized: String.LocalizationValue(name)) }
 }
 
 enum DXCCData {
@@ -357,7 +358,10 @@ enum DXCCData {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return Array(entities.prefix(limit)) }
         let u = q.uppercased()
-        return entities.filter { $0.prefix.uppercased() == u || $0.prefix.uppercased().contains(u) || $0.name.uppercased().contains(u) }
+        return entities.filter {
+            $0.prefix.uppercased().contains(u) || $0.name.uppercased().contains(u) ||
+                $0.localizedName.localizedCaseInsensitiveContains(q)
+        }
             .sorted { a, b in
                 let ae = a.prefix.uppercased() == u, be = b.prefix.uppercased() == u
                 if ae != be { return ae }
@@ -366,7 +370,8 @@ enum DXCCData {
     }
 
     static func entity(named name: String) -> DXCCEntity? {
-        entities.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+        entities.first { $0.name.caseInsensitiveCompare(name) == .orderedSame } ??
+            entities.first { $0.localizedName.caseInsensitiveCompare(name) == .orderedSame }
     }
 
     static func workable(subLatitude: Double, subLongitude: Double, altitudeKm: Double) -> [DXCCEntity] {
@@ -391,8 +396,9 @@ struct GeoLocationEntity: Sendable, Equatable {
     /// "K · United States of America" (prefix + name) or just the name.
     var dxccLabel: String? {
         guard let dxccName else { return nil }
-        if let dxccPrefix, !dxccPrefix.isEmpty { return "\(dxccPrefix) · \(dxccName)" }
-        return dxccName
+        let name = String(localized: String.LocalizationValue(dxccName))
+        if let dxccPrefix, !dxccPrefix.isEmpty { return "\(dxccPrefix) · \(name)" }
+        return name
     }
 
     var hasAnything: Bool {

@@ -32,7 +32,7 @@ struct HomeRecordingCard: View {
                         .font(.subheadline.weight(.semibold)).monospacedDigit()
                         .lineLimit(1).minimumScaleFactor(0.8)
                     Spacer()
-                    Button(recorder.isRecording ? "Stop" : "Record") { toggle() }
+                    Button(recorder.isRecording ? "Stop" : "Record audio") { toggle() }
                         .buttonStyle(.bordered)
                         .tint(recorder.isRecording ? ODTheme.warning : ODTheme.accent)
                 }
@@ -51,8 +51,8 @@ struct HomeRecordingCard: View {
     /// cards' status line) until the next recording starts.
     private var headline: String {
         if recorder.isRecording { return ODFormat.duration(recorder.elapsed) }
-        if let d = recorder.lastSavedDuration { return "Saved to Log · \(ODFormat.duration(d))" }
-        return "Ready"
+        if let d = recorder.lastSavedDuration { return String(localized: "Saved to Log · \(ODFormat.duration(d))") }
+        return String(localized: "Ready")
     }
 
     private func toggle() {
@@ -61,7 +61,7 @@ struct HomeRecordingCard: View {
         } else if let source = audio.makeSource(allowMicFallback: visibility == .always) {
             recorder.start(source: source, satellite: satellite.name)
         } else {
-            recorder.errorText = "No audio interface available."
+            recorder.errorText = String(localized: "No audio interface available.")
         }
     }
 }
@@ -100,7 +100,7 @@ struct HomeRemoteAudioCard: View {
                 }
                 HStack(spacing: 10) {
                     Circle().fill(statusColor).frame(width: 10, height: 10)
-                    Text(voice.isTransmitting ? "Transmitting" : (voice.isListening ? "Listening…" : "Off"))
+                    Text(voice.isTransmitting ? String(localized: "Transmitting") : (voice.isListening ? String(localized: "Listening…") : String(localized: "Off")))
                         .font(.subheadline.weight(.semibold))
                     Spacer()
                     Button(voice.isListening ? "Stop" : "Listen") {
@@ -144,7 +144,7 @@ struct HomeRemoteAudioCard: View {
     /// Hold-to-talk: press starts TX; release, a canceled gesture, the control leaving the
     /// screen or the app leaving the foreground ends it.
     private var pttButton: some View {
-        Text(voice.isTransmitting ? "ON AIR — release to stop" : "HOLD TO TRANSMIT")
+        Text(voice.isTransmitting ? String(localized: "ON AIR — release to stop") : String(localized: "HOLD TO TRANSMIT"))
             .font(.callout.weight(.bold))
             .frame(maxWidth: .infinity)
             .padding(.vertical, 14)
@@ -216,7 +216,7 @@ struct VoiceMemoControl: View {
         let memo = PassRecorder.memo
         if memo.isRecording { memo.stop(); return }
         guard let source = audio.makeSource(allowMicFallback: true) else {
-            memo.errorText = "No audio input available."
+            memo.errorText = String(localized: "No audio input available.")
             return
         }
         var stub = QSORecord.prefilled(satellite: sat, transponder: sat.flatMap { rig.transponder(for: $0) },
@@ -522,7 +522,7 @@ struct AudioExplorerScreen: View {
                 playheadOverlay
                 ForEach(markers.filter { $0.offset >= viewport.start && $0.offset <= viewport.end }) { m in
                     Button { playback.seek(to: m.offset) } label: {
-                        Text(m.label)
+                        Text(m.displayLabel)
                             .font(.caption2.weight(.semibold))
                             .lineLimit(1)
                             .padding(.horizontal, 5).padding(.vertical, 1)
@@ -532,7 +532,7 @@ struct AudioExplorerScreen: View {
                     }
                     .buttonStyle(.plain)
                     .position(x: min(max(viewport.x(for: m.offset, width: w), 24), w - 24), y: 10)
-                    .accessibilityLabel("Marker \(m.label) at \(RecordingClock.elapsedString(m.offset))")
+                    .accessibilityLabel("Marker \(m.displayLabel) at \(RecordingClock.elapsedString(m.offset))")
                     .accessibilityHint("Moves the playhead to this marker")
                 }
             }
@@ -616,7 +616,7 @@ struct AudioExplorerScreen: View {
             Image(systemName: symbol).font(.title2).foregroundStyle(ODTheme.accent)
         }
         .buttonStyle(.borderless)
-        .accessibilityLabel(label)
+        .accessibilityLabel(Text(LocalizedStringKey(label)))
     }
 
     private var zoomControls: some View {
@@ -626,7 +626,7 @@ struct AudioExplorerScreen: View {
                 .accessibilityLabel("Zoom out")
             Text(String(format: "%.1f×", viewport.zoom))
                 .font(.caption.monospacedDigit()).foregroundStyle(ODTheme.muted)
-                .accessibilityLabel(String(format: "Zoom %.1f times", viewport.zoom))
+                .accessibilityLabel(String(format: String(localized: "Zoom %.1f times"), viewport.zoom))
             Button { zoom(2) } label: { Image(systemName: "plus.magnifyingglass") }
                 .disabled(!viewport.canZoomIn)
                 .accessibilityLabel("Zoom in")
@@ -682,7 +682,7 @@ struct AudioExplorerScreen: View {
                         .foregroundStyle(markerColor(m.kind))
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(m.label).font(.subheadline.weight(.semibold))
+                        Text(m.displayLabel).font(.subheadline.weight(.semibold))
                         Text("\(RecordingClock.elapsedString(m.offset)) · \(clock.utcString(at: m.offset))")
                             .font(.caption.monospacedDigit()).foregroundStyle(ODTheme.muted)
                     }
@@ -698,7 +698,7 @@ struct AudioExplorerScreen: View {
                 } label: {
                     Image(systemName: "ellipsis.circle").font(.title3).foregroundStyle(ODTheme.accent)
                 }
-                .accessibilityLabel("Options for \(m.label)")
+                .accessibilityLabel("Options for \(m.displayLabel)")
             }
         }
         .contextMenu { if !m.isPassEvent { markerActions(m) } }

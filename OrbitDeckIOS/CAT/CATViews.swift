@@ -26,8 +26,8 @@ struct RigControlSettingsView: View {
                 Section("Station") {
                     Toggle("Two radios (separate uplink + downlink)", isOn: bind(\.twoRadios))
                     Text(rig.config.twoRadios
-                         ? "Radio 1 controls the downlink, Radio 2 the uplink."
-                         : "One radio. A full-duplex satellite rig can drive both the uplink and downlink on MAIN/SUB. Most transceivers can also drive both in split-VFO mode (half duplex, for packet and same-band satellites), or control just one leg.")
+                         ? LocalizedStringKey("Radio 1 controls the downlink, Radio 2 the uplink.")
+                         : LocalizedStringKey("One radio. A full-duplex satellite rig can drive both the uplink and downlink on MAIN/SUB. Most transceivers can also drive both in split-VFO mode (half duplex, for packet and same-band satellites), or control just one leg."))
                         .font(.caption).foregroundStyle(ODTheme.muted)
                 }
 
@@ -57,7 +57,7 @@ struct RigControlSettingsView: View {
 
     // MARK: Slot configuration
 
-    @ViewBuilder private func slotSection(index: Int, title: String) -> some View {
+    @ViewBuilder private func slotSection(index: Int, title: LocalizedStringKey) -> some View {
         let slotBind = bindSlot(index)
         let slot = rig.config.slots[index]
         let catalogSpec = RadioCatalog.spec(id: slot.radioID)   // real radio; nil for rigctld/none
@@ -117,7 +117,7 @@ struct RigControlSettingsView: View {
         let slot = rig.config.slots[index]
         if !rig.config.twoRadios {
             Picker("Controls", selection: slotBind.role) {
-                ForEach(RigRole.allCases) { Text($0.label).tag($0) }
+                ForEach(RigRole.allCases) { Text(LocalizedStringKey($0.label)).tag($0) }
             }
         }
         TextField("rigctld host / IP", text: slotBind.host)
@@ -135,8 +135,8 @@ struct RigControlSettingsView: View {
                 Toggle("Use split VFO for full duplex", isOn: bindTuning(\.rigctldUseSplit))
             }
             Text(rig.config.tuning.rigctldVFOMode
-                 ? "VFO mode selects VFOA for the downlink and VFOB for the uplink and tunes each with plain frequency/mode commands — what gpredict and CardSat use, and the most portable with Icom satellite rigs. A rigctld started with --vfo is detected at connect. If the active VFO flickers on an Icom in satellite mode, start rigctld with -x 1."
-                 : "The split method tunes the uplink with set_split_freq (S 1 VFOB, I/X). Use it if your Hamlib backend doesn't handle VFOA/VFOB.")
+                 ? LocalizedStringKey("VFO mode selects VFOA for the downlink and VFOB for the uplink and tunes each with plain frequency/mode commands — what gpredict and CardSat use, and the most portable with Icom satellite rigs. A rigctld started with --vfo is detected at connect. If the active VFO flickers on an Icom in satellite mode, start rigctld with -x 1.")
+                 : LocalizedStringKey("The split method tunes the uplink with set_split_freq (S 1 VFOB, I/X). Use it if your Hamlib backend doesn't handle VFOA/VFOB."))
                 .font(.caption).foregroundStyle(ODTheme.muted)
         }
         Text("Drives any radio through a Hamlib rigctld server on your network (default port 4532). Run rigctld on a computer connected to the radio.")
@@ -162,7 +162,8 @@ struct RigControlSettingsView: View {
             }
         }
         if rig.config.twoRadios, let spec, spec.fullDuplex {
-            Text("As one leg of a two-radio station the \(spec.name) is driven as a single-VFO radio on whatever band is selected on its front panel: OrbitDeck sends no MAIN/SUB selection, satellite mode or band exchange. Put the \(index == 0 ? "downlink" : "uplink") band on the active VFO before you connect.")
+            let band = index == 0 ? String(localized: "Downlink") : String(localized: "Uplink")
+            Text("As one leg of a two-radio station the \(spec.name) is driven as a single-VFO radio on whatever band is selected on its front panel: OrbitDeck sends no MAIN/SUB selection, satellite mode or band exchange. Put the \(band) band on the active VFO before you connect.")
                 .font(.caption).foregroundStyle(ODTheme.muted)
         }
 
@@ -174,7 +175,7 @@ struct RigControlSettingsView: View {
                             HStack {
                                 Text("BLE adapter")
                                 Spacer()
-                                Text(rig.config.slots[index].bleName.isEmpty ? "Choose…" : rig.config.slots[index].bleName)
+                                Text(rig.config.slots[index].bleName.isEmpty ? String(localized: "Choose…") : rig.config.slots[index].bleName)
                                     .foregroundStyle(ODTheme.muted)
                             }
                             .contentShape(Rectangle())
@@ -189,7 +190,7 @@ struct RigControlSettingsView: View {
                             HStack {
                                 Text("Radio BLE device")
                                 Spacer()
-                                Text(rig.config.slots[index].bleName.isEmpty ? "Choose…" : rig.config.slots[index].bleName)
+                                Text(rig.config.slots[index].bleName.isEmpty ? String(localized: "Choose…") : rig.config.slots[index].bleName)
                                     .foregroundStyle(ODTheme.muted)
                             }
                             .contentShape(Rectangle())
@@ -219,7 +220,7 @@ struct RigControlSettingsView: View {
                     }
                     if rig.config.slots[index].transport == .ble {
                         Picker("Serial rate", selection: baudBinding(index)) {
-                            Text(verbatim: "Default (\(spec.defaultBaud))").tag(0)
+                            Text("Default (\(spec.defaultBaud))").tag(0)
                             ForEach([1200, 4800, 9600, 19200, 38400, 57600, 115200], id: \.self) { Text(verbatim: "\($0)").tag($0) }
                         }
                         Text("Set your BLE adapter's serial rate to match the radio's CAT rate.")
@@ -252,32 +253,32 @@ struct RigControlSettingsView: View {
     }
 
     private func splitHelp(_ spec: RadioSpec) -> String {
-        var text = "VFO A receives the downlink and VFO B transmits the uplink with SPLIT on, both Doppler-corrected — for same-band or same-frequency satellites (packet digipeaters, ISS APRS) on any transceiver. Half duplex: you can't hear the satellite while transmitting."
+        var text = String(localized: "VFO A receives the downlink and VFO B transmits the uplink with SPLIT on, both Doppler-corrected — for same-band or same-frequency satellites (packet digipeaters, ISS APRS) on any transceiver. Half duplex: you can't hear the satellite while transmitting.")
         switch spec.family {
         case .civ:
             if spec.fullDuplex {
-                text += " Split runs on the MAIN band with satellite mode off" + (spec.hasSatMode ? " (OrbitDeck turns it off)." : " — turn SATL off on the radio first.")
+                text += String(localized: " Split runs on the MAIN band with satellite mode off") + (spec.hasSatMode ? String(localized: " (OrbitDeck turns it off).") : String(localized: " — turn SATL off on the radio first."))
             }
             if spec.civUnselectedVFO {
-                text += " VFO B is tuned directly, so the receiver never moves."
+                text += String(localized: " VFO B is tuned directly, so the receiver never moves.")
             } else {
                 if spec.civUnselectedVFOMaybe {
-                    text += " With firmware E4 or later VFO B is tuned directly; older firmware swaps VFOs (detected at connect)."
+                    text += String(localized: " With firmware E4 or later VFO B is tuned directly; older firmware swaps VFOs (detected at connect).")
                 } else {
-                    text += " This radio reaches VFO B by swapping VFOs, which briefly moves the receiver, so the uplink retunes less often (split uplink deadband below)."
+                    text += String(localized: " This radio reaches VFO B by swapping VFOs, which briefly moves the receiver, so the uplink retunes less often (split uplink deadband below).")
                 }
                 text += spec.civHasPTT
-                    ? " Uplink updates wait while the radio reports it's transmitting."
-                    : " This radio can't report transmit over CI-V, so an update could land mid-transmission when keyed by hand or a TNC — keep the split uplink deadband wide."
+                    ? String(localized: " Uplink updates wait while the radio reports it's transmitting.")
+                    : String(localized: " This radio can't report transmit over CI-V, so an update could land mid-transmission when keyed by hand or a TNC — keep the split uplink deadband wide.")
             }
         case .yaesuBinary:
-            text += " These Yaesus can only toggle VFOs: OrbitDeck reads which VFO is active and starts on A (if the radio doesn't answer, leave it on VFO A). The uplink retunes less often to keep the receiver steady."
+            text += String(localized: " These Yaesus can only toggle VFOs: OrbitDeck reads which VFO is active and starts on A (if the radio doesn't answer, leave it on VFO A). The uplink retunes less often to keep the receiver steady.")
         case .yaesuFT100:
-            text += " VFO B is selected directly for each uplink update."
+            text += String(localized: " VFO B is selected directly for each uplink update.")
         case .kenwoodBase:
             text += spec.kenwoodSplitFRFT
-                ? " Uses FR0/FT1; satellite (SATL) mode is turned off for split."
-                : " Uses FN/SP split on this radio (untested — please report results)."
+                ? String(localized: " Uses FR0/FT1; satellite (SATL) mode is turned off for split.")
+                : String(localized: " Uses FN/SP split on this radio (untested — please report results).")
         default:
             break
         }
@@ -318,7 +319,7 @@ struct RigControlSettingsView: View {
 
     /// Numeric port entry via keyboard. The default is pre-filled when the
     /// connection type changes (see transportBinding), so this starts sane.
-    @ViewBuilder private func portField(_ i: Int, label: String) -> some View {
+    @ViewBuilder private func portField(_ i: Int, label: LocalizedStringKey) -> some View {
         HStack {
             Text(label)
             Spacer()
@@ -395,8 +396,7 @@ struct RigControlSettingsView: View {
             }
             Toggle("Follow selection while connected", isOn: bindTuning(\.followSelection))
             Text(rig.config.tuning.followSelection
-                 ? "Selecting another satellite retunes the radio and re-points the rotator right away, even mid-pass."
-                 : "From shortly before AOS (the rotator's pre-position lead) until LOS, the radio and rotator stay on the satellite they're tracking when you select another one; the Home cards ask before switching. Automatic switching always moves both.")
+                 ? LocalizedStringKey("Selecting another satellite retunes the radio and re-points the rotator right away, even mid-pass.") : LocalizedStringKey("From shortly before AOS (the rotator's pre-position lead) until LOS, the radio and rotator stay on the satellite they're tracking when you select another one; the Home cards ask before switching. Automatic switching always moves both."))
                 .font(.caption).foregroundStyle(ODTheme.muted)
             Stepper("Command delay: \(rig.config.tuning.commandDelayMs) ms", value: bindTuning(\.commandDelayMs), in: 0...500, step: 10)
             Toggle("MAIN = uplink, SUB = downlink", isOn: bindTuning(\.mainIsUplink))
@@ -460,7 +460,7 @@ struct RigControlSettingsView: View {
                 NavigationLink {
                     CATSelfTestView(slotIndex: i)
                 } label: {
-                    Text(rig.config.twoRadios ? "Self-test radio \(i + 1)" : "Self-test radio")
+                    Text(rig.config.twoRadios ? LocalizedStringKey("Self-test radio \(i + 1)") : LocalizedStringKey("Self-test radio"))
                 }
                 .disabled(rig.connected || rig.connecting)
             }
@@ -491,8 +491,8 @@ struct RigControlSettingsView: View {
         let uplinkHz = rig.transponder(for: sat)?.uplinkCenter ?? 0
         let builtIn = SatelliteTones.builtInTone(norad: sat.id, uplinkHz: uplinkHz)
         let fallback = builtIn ?? rig.config.tuning.uplinkToneHz
-        let fallbackText = fallback > 0 ? String(format: "%.1f Hz", fallback) : "off"
-        AdaptiveMenuRow("CTCSS for \(sat.name)") {
+        let fallbackText = fallback > 0 ? String(format: "%.1f Hz", fallback) : String(localized: "off")
+        AdaptiveMenuRow(String(localized: "CTCSS for \(sat.name)")) {
             Picker("CTCSS for \(sat.name)", selection: satToneBinding(sat.id)) {
                 // Short, so the menu value doesn't crowd the label; the source is in the note below.
                 Text("Default (\(fallbackText))").tag(-1.0)
@@ -502,7 +502,9 @@ struct RigControlSettingsView: View {
             .pickerStyle(.menu).labelsHidden()
         }
         let r = SatelliteTones.resolve(norad: sat.id, uplinkHz: uplinkHz, tuning: rig.config.tuning)
-        Text("In effect for \(sat.name): \(r.hz > 0 ? String(format: "%.1f Hz", r.hz) : "no tone") (\(r.source.rawValue)). Sent only on FM uplinks; turned off again on a transponder without one and when you disconnect.")
+        let tone = r.hz > 0 ? String(format: "%.1f Hz", r.hz) : String(localized: "No tone")
+        let source = String(localized: String.LocalizationValue(r.source.rawValue))
+        Text("In effect for \(sat.name): \(tone) (\(source)). Sent only on FM uplinks; turned off again on a transponder without one and when you disconnect.")
             .font(.caption).foregroundStyle(ODTheme.muted)
     }
 
@@ -634,7 +636,7 @@ private struct FlexRadioSlotFields: View {
                         Text(radio.title)
                         let detail = [radio.version.isEmpty ? nil : "SmartSDR \(radio.version)",
                                       radio.status.isEmpty ? nil : radio.status,
-                                      radio.guiClients.isEmpty ? nil : "in use by \(radio.guiClients.joined(separator: ", "))"]
+                                      radio.guiClients.isEmpty ? nil : String(localized: "in use by \(radio.guiClients.joined(separator: ", "))")]
                             .compactMap { $0 }.joined(separator: " · ")
                         if !detail.isEmpty { Text(detail).font(.caption).foregroundStyle(ODTheme.muted) }
                     }
@@ -647,8 +649,8 @@ private struct FlexRadioSlotFields: View {
         }
         if discovery.radios.isEmpty {
             Text(discovery.problem ?? (discovery.listening
-                 ? "Listening for FlexRadios on your network… If yours doesn't appear, type its IP address below (SmartSDR shows it in Radio Setup ▸ Network; your router lists it too). iOS may not pass the radio's discovery broadcast to OrbitDeck."
-                 : "Type the radio's IP address below."))
+                 ? String(localized: "Listening for FlexRadios on your network… If yours doesn't appear, type its IP address below (SmartSDR shows it in Radio Setup ▸ Network; your router lists it too). iOS may not pass the radio's discovery broadcast to OrbitDeck.")
+                 : String(localized: "Type the radio's IP address below.")))
                 .font(.caption).foregroundStyle(ODTheme.muted)
         }
     }
@@ -657,7 +659,7 @@ private struct FlexRadioSlotFields: View {
         let status = rig.statuses.first { $0.id == index }
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(status?.stateText ?? (rig.connected ? "Connected" : "Not connected"))
+                Text(status?.stateText ?? (rig.connected ? String(localized: "Connected") : String(localized: "Not connected")))
                 if rig.connected, let summary = rig.flexInfo[index]?.summary, !summary.isEmpty {
                     Text(summary).font(.caption).foregroundStyle(ODTheme.muted)
                 } else if !rig.connected, !rig.connecting, !rig.errorText.isEmpty {
@@ -665,7 +667,7 @@ private struct FlexRadioSlotFields: View {
                 }
             }
             Spacer()
-            Button(rig.connected || rig.connecting ? "Disconnect" : "Connect") {
+            Button(rig.connected || rig.connecting ? String(localized: "Disconnect") : String(localized: "Connect")) {
                 if rig.connected || rig.connecting { rig.disconnect() } else { rig.persist(); rig.connect() }
             }
             .buttonStyle(.bordered)
@@ -720,7 +722,19 @@ private struct NetworkPasswordField: View {
 
 /// BLE device picker backed by a live scan.
 struct BLEPickerView: View {
+    enum Target {
+        case radio, rotator
+
+        var instructions: LocalizedStringKey {
+            switch self {
+            case .radio: "Choose the low-energy Bluetooth serial adapter connected to your radio."
+            case .rotator: "Choose the low-energy Bluetooth serial adapter connected to your antenna controller."
+            }
+        }
+    }
+
     let selectedID: String
+    var target: Target = .radio
     let onSelect: (BLEDevice) -> Void
     @StateObject private var scanner = BLEScanner()
     @Environment(\.dismiss) private var dismiss
@@ -749,7 +763,8 @@ struct BLEPickerView: View {
                     }
                 }
             } footer: {
-                Text("Pick the BLE UART adapter wired to your radio. Bluetooth Classic (SPP) adapters do not appear — iOS cannot use them.")
+                Text(target.instructions)
+                Text("iOS cannot use Bluetooth Classic serial adapters, so they are not listed.")
             }
         }
         .navigationTitle("BLE adapter")
@@ -788,7 +803,7 @@ struct CATMonitorView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
                     if monitor.lines.isEmpty {
-                        Text(monitor.enabled ? "Waiting for CAT traffic…" : "Turn on the CAT monitor, then connect or run a self-test.")
+                        Text(monitor.enabled ? LocalizedStringKey("Waiting for CAT traffic…") : LocalizedStringKey("Turn on the CAT monitor, then connect or run a self-test."))
                             .font(.caption).foregroundStyle(ODTheme.muted)
                     }
                     ForEach(Array(monitor.lines.enumerated()), id: \.offset) { i, line in
@@ -811,7 +826,7 @@ struct CATMonitorView: View {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Toggle(isOn: $monitor.enabled) { Image(systemName: monitor.enabled ? "record.circle.fill" : "record.circle") }
                     .toggleStyle(.button)
-                    .accessibilityLabel(monitor.enabled ? "Stop recording" : "Record")
+                    .accessibilityLabel(monitor.enabled ? Text("Stop recording") : Text("Record"))
                 Menu {
                     Button { UIPasteboard.general.string = monitor.text } label: { Label("Copy", systemImage: "doc.on.doc") }
                     ShareLink(item: monitor.text) { Label("Share", systemImage: "square.and.arrow.up") }
@@ -839,7 +854,7 @@ struct CATSelfTestView: View {
                     Button {
                         Task { await rig.runSelfTest(slot: slotIndex) }
                     } label: {
-                        Label(rig.selfTestRunning ? "Testing…" : "Run self-test", systemImage: "stethoscope")
+                        Label(rig.selfTestRunning ? LocalizedStringKey("Testing…") : LocalizedStringKey("Run self-test"), systemImage: "stethoscope")
                     }
                     .buttonStyle(.bordered)
                     .disabled(rig.selfTestRunning || rig.connected || rig.connecting)
@@ -848,7 +863,7 @@ struct CATSelfTestView: View {
                 Text("Uses the radio settings above. It reads the frequency and mode and sets the same mode back, so the radio is left as it was. Turn on the CAT monitor to see every frame.")
                     .font(.caption).foregroundStyle(ODTheme.muted)
             } header: {
-                Text(rig.config.slots[slotIndex].spec?.name ?? "Radio")
+                Text(rig.config.slots[slotIndex].spec?.name ?? String(localized: "Radio"))
             }
             if rig.selfTestSlot == slotIndex, !rig.selfTestSteps.isEmpty {
                 Section("Results") {
@@ -917,7 +932,7 @@ struct ManualDopplerCalculator: View {
             }
             if let leg = holdLeg {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(leg == .uplink ? "TX dial to hold (MHz)" : "RX dial to hold (MHz)")
+                    Text(leg == .uplink ? String(localized: "TX dial to hold (MHz)") : String(localized: "RX dial to hold (MHz)"))
                         .font(.caption).foregroundStyle(ODTheme.muted)
                     HStack(spacing: 6) {
                         // The result follows the typed value live: the decimal pad has no
@@ -1210,7 +1225,7 @@ struct HomeRigControlCard: View {
             let name = store.satellites.first { $0.id == n }?.name ?? "#\(n)"
             VStack(alignment: .leading, spacing: 6) {
                 Text("Switch radio to \(name)?").font(.subheadline.weight(.semibold))
-                Text("The radio is still tracking \(rig.trackedSatellite?.name ?? "the engaged satellite") during its pass.")
+                Text("The radio is still tracking \(rig.trackedSatellite?.name ?? String(localized: "the engaged satellite")) during its pass.")
                     .font(.caption2).foregroundStyle(ODTheme.muted)
                 HStack {
                     Button("Switch") { rig.acceptPendingSwitch() }.buttonStyle(.borderedProminent)
@@ -1256,12 +1271,13 @@ struct HomeRigControlCard: View {
     }
 
     private var statusTitle: String {
-        rig.connecting ? "Connecting…" : (rig.connected ? "Connected" : "Not connected")
+        if rig.connecting { return String(localized: "Connecting…") }
+        return rig.connected ? String(localized: "Connected") : String(localized: "Not connected")
     }
 
     /// One-line description of the configured link(s), shown under the status.
     private var statusSubtitle: String? {
-        if rig.config.twoRadios { return "Two radios" }
+        if rig.config.twoRadios { return String(localized: "Two radios") }
         guard let slot = rig.config.slots.first, let spec = slot.spec else { return nil }
         return "\(spec.name) · \(slot.transport.label)"
     }
@@ -1401,7 +1417,15 @@ struct HamlibServerStatusRows: View {
 
     var body: some View {
         let addresses = HamlibProtocol.lanAddresses()
-        LabeledContent("Status", value: listening ? "Listening" : (errorText ?? "Starting…"))
+        LabeledContent("Status") {
+            if listening {
+                Text("Listening")
+            } else if let errorText {
+                Text("Server could not listen on port \(port): \(errorText)")
+            } else {
+                Text("Starting…")
+            }
+        }
         if addresses.isEmpty {
             Text("No local network address — join a Wi-Fi network (or turn on Personal Hotspot).")
                 .font(.caption).foregroundStyle(ODTheme.warning)
@@ -1490,8 +1514,8 @@ struct MoonRadioCard: View {
             }
             .pickerStyle(.segmented)
             Text(rig.config.tuning.emeDoppler == .ownEcho
-                 ? "Own echo: TX stays on the entered frequency and RX moves with the two-way Doppler, so you hear your echoes."
-                 : "Fixed RX: RX stays on the entered frequency and TX is pre-corrected so your echoes land on it.")
+                 ? String(localized: "Own echo: TX stays on the entered frequency and RX moves with the two-way Doppler, so you hear your echoes.")
+                 : String(localized: "Fixed RX: RX stays on the entered frequency and TX is pre-corrected so your echoes land on it."))
                 .font(.caption2).foregroundStyle(ODTheme.muted)
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 live(at: context.date)

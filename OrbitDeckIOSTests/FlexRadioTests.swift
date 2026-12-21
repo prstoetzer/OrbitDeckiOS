@@ -308,7 +308,7 @@ struct FlexProtocolTests {
             #expect(spec?.hasLan == false)          // not the Icom network transport
         }
         #expect(RadioCatalog.spec(id: "AU-520")?.name == "Aurora AU-520")
-        #expect(CATTransportKind.flex.label == "FlexRadio SmartSDR (LAN)")
+        #expect(CATTransportKind.flex.label == String(localized: "FlexRadio SmartSDR (LAN)"))
     }
 
     @Test func slotFlexSettingsRoundTripAndDefault() throws {
@@ -566,8 +566,9 @@ struct FlexTransportTests {
         #expect(cmds.contains("slice create"))
         #expect(cmds.contains("slice set 1 txant=ANT2"))
         #expect(cmds.contains("slice set 1 tx=1"))
-        #expect(rig.flexInfo[0]?.summary.contains("Downlink slice A") == true)
-        #expect(rig.flexInfo[0]?.summary.contains("uplink slice B") == true)
+        let chinese = Bundle.main.preferredLocalizations.first == "zh-Hans"
+        #expect(rig.flexInfo[0]?.summary.contains(chinese ? "下行通道 A" : "Downlink slice A") == true)
+        #expect(rig.flexInfo[0]?.summary.contains(chinese ? "上行通道 B" : "uplink slice B") == true)
         #expect(rig.cwKeyerDialect == .flex)
 
         // Tune both legs (through the same sendFreq the Doppler loop uses).

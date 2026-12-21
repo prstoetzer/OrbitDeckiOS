@@ -62,7 +62,7 @@ struct CloudlogResponseTests {
 
     @Test func countMismatchFails() {
         let text = failureText(classify(#"{"status":"created","imported_count":1,"messages":[]}"#, sent: 4))
-        #expect(text?.contains("1 of 4") == true)
+        #expect(text?.contains(String(localized: "Cloudlog accepted \(1) of \(4) QSO(s).")) == true)
         // No count at all is not proof either.
         #expect(failureText(classify(#"{"status":"created"}"#, sent: 1)) != nil)
     }
@@ -71,7 +71,7 @@ struct CloudlogResponseTests {
         let created = classify(#"{"status":"created","adif_count":2,"adif_errors":1,"messages":["Wrong band for 145.9"]}"#, sent: 2)
         let text = failureText(created)
         #expect(text?.contains("Wrong band for 145.9") == true)
-        #expect(text?.contains("1 record(s) had errors") == true)
+        #expect(text?.contains(String(localized: "\(1) record(s) had errors.")) == true)
 
         let abort = classify(#"{"status":"abort","adif_count":2,"adif_errors":2,"messages":["bad record"]}"#, code: 400, sent: 2)
         #expect(failureText(abort)?.contains("HTTP 400") == true)
@@ -83,7 +83,7 @@ struct CloudlogResponseTests {
 
     @Test func nonJSONReplyIsNotSuccess() {
         let out = classify("<html><body>Fatal error</body></html>", code: 200, sent: 1)
-        #expect(failureText(out)?.contains("not JSON") == true)
+        #expect(failureText(out)?.contains(String(localized: "Cloudlog sent an unexpected reply (not JSON), so no QSOs were marked as uploaded.")) == true)
         #expect(failureText(classify("", code: 201, sent: 1)) != nil)
     }
 }

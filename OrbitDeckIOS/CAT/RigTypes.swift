@@ -387,10 +387,10 @@ extension RadioSpec {
         if cwKeyer != nil { return nil }
         if rxOnly { return "\(name) is a receiver." }
         switch family {
-        case .civ: return "\(name) has no CI-V command for sending CW text (needs an IC-705, IC-905, IC-9700, IC-9100 or IC-7100)."
-        case .kenwoodBase: return "\(name) has no KY command for sending CW text (needs a TS-2000 or TS-590/890/990)."
-        case .rigctld: return "CW text sending over rigctld isn't supported."
-        default: return "\(name)'s CAT protocol has no command for sending CW text."
+        case .civ: return String(localized: "\(name) has no CI-V command for sending CW text (needs an IC-705, IC-905, IC-9700, IC-9100 or IC-7100).")
+        case .kenwoodBase: return String(localized: "\(name) has no KY command for sending CW text (needs a TS-2000 or TS-590/890/990).")
+        case .rigctld: return String(localized: "CW text sending over rigctld isn't supported.")
+        default: return String(localized: "\(name)'s CAT protocol has no command for sending CW text.")
         }
     }
 
@@ -422,7 +422,7 @@ enum RigRole: String, Codable, Sendable, CaseIterable, Identifiable {
     case uplink     // transmit leg only
     var id: String { rawValue }
     var label: String {
-        switch self { case .both: "Uplink + downlink"; case .downlink: "Downlink only"; case .uplink: "Uplink only" }
+        switch self { case .both: String(localized: "Uplink + downlink"); case .downlink: String(localized: "Downlink only"); case .uplink: String(localized: "Uplink only") }
     }
 }
 
@@ -436,11 +436,11 @@ enum CATTransportKind: String, Codable, Sendable, CaseIterable, Identifiable {
     var id: String { rawValue }
     var label: String {
         switch self {
-        case .ble: "BLE serial adapter"
-        case .bleicom: "Icom built-in BT"
-        case .network: "Icom network (Wi-Fi)"
-        case .rigctld: "Hamlib rigctld (network)"
-        case .flex: "FlexRadio SmartSDR (LAN)"
+        case .ble: String(localized: "BLE serial adapter")
+        case .bleicom: String(localized: "Icom built-in BT")
+        case .network: String(localized: "Icom network (Wi-Fi)")
+        case .rigctld: String(localized: "Hamlib rigctld (network)")
+        case .flex: String(localized: "FlexRadio SmartSDR (LAN)")
         }
     }
 }
@@ -493,18 +493,18 @@ enum CATTuneMode: String, Codable, Sendable, CaseIterable, Identifiable {
     var id: String { rawValue }
     var label: String {
         switch self {
-        case .full: "Full (follow downlink)"
-        case .fullUplink: "Full (follow uplink)"
-        case .downlinkOnly: "Downlink only"
-        case .uplinkOnly: "Uplink only"
-        case .isoRX: "RX isofrequency"
-        case .hold: "Hold"
+        case .full: String(localized: "Full (follow downlink)")
+        case .fullUplink: String(localized: "Full (follow uplink)")
+        case .downlinkOnly: String(localized: "Downlink only")
+        case .uplinkOnly: String(localized: "Uplink only")
+        case .isoRX: String(localized: "RX isofrequency")
+        case .hold: String(localized: "Hold")
         }
     }
     var shortLabel: String {
         switch self {
-        case .full: "Full"; case .fullUplink: "Full ↑"; case .downlinkOnly: "DL only"
-        case .uplinkOnly: "UL only"; case .isoRX: "ISO"; case .hold: "Hold"
+        case .full: String(localized: "Full ↓"); case .fullUplink: String(localized: "Full ↑"); case .downlinkOnly: String(localized: "DL only")
+        case .uplinkOnly: String(localized: "UL only"); case .isoRX: String(localized: "ISO"); case .hold: String(localized: "Hold")
         }
     }
     var drivesDownlink: Bool { self == .full || self == .fullUplink || self == .downlinkOnly }
@@ -962,11 +962,11 @@ enum PTTOwner: String, CaseIterable, Sendable {
     var label: String {
         switch self {
         case .ft4: "FT4"
-        case .tune: "FT4 Tune"
-        case .packet: "packet"
-        case .voice: "remote voice"
-        case .network: "a network (rigctld) client"
-        case .cw: "the CW keyer"
+        case .tune: String(localized: "FT4 Tune")
+        case .packet: String(localized: "packet")
+        case .voice: String(localized: "remote voice")
+        case .network: String(localized: "a network (rigctld) client")
+        case .cw: String(localized: "the CW keyer")
         }
     }
 
@@ -1172,7 +1172,7 @@ final class PTTAuthority {
     @discardableResult
     func releaseForBackground() -> Int? {
         guard let held = grant, !held.lease.owner.continuesInBackground else { return nil }
-        return releaseAll(reason: "OrbitDeck went to the background")
+        return releaseAll(reason: String(localized: "OrbitDeck went to the background"))
     }
 
     // MARK: Disconnect / reconnect
@@ -1206,7 +1206,7 @@ final class PTTAuthority {
     func confirmUnkeyAfterReconnect(timeoutMs: Int) async -> Bool {
         guard unkeyUnconfirmed else { return true }
         port.log("PTT: sending the unconfirmed unkey on the new connection")
-        let op = releaseAll(reason: "reconnected after an unconfirmed unkey", forceUnkey: true)
+        let op = releaseAll(reason: String(localized: "reconnected after an unconfirmed unkey"), forceUnkey: true)
         guard await waitFor(op, timeoutMs: timeoutMs) else { return false }
         unkeyUnconfirmed = false
         return true
@@ -1279,8 +1279,8 @@ final class PTTAuthority {
             guard let self else { return }
             if self.grant?.lease == lease, self.grant?.keyed == true {
                 let s = Int(limit)
-                let text = s < 60 ? "\(s) s" : (s % 60 == 0 ? "\(s / 60) min" : "\(s / 60) min \(s % 60) s")
-                self.releaseAll(reason: "keyed for \(text) (maximum key time)")
+                let text = s < 60 ? String(localized: "\(s) s") : (s % 60 == 0 ? String(localized: "\(s / 60) min") : String(localized: "\(s / 60) min \(s % 60) s"))
+                self.releaseAll(reason: String(localized: "keyed for \(text) (maximum key time)"))
             } else if self.grant == nil, self.keyFrameOut {
                 // Released, but its unkey never went out (e.g. the link was down): the
                 // backstop keeps trying rather than trusting the grant alone.
@@ -1512,8 +1512,8 @@ enum EMEDopplerMode: String, Codable, Sendable, CaseIterable, Identifiable {
     var id: String { rawValue }
     var label: String {
         switch self {
-        case .ownEcho: "Own echo"
-        case .fixedRX: "Fixed RX"
+        case .ownEcho: String(localized: "Own echo")
+        case .fixedRX: String(localized: "Fixed RX")
         }
     }
 }

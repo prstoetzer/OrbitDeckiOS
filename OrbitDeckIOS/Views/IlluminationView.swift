@@ -33,7 +33,7 @@ struct IlluminationView: View {
         VStack(spacing: 0) {
             SelectedSatelliteHeader()
             Picker("Illumination view", selection: $mode) {
-                ForEach(IlluminationMode.allCases) { Text($0.title).accessibilityLabel($0.rawValue).tag($0) }
+                ForEach(IlluminationMode.allCases) { Text(LocalizedStringKey($0.title)).accessibilityLabel(LocalizedStringKey($0.rawValue)).tag($0) }
             }
             .pickerStyle(.segmented)
             .padding([.horizontal, .top])
@@ -66,7 +66,7 @@ struct IlluminationView: View {
                             Image(systemName: look.sunlit ? "sun.max.fill" : "moon.fill")
                                 .font(.system(size: 68))
                                 .foregroundStyle(look.sunlit ? ODTheme.warning : ODTheme.muted)
-                            Text(look.sunlit ? "SUNLIT" : "IN EARTH SHADOW")
+                            Text(LocalizedStringKey(look.sunlit ? "SUNLIT" : "IN EARTH SHADOW"))
                                 .font(.title2.weight(.bold))
                                 .foregroundStyle(look.sunlit ? ODTheme.warning : ODTheme.muted)
                             Text(ODFormat.utc.string(from: context.date))
@@ -79,7 +79,7 @@ struct IlluminationView: View {
                             MetricRow("Beta angle", String(format: "%+.3f°", look.betaAngleDeg))
                             MetricRow("Satellite altitude", ODFormat.units(String(format: "%.1f km", look.altitudeKm)))
                             MetricRow("Station elevation", ODFormat.angle(look.elevation))
-                            MetricRow("Visible from station", look.visible ? "Yes" : "No",
+                            MetricRow("Visible from station", String(localized: look.visible ? "Yes" : "No"),
                                       valueColor: look.visible ? ODTheme.good : ODTheme.muted)
                             // A sentence, not a short value: stacked under its label
                             // so it wraps in full instead of truncating like a MetricRow.
@@ -197,7 +197,7 @@ struct IlluminationView: View {
                 List {
                     Section("Every orbit") {
                         if periods.isEmpty {
-                            Text("No eclipses in the next \(eclipseDays) day\(eclipseDays == 1 ? "" : "s") — continuous sunlight over this window.")
+                            Text("No eclipse periods in the next \(eclipseDays) days — continuous sunlight over this window.")
                                 .foregroundStyle(ODTheme.muted)
                         }
                         ForEach(periods.indices, id: \.self) { index in
@@ -236,10 +236,10 @@ struct IlluminationView: View {
                                     Text(ODFormat.utcDay.string(from: row.date)).font(.body.monospacedDigit())
                                         .lineLimit(1).fixedSize()
                                     Spacer(minLength: 8)
-                                    Text("\(row.count) eclipse\(row.count == 1 ? "" : "s")")
+                                    Text("\(row.count) eclipse periods")
                                         .font(.caption).lineLimit(1)
                                 }
-                                Text("\(ODFormat.duration(row.totalSeconds)) · \(String(format: "%.1f%% of day", row.percentOfDay)) · \(String(format: "β %+.1f°", row.betaAngleDegrees))")
+                                Text("\(ODFormat.duration(row.totalSeconds)) · \(String(format: String(localized: "%.1f%% of day"), row.percentOfDay)) · \(String(format: "β %+.1f°", row.betaAngleDegrees))")
                                     .font(.caption.monospacedDigit()).foregroundStyle(ODTheme.muted)
                                     .lineLimit(1).minimumScaleFactor(0.8)
                             }
@@ -326,7 +326,7 @@ struct IlluminationView: View {
                     try OrbitExportService.illuminationReportPDF(satellite: satellite, days: 60)
                 }.value
                 shareURL = try OrbitExportService.temporaryFile(name: "illumination_\(satellite.id).pdf", data: data)
-                shareLabel = "60-day PDF"
+                shareLabel = String(localized: "60-day PDF")
             } catch { self.error = error.localizedDescription }
             isLoading = false
         }
@@ -338,11 +338,11 @@ struct IlluminationView: View {
                 let data = OrbitExportService.satelliteEclipsePDF(periods: periods, daily: daily,
                                                                  satellite: satellite, days: eclipseDays)
                 shareURL = try OrbitExportService.temporaryFile(name: "eclipses_\(satellite.id).pdf", data: data)
-                shareLabel = "eclipse PDF"
+                shareLabel = String(localized: "eclipse PDF")
             } else {
                 let text = OrbitExportService.satelliteEclipseCSV(periods: periods, daily: daily, satellite: satellite)
                 shareURL = try OrbitExportService.temporaryTextFile(name: "eclipses_\(satellite.id).csv", text: text)
-                shareLabel = "eclipse CSV"
+                shareLabel = String(localized: "eclipse CSV")
             }
         } catch { self.error = error.localizedDescription }
     }

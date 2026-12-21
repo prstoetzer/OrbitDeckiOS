@@ -468,7 +468,7 @@ final class QSOStore: ObservableObject {
     func uploadLoTW(ids: Set<UUID>? = nil) async -> String {
         let pending = qsos.filter { q in !q.isStub && (ids.map { $0.contains(q.id) } ?? !q.uploaded.contains(.lotw)) }
         guard !pending.isEmpty else {
-            return ids == nil ? "Nothing to upload — all QSOs already sent to LoTW." : "No QSOs with a callsign to send."
+            return ids == nil ? String(localized: "Nothing to upload — all QSOs already sent to LoTW.") : String(localized: "No QSOs with a callsign to send.")
         }
         let station = config.station
         do {
@@ -479,9 +479,9 @@ final class QSOStore: ObservableObject {
             }.value
             let result = try await LoTW.upload(tq8)
             if result.ok {
-                return "Uploaded \(pending.count) QSO(s) to LoTW." + mark(pending, flag: .lotw)
+                return String(localized: "Uploaded \(pending.count) QSO(s) to LoTW.") + mark(pending, flag: .lotw)
             }
-            return "LoTW response: \(result.message)"
+            return String(localized: "LoTW response: \(result.message)")
         } catch {
             return error.localizedDescription
         }
@@ -491,12 +491,12 @@ final class QSOStore: ObservableObject {
     func uploadCloudlog(ids: Set<UUID>? = nil) async -> String {
         let pending = qsos.filter { q in !q.isStub && (ids.map { $0.contains(q.id) } ?? !q.uploaded.contains(.cloudlog)) }
         guard !pending.isEmpty else {
-            return ids == nil ? "Nothing to upload — all QSOs already sent to Cloudlog." : "No QSOs with a callsign to send."
+            return ids == nil ? String(localized: "Nothing to upload — all QSOs already sent to Cloudlog.") : String(localized: "No QSOs with a callsign to send.")
         }
         let key = OrbitSecretStore.get(.cloudlogKey)
         do {
             let n = try await Cloudlog.upload(pending, config: config.cloudlog, apiKey: key)
-            return "Uploaded \(n) QSO(s) to Cloudlog." + mark(pending, flag: .cloudlog)
+            return String(localized: "Uploaded \(n) QSO(s) to Cloudlog.") + mark(pending, flag: .cloudlog)
         } catch {
             return error.localizedDescription
         }
@@ -508,7 +508,7 @@ final class QSOStore: ObservableObject {
         let marked = Self.markUploaded(&qsos, sent: sent, flag: flag)
         saveQSOs()
         let skipped = sent.count - marked
-        return skipped > 0 ? " \(skipped) QSO(s) changed during the upload and will be sent again next time." : ""
+        return skipped > 0 ? String(localized: " \(skipped) QSO(s) changed during the upload and will be sent again next time.") : ""
     }
 
     /// Set `flag` on each QSO in `qsos` that was in `sent`, but only where the stored QSO
@@ -563,9 +563,9 @@ final class QSOStore: ObservableObject {
             let data = try Data(contentsOf: url)
             return .loaded(try JSONDecoder().decode(T.self, from: data))
         } catch let e as DecodingError {
-            reason = "its contents are damaged (\(Self.describe(e)))"
+            reason = String(localized: "its contents are damaged (\(Self.describe(e)))")
         } catch {
-            reason = "it couldn't be opened (\(error.localizedDescription))"
+            reason = String(localized: "it couldn't be opened (\(error.localizedDescription))")
         }
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "UTC")
@@ -596,10 +596,10 @@ final class QSOStore: ObservableObject {
 
     private static func displayName(_ file: String) -> String {
         switch file {
-        case "QSOLog.json": "QSO log"
-        case "Recordings.json": "recordings list"
-        case "SSTVImages.json": "SSTV image list"
-        case "FT4Traffic.json": "FT4 activity log"
+        case "QSOLog.json": String(localized: "QSO log")
+        case "Recordings.json": String(localized: "recordings list")
+        case "SSTVImages.json": String(localized: "SSTV image list")
+        case "FT4Traffic.json": String(localized: "FT4 activity log")
         default: file
         }
     }
@@ -614,13 +614,13 @@ final class QSOStore: ObservableObject {
         case .preserved(let dest, let reason):
             ODLog.shared.log("\(name) unreadable (\(reason)); preserved as \(dest.lastPathComponent)", category: "log")
             preservedFiles.append(PreservedFile(name: name, preservedAt: dest, message:
-                "Your \(what) couldn't be read because \(reason). It was set aside, not deleted, as \(dest.lastPathComponent) in OrbitDeck's Application Support folder, and a new, empty \(what) was started."))
+                String(localized: "Your \(what) couldn't be read because \(reason). It was set aside, not deleted, as \(dest.lastPathComponent) in OrbitDeck's Application Support folder, and a new, empty \(what) was started.")))
             return nil
         case .unmovable(let reason):
             ODLog.shared.log("\(name) unreadable (\(reason)) and couldn't be moved aside; writes blocked", category: "log")
             unwritable.insert(name)
             preservedFiles.append(PreservedFile(name: name, preservedAt: nil, message:
-                "Your \(what) couldn't be read because \(reason), and it couldn't be set aside. OrbitDeck won't save over it, so changes to the \(what) made now aren't saved. Restart the app to try again."))
+                String(localized: "Your \(what) couldn't be read because \(reason), and it couldn't be set aside. OrbitDeck won't save over it, so changes to the \(what) made now aren't saved. Restart the app to try again.")))
             return nil
         }
     }
@@ -640,7 +640,7 @@ final class QSOStore: ObservableObject {
     private func saveFailed(_ name: String, _ reason: String) {
         ODLog.shared.log("save \(name) failed: \(reason)", category: "log")
         lastSaveErrorFile = name
-        lastSaveError = "Couldn't save the \(Self.displayName(name)): \(reason). The latest changes are kept in memory and saved with the next successful write."
+        lastSaveError = String(localized: "Couldn't save the \(Self.displayName(name)): \(reason). The latest changes are kept in memory and saved with the next successful write.")
     }
 
     private func saveSucceeded(_ name: String) {
@@ -787,9 +787,9 @@ struct WorkedIndex: Equatable, Sendable {
         case off, anySatellite = "any", thisSatellite = "sat"
         var label: String {
             switch self {
-            case .off: "Off"
-            case .anySatellite: "Any satellite"
-            case .thisSatellite: "This satellite"
+            case .off: String(localized: "Off")
+            case .anySatellite: String(localized: "Any satellite")
+            case .thisSatellite: String(localized: "This satellite")
             }
         }
     }

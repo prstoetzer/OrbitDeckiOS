@@ -95,7 +95,7 @@ final class LiveMeters: ObservableObject {
 final class FT4Engine: ObservableObject {
     @Published private(set) var isRunning = false
     @Published private(set) var decodes: [FT4DecodedMessage] = []
-    @Published private(set) var status = "Idle"
+    @Published private(set) var status = String(localized: "Idle")
     @Published private(set) var isTransmitting = false
     /// Live TX/RX levels (0…1).
     let meters = LiveMeters()
@@ -398,15 +398,15 @@ final class FT4Engine: ObservableObject {
         burstID += 1        // the burst's end timer must not touch the next one
         isTransmitting = false
         isTuning = false
-        errorText = "Transmit stopped: \(reason)."
-        status = isRunning ? "Listening…" : "Idle"
+        errorText = String(localized: "Transmit stopped: \(reason).")
+        status = isRunning ? String(localized: "Listening…") : String(localized: "Idle")
     }
 
     /// Whether FT4 must not start on this transponder: FM-only (not linear, FM downlink).
     /// Linear transponders — AO-7 included — are never gated. nil = allowed.
     nonisolated static func fmOnlyReason(_ tp: TransponderRecord?) -> String? {
         guard let tp, !tp.isLinear, RigMode.downlink(for: tp).isFM else { return nil }
-        return "FT4 isn't used on FM transponders — an FM repeater carries one signal at a time and FT4's continuous duty would block everyone else. Pick a linear (SSB) transponder."
+        return String(localized: "FT4 isn't used on FM transponders — an FM repeater carries one signal at a time and FT4's continuous duty would block everyone else. Pick a linear (SSB) transponder.")
     }
 
     // MARK: Lifecycle
@@ -415,7 +415,7 @@ final class FT4Engine: ObservableObject {
         guard !isRunning else { return }
         // Only one input capture at a time (FT4/SSTV/recording each open their own engine).
         guard AudioActivity.claimCapture("FT4") else {
-            errorText = "Audio is in use by \(AudioActivity.captureHolder ?? "another feature"). Stop it first."
+            errorText = String(localized: "Audio is in use by \(AudioActivity.captureHolder ?? String(localized: "another feature")). Stop it first.")
             return
         }
         errorText = ""; decodes.removeAll(); decoderDiagnostics = ""
@@ -462,7 +462,7 @@ final class FT4Engine: ObservableObject {
         // "have audio" threshold above a full 16 kHz slot ("No RX audio this slot") and fed
         // the decoder the wrong rate. USB is genuinely 48 kHz, so only network audio broke.
         self.sampleRate = source.sampleRate
-        isRunning = true; status = "Listening…"
+        isRunning = true; status = String(localized: "Listening…")
         AudioActivity.begin()
         // Slot-gate CAT Doppler while FT4 runs: hold the continuous loop and step the
         // dial once per slot boundary, so the radio never retunes mid-slot (which would
@@ -523,7 +523,7 @@ final class FT4Engine: ObservableObject {
         keptLock.withLock { keptSlot = nil }
         canDecodeDeep = false
         qso?.flushFT4Traffic()          // write the session's activity log now (it's coalesced)
-        status = "Idle"
+        status = String(localized: "Idle")
     }
 
     // MARK: Slot timing (UTC-aligned)
@@ -548,7 +548,13 @@ final class FT4Engine: ObservableObject {
         while delay < 0 { delay += period }
         let t = DispatchSource.makeTimerSource(queue: slotQueue)
         t.schedule(deadline: .now() + delay, repeating: period)
-        t.setEventHandler { [weak self] in Task { @MainActor in self?.preArmUpcomingSlot() } }
+        // Dispatch through the main queue so the timer's sendable handler does not
+        // transfer the main-actor engine into an unstructured task.
+        t.setEventHandler { [weak self] in
+            DispatchQueue.main.async { [weak self] in
+                self?.preArmUpcomingSlot()
+            }
+        }
         t.resume()
         preArmTimer = t
     }
@@ -847,11 +853,11 @@ final class FT4Engine: ObservableObject {
             // from "signal but no sync candidates" from "candidates but no decode".
             // The candidate/block counts are diagnostics, shown in Setup rather than the headline.
             if !self.isTransmitting {
-                let s = haveAudio ? "\(found.count) decoded" : "No RX audio this slot"
+                let s = haveAudio ? String(localized: "\(found.count) decoded") : String(localized: "No RX audio this slot")
                 if self.status != s { self.status = s }
             }
-            let diag = haveAudio ? "Last slot: \(found.count) decoded from \(result.candidates) sync candidates (\(result.blocks) blocks)"
-                                 : "Last slot: no RX audio"
+            let diag = haveAudio ? String(localized: "Last slot: \(found.count) decoded from \(result.candidates) sync candidates (\(result.blocks) blocks)")
+                                 : String(localized: "Last slot: no RX audio")
             if self.decoderDiagnostics != diag { self.decoderDiagnostics = diag }
 
             // Stopped or restarted while this boundary was being handled: no TX decision.
@@ -888,9 +894,9 @@ final class FT4Engine: ObservableObject {
             await first.value
             self.handleDecodes(extra, endedSlot: endedSlotIndex)
             if !self.isTransmitting {
-                self.status = "\(found.count + extra.count) decoded (\(extra.count) after subtraction)"
+                self.status = String(localized: "\(found.count + extra.count) decoded (\(extra.count) after subtraction)")
             }
-            self.decoderDiagnostics = "Last slot: \(found.count + extra.count) decoded (\(extra.count) after subtraction) from \(result.candidates) sync candidates (\(result.blocks) blocks)"
+            self.decoderDiagnostics = String(localized: "Last slot: \(found.count + extra.count) decoded (\(extra.count) after subtraction) from \(result.candidates) sync candidates (\(result.blocks) blocks)")
         }
     }
 
@@ -959,8 +965,8 @@ final class FT4Engine: ObservableObject {
         txEnabled = false
         stopAfterThisTx = false
         if isTransmitting { Task { await self.endTransmit() } }
-        watchdogTripped = "TX watchdog: nothing addressed to you was decoded in \(mins) minutes, so transmitting stopped. Enable TX (or call CQ) to resume."
-        seqStatus = "TX stopped by watchdog"
+        watchdogTripped = String(localized: "TX watchdog: nothing addressed to you was decoded in \(mins) minutes, so transmitting stopped. Enable TX (or call CQ) to resume.")
+        seqStatus = String(localized: "TX stopped by watchdog")
         ODLog.shared.log("FT4 TX watchdog tripped after \(mins) min without a reply", category: "ft4")
     }
 
@@ -974,7 +980,7 @@ final class FT4Engine: ObservableObject {
             guard let watts = await rig.readRFPowerWatts() else { return }
             ODLog.shared.log(String(format: "FT4 RF power setting reads %.0f W", watts), category: "ft4")
             self.rfPowerWarning = watts > 30
-                ? String(format: "The radio's RF power is set to about %.0f W. FT4 is ~100%% duty cycle — a few watts usually suffice, so please turn it down.", watts)
+                ? String(format: String(localized: "The radio's RF power is set to about %.0f W. FT4 is ~100%% duty cycle — a few watts usually suffice, so please turn it down."), watts)
                 : nil
         }
     }
@@ -1010,7 +1016,7 @@ final class FT4Engine: ObservableObject {
             texts.insert(d.text)
             fresh.append(FT4DecodedMessage(d, atSlot: slot, deep: true))
         }
-        let label = "Deep decode: \(fresh.count) new"
+        let label = String(localized: "Deep decode: \(fresh.count) new")
         ODLog.shared.log("FT4 \(label) in slot \(slot)", category: "ft4")
         if !isTransmitting { status = label }
         guard !fresh.isEmpty else { return }
@@ -1113,7 +1119,7 @@ final class FT4Engine: ObservableObject {
         autoSequence = true; txEnabled = true
         // Never send a grid-less CQ silently: the Next-TX panel says so (and the card
         // shows a persistent missing-grid warning).
-        seqStatus = myGridSeq.isEmpty ? "Calling CQ without a grid" : "Calling CQ"
+        seqStatus = myGridSeq.isEmpty ? String(localized: "Calling CQ without a grid") : String(localized: "Calling CQ")
     }
 
     /// Whether the session's locator is missing (CQ/replies go out without a grid).
@@ -1139,7 +1145,7 @@ final class FT4Engine: ObservableObject {
         autoSequence = true
         txOnEvenSlots = (d.atSlot % 2 != 0)     // transmit opposite to their slot
         txEnabled = true                        // last: may late-start this slot
-        seqStatus = "Working \(their)"
+        seqStatus = String(localized: "Working \(their)")
     }
 
     // MARK: Wait-and-pounce + CQ block list
@@ -1191,7 +1197,7 @@ final class FT4Engine: ObservableObject {
             work(msg)
             guard !workedCall.isEmpty else { continue }
             pounceEnabled = false
-            seqStatus = "Pounced on \(workedCall)"
+            seqStatus = String(localized: "Pounced on \(workedCall)")
             ODLog.shared.log("FT4 pounce: \(d.text)", category: "ft4")
             return
         }
@@ -1313,7 +1319,7 @@ final class FT4Engine: ObservableObject {
         let last = seq.workedCall
         seq.complete(); stopAfterThisTx = false
         txEnabled = false; txMessage = ""
-        seqStatus = last.isEmpty ? "Sent 73" : "Logged \(last) ✓"
+        seqStatus = last.isEmpty ? String(localized: "Sent 73") : String(localized: "Logged \(last) ✓")
     }
 
     nonisolated static func reportString(_ r: Int) -> String { String(format: "%+03d", r) }
@@ -1395,7 +1401,7 @@ final class FT4Engine: ObservableObject {
     /// waveforms are laid on the same slot timeline, so the remaining symbols stay aligned.
     private func switchTransmitMessage(slot: Int) {
         guard let source else { return }
-        guard let tones = FT4Engine.encodeTones(txMessage) else { errorText = "Could not encode \"\(txMessage)\"."; return }
+        guard let tones = FT4Engine.encodeTones(txMessage) else { errorText = String(localized: "Could not encode \"\(txMessage)\"."); return }
         let tx = makeTXWaveform(tones: tones, slot: slot, rate: source.sampleRate)
         let swapped = txLock.withLock { () -> Bool in
             guard !txDone, tx.count == txBuffer.count else { return false }
@@ -1404,7 +1410,7 @@ final class FT4Engine: ObservableObject {
         }
         guard swapped else { return }
         txOnAirMessage = txMessage
-        status = "Transmitting: \(txMessage)"
+        status = String(localized: "Transmitting: \(txMessage)")
         if let i = decodes.lastIndex(where: { $0.kind == .sent && $0.atSlot == slot }) {
             decodes[i] = FT4DecodedMessage(text: txMessage, snr: 0, freqHz: txAudioFreq, atSlot: slot, kind: .sent)
         }
@@ -1462,7 +1468,7 @@ final class FT4Engine: ObservableObject {
             return
         }
         guard let tones = FT4Engine.encodeTones(txMessage) else {
-            errorText = "Could not encode \"\(txMessage)\"."
+            errorText = String(localized: "Could not encode \"\(txMessage)\".")
             releaseLease(preArmed)
             return
         }
@@ -1479,7 +1485,7 @@ final class FT4Engine: ObservableObject {
         let audioDelay = Double(effectiveTxAudioDelayMs) / 1000
         txSlotIndex = txSlot
         txOnAirMessage = txMessage
-        status = "Transmitting: \(txMessage)"
+        status = String(localized: "Transmitting: \(txMessage)")
         // Log our own transmission so it shows in the activity panel even when the
         // full-duplex receiver doesn't decode it back.
         decodes.append(FT4DecodedMessage(text: txMessage, snr: 0, freqHz: txAudioFreq, atSlot: txSlot, kind: .sent))
@@ -1501,7 +1507,7 @@ final class FT4Engine: ObservableObject {
                     return
                 }
                 if lease == nil, self.pttOverCAT {
-                    self.errorText = rig.pttRefusalReason(for: .ft4) ?? "CAT PTT failed — burst not sent."
+                    self.errorText = rig.pttRefusalReason(for: .ft4) ?? String(localized: "CAT PTT failed — burst not sent.")
                     await self.endTransmit()
                     return
                 }
@@ -1581,7 +1587,7 @@ final class FT4Engine: ObservableObject {
         if lease == nil { rig?.releasePTT(owners: [.ft4, .tune]) }
         burstID += 1
         isTransmitting = false
-        status = isRunning ? "Listening…" : "Idle"
+        status = isRunning ? String(localized: "Listening…") : String(localized: "Idle")
         if isTuning { isTuning = false; return }
         // If this was the final 73 of a completed QSO, stop auto-transmitting now.
         if stopAfterThisTx { completeSequence() }
@@ -1602,7 +1608,7 @@ final class FT4Engine: ObservableObject {
         if let fmOnly { return fmOnly }
         if let pttBlocked { return pttBlocked }
         if myCall.trimmingCharacters(in: .whitespaces).isEmpty { return FT4Engine.noCallsignReason }
-        if !txEnabled { return "Turn on Transmit to tune." }
+        if !txEnabled { return String(localized: "Turn on Transmit to tune.") }
         return nil
     }
 
@@ -1615,7 +1621,7 @@ final class FT4Engine: ObservableObject {
     }
 
     /// Shown wherever transmitting needs the operator's callsign.
-    nonisolated static let noCallsignReason = "Set your callsign in Settings to transmit."
+    nonisolated static let noCallsignReason = String(localized: "Set your callsign in Settings to transmit.")
 
     /// The live Tune gate (see `tuneBlockedReason`).
     var tuneBlocked: String? {
@@ -1653,7 +1659,7 @@ final class FT4Engine: ObservableObject {
         burstID += 1
         let generation = tuneGeneration
         let session = sessionGeneration
-        status = "Tuning \(Int(txAudioFreq)) Hz…"
+        status = String(localized: "Tuning \(Int(txAudioFreq)) Hz…")
         ODLog.shared.log("FT4 tune on at \(Int(txAudioFreq)) Hz", category: "ft4")
         let pull = makeTXPull()
         Task {
@@ -1666,7 +1672,7 @@ final class FT4Engine: ObservableObject {
                     return
                 }
                 if lease == nil, self.pttOverCAT {
-                    self.errorText = rig.pttRefusalReason(for: .tune) ?? "CAT PTT failed — tune not sent."
+                    self.errorText = rig.pttRefusalReason(for: .tune) ?? String(localized: "CAT PTT failed — tune not sent.")
                     await self.endTransmit(); return
                 }
                 self.txLease = lease
@@ -1838,7 +1844,7 @@ struct FT4Sequencer: Sendable {
                 // They consider the QSO complete. Log it, send ONE courtesy 73, then stop.
                 let first = !logged
                 logged = true
-                return Step(message: "\(workedCall) \(myCall) 73", status: "Logged \(workedCall) — sending 73",
+                return Step(message: "\(workedCall) \(myCall) 73", status: String(localized: "Logged \(workedCall) — sending 73"),
                             logNow: first, stopAfterTx: true, txEven: txEven)
             }
             if FT4Engine.isReportToken(extra) {
@@ -1848,17 +1854,17 @@ struct FT4Sequencer: Sendable {
                     // R+report; completes when they send 73/RR73). Logged the first time.
                     let first = !logged
                     logged = true
-                    return Step(message: "\(workedCall) \(myCall) RR73", status: "Sending RR73 to \(workedCall)",
+                    return Step(message: "\(workedCall) \(myCall) RR73", status: String(localized: "Sending RR73 to \(workedCall)"),
                                 logNow: first, txEven: txEven)
                 }
                 // They sent a report (also when they skipped the grid) — roger it with ours.
                 return Step(message: "\(workedCall) \(myCall) R\(FT4Engine.reportString(reportOut))",
-                            status: "Rogered \(workedCall)", txEven: txEven)
+                            status: String(localized: "Rogered \(workedCall)"), txEven: txEven)
             }
             if FT4Engine.isGrid(extra) {
                 workedGrid = extra
                 return Step(message: "\(workedCall) \(myCall) \(FT4Engine.reportString(reportOut))",
-                            status: "Reporting \(workedCall)", txEven: txEven)
+                            status: String(localized: "Reporting \(workedCall)"), txEven: txEven)
             }
         }
         return nil
@@ -3015,20 +3021,20 @@ struct APRSWeather: Equatable, Sendable {
     var summary: String {
         var parts: [String] = []
         if windDirection != nil || windSpeedMph != nil {
-            var s = "Wind"
+            var s = String(localized: "Wind")
             if let d = windDirection { s += " \(d)°" }
             if let v = windSpeedMph { s += " \(v) mph" }
             if let g = gustMph { s += " G \(g)" }
             parts.append(s)
         } else if let g = gustMph {
-            parts.append("Gust \(g) mph")
+            parts.append(String(localized: "Gust \(g) mph"))
         }
         if let t = temperatureF { parts.append(String(format: "%d °F (%.1f °C)", t, (Double(t) - 32) * 5 / 9)) }
         if let h = humidity { parts.append("\(h) %") }
         if let p = pressureTenths { parts.append(String(format: "%.1f hPa", Double(p) / 10)) }
-        if let r = rain1h { parts.append(String(format: "rain %.2f in/1 h", Double(r) / 100)) }
-        else if let r = rain24h { parts.append(String(format: "rain %.2f in/24 h", Double(r) / 100)) }
-        else if let r = rainMidnight { parts.append(String(format: "rain %.2f in today", Double(r) / 100)) }
+        if let r = rain1h { parts.append(String(format: String(localized: "rain %.2f in/1 h"), Double(r) / 100)) }
+        else if let r = rain24h { parts.append(String(format: String(localized: "rain %.2f in/24 h"), Double(r) / 100)) }
+        else if let r = rainMidnight { parts.append(String(format: String(localized: "rain %.2f in today"), Double(r) / 100)) }
         if let l = luminosity { parts.append("\(l) W/m²") }
         return parts.joined(separator: " · ")
     }
@@ -4333,7 +4339,7 @@ final class PacketEngine: ObservableObject {
     @Published var settings: PacketSettings { didSet { if settings != oldValue { save(); settingsChanged(oldValue) } } }
     @Published private(set) var isRunning = false
     @Published private(set) var isTransmitting = false
-    @Published private(set) var status = "Idle"
+    @Published private(set) var status = String(localized: "Idle")
     @Published var errorText = ""
     @Published private(set) var log: [PacketLogEntry] = []
     @Published private(set) var heard: [PacketHeardStation] = []
@@ -4426,7 +4432,7 @@ final class PacketEngine: ObservableObject {
             self.transmissionID += 1
             self.source?.stopPlayback()
             self.isTransmitting = false
-            self.errorText = "Transmit stopped: \(reason)."
+            self.errorText = String(localized: "Transmit stopped: \(reason).")
             if self.isRunning { self.status = self.listeningStatus }
         }
     }
@@ -4574,7 +4580,7 @@ final class PacketEngine: ObservableObject {
         // Monitoring needs no callsign; every transmit path checks for one itself (`send`,
         // the beacons, the test signal, the satgate login).
         guard AudioActivity.claimMode("Packet") else {
-            errorText = "Audio is in use by \(AudioActivity.modeHolder ?? "another feature"). Stop it first."
+            errorText = String(localized: "Audio is in use by \(AudioActivity.modeHolder ?? String(localized: "another feature")). Stop it first.")
             return
         }
         heardSelfViaSatellite = false
@@ -4627,14 +4633,14 @@ final class PacketEngine: ObservableObject {
         satgate.stop()
         endSession()
         isTransmitting = false; isRunning = false; channelBusy = false; meters.setLevel(0)
-        status = "Idle"
+        status = String(localized: "Idle")
         AudioActivity.end()
         AudioActivity.releaseMode("Packet")
     }
 
     private func startModem(satellite: SatelliteRecord?) {
         guard let audio, let src = audio.makeSource(allowMicFallback: true) else {
-            errorText = "No audio input. Connect a USB audio interface or an Icom network radio."
+            errorText = String(localized: "No audio input. Connect a USB audio interface or an Icom network radio.")
             return
         }
         src.inputGain = settings.inputGain
@@ -4652,7 +4658,7 @@ final class PacketEngine: ObservableObject {
         let chosen = modem(for: satellite)
         runningModem = chosen
         if chosen == .g3ruh9600, !audio.audioAvailable {
-            errorText = "9600 baud needs the radio's 9600/data port through a USB audio interface or Icom network audio. The phone's mic and Bluetooth audio are too filtered to carry it."
+            errorText = String(localized: "9600 baud needs the radio's 9600/data port through a USB audio interface or Icom network audio. The phone's mic and Bluetooth audio are too filtered to carry it.")
         }
         demodQueue.sync {
             demod = chosen == .g3ruh9600 ? G3RUHDemodulator(sampleRate: rate)
@@ -4725,7 +4731,7 @@ final class PacketEngine: ObservableObject {
         switch settings.transport {
         case .bleKISS:
             guard let uuid = UUID(uuidString: settings.bleIdentifier) else {
-                errorText = "Choose the BLE KISS adapter (e.g. B.B. Link) in Setup."
+                errorText = String(localized: "Choose the BLE KISS adapter (e.g. B.B. Link) in Setup.")
                 return
             }
             link = BLESerialTransport(identifier: uuid, binding: .bleKISS)
@@ -4733,7 +4739,7 @@ final class PacketEngine: ObservableObject {
         case .tcpKISS:
             let host = settings.kissHost.trimmingCharacters(in: .whitespaces)
             guard !host.isEmpty, (1...65535).contains(settings.kissPort) else {
-                errorText = "Enter the KISS TCP host and port (Direwolf: 8001) in Setup."
+                errorText = String(localized: "Enter the KISS TCP host and port (Direwolf: 8001) in Setup.")
                 return
             }
             link = KISSTCPTransport(host: host, port: UInt16(settings.kissPort))
@@ -4754,7 +4760,7 @@ final class PacketEngine: ObservableObject {
         }
         kissLink = link
         kissDecoder = KISS.Decoder()
-        status = "Connecting to \(name)…"
+        status = String(localized: "Connecting to \(name)…")
         Task {
             do {
                 try await link.connect()
@@ -4763,14 +4769,14 @@ final class PacketEngine: ObservableObject {
                 if settings.transport == .tcpKISS && kissRetry > 0 {
                     scheduleKISSReconnect(name: name, reason: error.localizedDescription)
                 } else {
-                    errorText = "Couldn't connect to the KISS TNC: \(error.localizedDescription)"
+                    errorText = String(localized: "Couldn't connect to the KISS TNC: \(error.localizedDescription)")
                     stop()
                 }
                 return
             }
             guard isRunning, kissLink === link else { await link.disconnect(); return }
             kissRetry = 0
-            status = settings.transport == .tcpKISS ? "Connected — KISS TCP \(name)" : "Connected — radio TNC (KISS)"
+            status = settings.transport == .tcpKISS ? String(localized: "Connected — KISS TCP \(name)") : String(localized: "Connected — radio TNC (KISS)")
             // KISS parameters: TXDELAY (10 ms units), persistence, slot time.
             try? await link.send(KISS.encode([UInt8(clamping: effectiveTxDelayMs / 10)], command: 0x01))
             try? await link.send(KISS.encode([UInt8(clamping: settings.persistence)], command: 0x02))
@@ -4795,9 +4801,9 @@ final class PacketEngine: ObservableObject {
         guard isRunning, let current = kissLink, current === link else { return }
         kissReader?.cancel(); kissReader = nil
         if settings.transport == .tcpKISS {
-            scheduleKISSReconnect(name: name, reason: "Connection lost")
+            scheduleKISSReconnect(name: name, reason: String(localized: "Connection lost"))
         } else {
-            errorText = "The KISS adapter disconnected."
+            errorText = String(localized: "The KISS adapter disconnected.")
             stop()
         }
     }
@@ -4806,7 +4812,7 @@ final class PacketEngine: ObservableObject {
         let delays: [Double] = [2, 5, 10, 30]
         let delay = delays[min(kissRetry, delays.count - 1)]
         kissRetry += 1
-        status = "\(reason) — reconnecting to \(name) in \(Int(delay)) s"
+        status = String(localized: "\(reason) — reconnecting to \(name) in \(Int(delay)) s")
         let host = settings.kissHost.trimmingCharacters(in: .whitespaces), port = settings.kissPort
         let attempt = kissRetry
         Self.mainAfter(delay) { [weak self] in
@@ -4828,7 +4834,7 @@ final class PacketEngine: ObservableObject {
         let cmd: [UInt8] = [0xEA, UInt8(hz >> 24), UInt8((hz >> 16) & 0xFF), UInt8((hz >> 8) & 0xFF), UInt8(hz & 0xFF)]
         try? await link.send(KISS.encode(cmd, command: 0x06))
         tunedForSatellite = satellite.id
-        status = "Connected — radio on \(ODFormat.frequency(tp.downlinkCenter))"
+        status = String(localized: "Connected — radio on \(ODFormat.frequency(tp.downlinkCenter))")
     }
 
     // MARK: Receive
@@ -4868,10 +4874,10 @@ final class PacketEngine: ObservableObject {
                             if let done = qsoTracker.digipeated(to: station, at: Date()) { autoLog(station, done) }
                         }
                         if settings.alertDigipeated {
-                            alert(key: "digi", title: "Digipeated",
-                                  body: String(format: "Your frame came back through %@ after %.1f s.",
+                            alert(key: "digi", title: String(localized: "Digipeated"),
+                                  body: String(format: String(localized: "Your frame came back through %@ after %.1f s."),
                                                frame.repeatingDigiIndex.map { frame.digipeaters[$0].call }
-                                                   ?? frame.digipeaters.first?.call ?? "the satellite", delay))
+                                                   ?? frame.digipeaters.first?.call ?? String(localized: "the satellite"), delay))
                         }
                     }
                 } else {
@@ -5074,11 +5080,11 @@ final class PacketEngine: ObservableObject {
         let from = entry.aprs.thirdPartySource ?? entry.frame.source.description
         let isMessageToMe = entry.toMe && (entry.aprs.kind == .message || entry.aprs.kind == .other)
         if isMessageToMe {
-            if settings.alertToMe { alert(key: "me-\(from)", title: "Packet from \(from)", body: entry.text) }
+            if settings.alertToMe { alert(key: "me-\(from)", title: String(localized: "Packet from \(from)"), body: entry.text) }
             if settings.speakMessages { speak("Message from \(Self.spoken(from)). \(entry.text)") }
         } else if settings.alertWatch,
                   let hit = PacketWatch.match(settings.watchList, source: from, text: entry.text) {
-            alert(key: "watch-\(hit)-\(from)", title: "Heard \(hit)", body: "\(from): \(entry.text)")
+            alert(key: "watch-\(hit)-\(from)", title: String(localized: "Watch match: \(hit)"), body: "\(from): \(entry.text)")
         }
         if entry.aprs.isBulletin, settings.speakBulletins {
             speak("Bulletin from \(Self.spoken(from)). \(entry.text)")
@@ -5291,10 +5297,10 @@ final class PacketEngine: ObservableObject {
         guard let me = myAddress else { errorText = FT4Engine.noCallsignReason; return nil }
         let minEl = minElevation(for: store?.selectedSatellite?.id)
         if settings.blockBelowHorizon, let el = satelliteElevation(), el < minEl {
-            let name = store?.selectedSatellite?.name ?? "The satellite"
+            let name = store?.selectedSatellite?.name ?? String(localized: "The satellite")
             errorText = minEl > 0
-                ? "\(name) is below \(Int(minEl))° — not transmitting."
-                : "\(name) is below the horizon — not transmitting."
+                ? String(localized: "\(name) is below \(Int(minEl))° — not transmitting.")
+                : String(localized: "\(name) is below the horizon — not transmitting.")
             return nil
         }
         errorText = ""
@@ -5345,7 +5351,7 @@ final class PacketEngine: ObservableObject {
     private func sendKISS(_ frame: AX25Frame) async {
         guard let link = kissLink else { return }
         do { try await link.send(KISS.encode(frame.encoded())) }
-        catch { errorText = "Send failed: \(error.localizedDescription)" }
+        catch { errorText = String(localized: "Send failed: \(error.localizedDescription)") }
     }
 
     /// Wait for a clear channel, then p-persistence: transmit in a slot with
@@ -5366,7 +5372,7 @@ final class PacketEngine: ObservableObject {
     private func sendModem(_ frame: AX25Frame) async {
         guard let source else { return }
         guard await waitForChannel() else {
-            errorText = "Channel busy for \(settings.maxChannelWaitSeconds) s — frame not sent."
+            errorText = String(localized: "Channel busy for \(settings.maxChannelWaitSeconds) s — frame not sent.")
             return
         }
         let audioOut = runningModem == .g3ruh9600
@@ -5374,7 +5380,7 @@ final class PacketEngine: ObservableObject {
                                           txDelayMs: effectiveTxDelayMs, amplitude: settings.outputLevel)
             : AFSKModulator.transmission(frame, sampleRate: source.sampleRate,
                                          txDelayMs: effectiveTxDelayMs, amplitude: settings.outputLevel)
-        await transmit(audioOut, label: "Transmitting…")
+        await transmit(audioOut, label: String(localized: "Transmitting…"))
     }
 
     /// Key, play `samples`, unkey — with a hard PTT watchdog that unkeys even if
@@ -5402,7 +5408,7 @@ final class PacketEngine: ObservableObject {
             // Refused (receive-only transponder, another owner on the air) or failed:
             // don't play the frame unkeyed.
             guard lease != nil else {
-                errorText = rig.pttRefusalReason(for: .packet) ?? "CAT PTT failed — frame not sent."
+                errorText = rig.pttRefusalReason(for: .packet) ?? String(localized: "CAT PTT failed — frame not sent.")
                 isTransmitting = false
                 status = listeningStatus
                 return
@@ -5419,7 +5425,7 @@ final class PacketEngine: ObservableObject {
             self.source?.stopPlayback()
             if self.pttLease == lease { self.pttLease = nil }
             self.isTransmitting = false
-            self.errorText = "PTT watchdog: unkeyed after \(Int(watchdog)) s."
+            self.errorText = String(localized: "PTT watchdog: unkeyed after \(Int(watchdog)) s.")
         }
         do {
             try source.startPlayback(pull: { [weak self] n in self?.pullTX(n) ?? [] })
@@ -5448,7 +5454,7 @@ final class PacketEngine: ObservableObject {
 
     private var listeningStatus: String {
         let speed = runningModem == .g3ruh9600 ? "9600" : "1200"
-        return (rig?.pttSupported ?? false) ? "Listening \(speed) — CAT PTT" : "Listening \(speed) — key by VOX"
+        return (rig?.pttSupported ?? false) ? String(localized: "Listening \(speed) — CAT PTT") : String(localized: "Listening \(speed) — key by VOX")
     }
 
     /// 3 s test signal with PTT, for setting deviation into a dummy load: a mark tone
@@ -5464,7 +5470,7 @@ final class PacketEngine: ObservableObject {
             let step = 2 * Double.pi * 1200 / fs
             tone = (0..<Int(fs * 3)).map { Float(sin(Double($0) * step)) * settings.outputLevel }
         }
-        Task { await transmit(tone, label: "Test signal…") }
+        Task { await transmit(tone, label: String(localized: "Test signal…")) }
     }
 
     private nonisolated func pullTX(_ n: Int) -> [Float] {
@@ -5811,10 +5817,10 @@ struct PacketSessionStats: Equatable, Sendable {
     }
 
     var summary: String {
-        var parts = ["\(framesHeard) frames heard", "\(stationsHeard) stations"]
-        parts.append("sent \(sent), digipeated \(digipeated)" + (successPercent.map { " (\($0) %)" } ?? ""))
-        if let d = medianDelay { parts.append(String(format: "median delay %.1f s", d)) }
-        parts.append(String(format: "%.1f frames/min", framesPerMinute))
+        var parts = [String(localized: "\(framesHeard) frames heard"), String(localized: "\(stationsHeard) stations")]
+        parts.append(String(localized: "sent \(sent), digipeated \(digipeated)") + (successPercent.map { " (\($0) %)" } ?? ""))
+        if let d = medianDelay { parts.append(String(format: String(localized: "median delay %.1f s"), d)) }
+        parts.append(String(format: String(localized: "%.1f frames/min"), framesPerMinute))
         return parts.joined(separator: " · ")
     }
 }
@@ -6109,7 +6115,7 @@ final class KISSTCPTransport: CATTransport, @unchecked Sendable {
         teardown()
         let gen = generation
         guard !host.isEmpty, let p = NWEndpoint.Port(rawValue: port) else {
-            cont.resume(throwing: CATError.network("Invalid KISS host or port")); return
+            cont.resume(throwing: CATError.network(String(localized: "Invalid KISS host or port"))); return
         }
         connectCont = cont
         let tcp = NWProtocolTCP.Options()
@@ -6170,7 +6176,7 @@ final class KISSTCPTransport: CATTransport, @unchecked Sendable {
                 if let w = self.waiter { self.waiter = nil; let out = self.rx; self.rx = []; w.resume(returning: out) }
             }
             if let error { self.dropped(error.localizedDescription) }
-            else if complete { self.dropped("Closed by the TNC") }
+            else if complete { self.dropped(String(localized: "Closed by the TNC")) }
             else { self.receive(c, gen) }
         }
     }
@@ -6338,8 +6344,8 @@ enum CWKeyerMethod: String, Codable, CaseIterable, Identifiable, Sendable {
     var id: String { rawValue }
     var label: String {
         switch self {
-        case .auto: "Radio keyer"
-        case .mcw: "MCW audio"
+        case .auto: String(localized: "Radio keyer")
+        case .mcw: String(localized: "MCW audio")
         }
     }
 }
@@ -7790,6 +7796,14 @@ struct CWMacro: Codable, Equatable, Sendable, Identifiable {
         text = (try? c.decodeIfPresent(String.self, forKey: .text)) ?? ""
     }
 
+    var displayLabel: String {
+        guard Self.defaults.contains(where: { $0.label == label && $0.text == text }) else { return label }
+        switch label {
+        case "Call + RST", "My call", "Grid", "Call?": return String(localized: String.LocalizationValue(label))
+        default: return label
+        }
+    }
+
     static let defaults: [CWMacro] = [
         CWMacro(label: "CQ", text: "CQ SAT {MYCALL} {MYCALL} K"),
         CWMacro(label: "Call + RST", text: "{CALL} {RST} {MYGRID}"),
@@ -8016,7 +8030,7 @@ final class CWKeyer: ObservableObject {
         rig.onPTTForcedRelease(.cw) { [weak self] lease, reason in
             guard let self, lease == self.lease else { return }
             self.lease = nil
-            self.abort(reason: "CW stopped: \(reason).", sendStop: true)
+            self.abort(reason: String(localized: "CW stopped: \(reason)."), sendStop: true)
         }
         // Push the keyer speed on connect, and when the operator changes it (debounced, so
         // a run of stepper taps is one command) — never from the Doppler loop.
@@ -8051,25 +8065,25 @@ final class CWKeyer: ObservableObject {
     /// Short description of how CW goes out, for the panel.
     var methodDescription: String {
         switch activeRun ?? plannedMethod {
-        case .radioKeyer?: "Radio keyer over CAT"
-        case .mcw(let cat)?: cat ? "MCW audio · CAT PTT" : "MCW audio · VOX"
-        case nil: "Radio keyer over CAT"
+        case .radioKeyer?: String(localized: "Radio keyer over CAT")
+        case .mcw(let cat)?: cat ? String(localized: "MCW audio · CAT PTT") : String(localized: "MCW audio · VOX")
+        case nil: String(localized: "Radio keyer over CAT")
         }
     }
 
     /// Why CW can't be sent right now (nil = ready).
     var unavailableReason: String? {
-        guard let rig else { return "Rig control isn't available." }
-        if !settings.keyerEnabled { return "Turn on CW sending in the keyer setup below." }
-        if let other = rig.ptt.holder, other != .cw { return "Transmitter in use by \(other.label)." }
+        guard let rig else { return String(localized: "Rig control isn't available.") }
+        if !settings.keyerEnabled { return String(localized: "Turn on CW sending in the keyer setup below.") }
+        if let other = rig.ptt.holder, other != .cw { return String(localized: "Transmitter in use by \(other.label).") }
         switch plannedMethod {
         case nil:
-            return rig.cwKeyerUnavailableReason ?? "Connect the radio (CAT) to send CW."
+            return rig.cwKeyerUnavailableReason ?? String(localized: "Connect the radio (CAT) to send CW.")
         case .radioKeyer?:
             return rig.cwKeyerUnavailableReason
         case .mcw?:
             if let audio, !audio.audioAvailable {
-                return "MCW needs an audio interface to the radio's audio input (USB audio, or Icom network audio)."
+                return String(localized: "MCW needs an audio interface to the radio's audio input (USB audio, or Icom network audio).")
             }
             return rig.connected ? rig.pttBlockedReason : nil
         }
@@ -8089,7 +8103,7 @@ final class CWKeyer: ObservableObject {
         if let why = unavailableReason { errorText = why; return }
         let r = CWMacroExpander.expand(settings.macros[index].text, context)
         if r.saveQSO, theirCall.trimmingCharacters(in: .whitespaces).isEmpty {
-            errorText = "No call to log: enter the other station's call."
+            errorText = String(localized: "No call to log: enter the other station's call.")
             return
         }
         if r.text.contains(where: { $0.isLetter || $0.isNumber }) {
@@ -8193,16 +8207,16 @@ final class CWKeyer: ObservableObject {
         switch method {
         case .radioKeyer:
             guard let l = rig.claimCWTransmitter() else {
-                abort(reason: rig.pttRefusalReason(for: .cw) ?? "The transmitter is busy — CW not sent.", sendStop: false)
+                abort(reason: rig.pttRefusalReason(for: .cw) ?? String(localized: "The transmitter is busy — CW not sent."), sendStop: false)
                 return false
             }
             lease = l
         case .mcw(let catPTT):
             if let other = rig.ptt.holder, other != .cw {
-                abort(reason: "Transmitter in use by \(other.label) — CW not sent.", sendStop: false); return false
+                abort(reason: String(localized: "Transmitter in use by \(other.label) — CW not sent."), sendStop: false); return false
             }
             guard let src = audio?.makeSource() else {
-                abort(reason: "No audio interface for MCW.", sendStop: false); return false
+                abort(reason: String(localized: "No audio interface for MCW."), sendStop: false); return false
             }
             do {
                 try src.start(onFrames: { _ in })
@@ -8210,7 +8224,7 @@ final class CWKeyer: ObservableObject {
                 try src.startPlayback(pull: { [weak self] n in self?.pullTX(n) ?? [] })
             } catch {
                 src.stop()
-                abort(reason: "MCW audio: \(error.localizedDescription)", sendStop: false); return false
+                abort(reason: String(localized: "MCW audio: \(error.localizedDescription)"), sendStop: false); return false
             }
             mcwSource = src
             mcwPhase = 0
@@ -8218,7 +8232,7 @@ final class CWKeyer: ObservableObject {
                 let l = rig.confirmedPTT(await rig.acquirePTT(.cw))
                 guard gen == generation else { rig.releasePTT(l); return false }
                 guard let l else {
-                    abort(reason: rig.pttRefusalReason(for: .cw) ?? "CAT PTT failed — CW not sent.", sendStop: false)
+                    abort(reason: rig.pttRefusalReason(for: .cw) ?? String(localized: "CAT PTT failed — CW not sent."), sendStop: false)
                     return false
                 }
                 lease = l
@@ -8227,7 +8241,7 @@ final class CWKeyer: ObservableObject {
             } else if rig.connected {
                 // VOX keys the radio, but the claim still keeps FT4, packet and voice off it.
                 guard let l = rig.ptt.claim(.cw) else {
-                    abort(reason: rig.pttRefusalReason(for: .cw) ?? "The transmitter is busy — CW not sent.", sendStop: false)
+                    abort(reason: rig.pttRefusalReason(for: .cw) ?? String(localized: "The transmitter is busy — CW not sent."), sendStop: false)
                     return false
                 }
                 lease = l
@@ -8253,7 +8267,7 @@ final class CWKeyer: ObservableObject {
             }
             if activeRun == nil {
                 guard let method = plannedMethod else {
-                    abort(reason: rig?.cwKeyerUnavailableReason ?? "Connect the radio (CAT) to send CW.", sendStop: false)
+                    abort(reason: rig?.cwKeyerUnavailableReason ?? String(localized: "Connect the radio (CAT) to send CW."), sendStop: false)
                     return
                 }
                 guard await begin(method, gen: gen), gen == generation else { return }
@@ -8268,7 +8282,7 @@ final class CWKeyer: ObservableObject {
             switch method {
             case .radioKeyer(let dialect):
                 guard rig?.cwKeyerDialect == dialect else {
-                    abort(reason: "CW stopped: the radio disconnected.", sendStop: false); return
+                    abort(reason: String(localized: "CW stopped: the radio disconnected."), sendStop: false); return
                 }
                 if dialect == .kenwood, busyUntil > now {
                     // The radio says when its buffer is full; it then has more than enough.
@@ -8289,7 +8303,7 @@ final class CWKeyer: ObservableObject {
             case .radioKeyer:
                 let ok = await rig?.cwSendText(chunk) ?? false
                 guard gen == generation else { return }
-                guard ok else { abort(reason: "CW not sent: the radio didn't take the text.", sendStop: true); return }
+                guard ok else { abort(reason: String(localized: "CW not sent: the radio didn't take the text."), sendStop: true); return }
             case .mcw:
                 guard let src = mcwSource else { return }
                 appendAudio(CWAudio.synthesize(chunk, wpm: Double(wpm), toneHz: settings.mcwToneHz, rate: src.sampleRate,
@@ -8352,7 +8366,7 @@ final class CWKeyer: ObservableObject {
     /// Log a QSO through the same path as the Home quick-log card (mode CW).
     private func logQSO(_ s: QSOSnapshot) {
         guard let qso, let store else { return }
-        guard qso.config.enabled else { errorText = "Logging is off (Log settings), so the QSO wasn't saved."; return }
+        guard qso.config.enabled else { errorText = String(localized: "Logging is off (Log settings), so the QSO wasn't saved."); return }
         let sat = rig?.trackedSatellite ?? store.selectedSatellite
         var q = QSORecord.prefilled(satellite: sat, transponder: sat.flatMap { rig?.transponder(for: $0) },
                                     myGrid: store.operatorGrid6, myCall: qso.config.myCall,
@@ -8364,7 +8378,7 @@ final class CWKeyer: ObservableObject {
         q.rstRcvd = qso.config.rst(for: "CW")
         q.grid = s.grid
         qso.add(q)
-        let note = "Logged \(s.call) (CW)."
+        let note = String(localized: "Logged \(s.call) (CW).")
         loggedNote = note
         if theirCall.trimmingCharacters(in: .whitespaces).uppercased() == s.call { theirCall = ""; theirGrid = "" }
         Task { @MainActor in

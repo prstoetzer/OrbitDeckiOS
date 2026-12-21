@@ -30,31 +30,49 @@ struct TransponderPicker: View, @MainActor Equatable {
     let transponders: [TransponderRecord]
     @Binding var selection: String?
 
-    var body: some View {
-        Picker("Transponder", selection: Binding(
-            // A stale ID (list refreshed or reordered underneath us) falls back to
-            // the first transponder, matching what the hosts display, so the menu
-            // never shows an unmatched selection.
-            get: { resolvedID },
-            set: { selection = $0 }
-        )) {
-            ForEach(transponders) { tp in
-                let label = tp.description.isEmpty ? tp.kind : tp.description
-                Text(tp.isActive ? label : "\(label) (inactive)").tag(Optional(tp.id))
-            }
-        }
-        .pickerStyle(.menu)
-        .lineLimit(1)
-        .truncationMode(.middle)
+    var showFrequency = false
+
+    private func label(_ tp: TransponderRecord) -> String {
+        let name = tp.displayName + (tp.isActive ? "" : " (inactive)")
+        return showFrequency ? name + " — " + ODFormat.frequency(tp.downlinkCenter) : name
     }
 
-    private var resolvedID: String? {
-        if let selection, transponders.contains(where: { $0.id == selection }) { return selection }
-        return transponders.first?.id
+    var body: some View {
+        if let current = transponders.first(where: { $0.id == selection }) ?? transponders.first {
+            Menu {
+                Picker("Transponder", selection: Binding(
+                    get: { current.id },
+                    set: { selection = $0 }
+                )) {
+                    ForEach(transponders) { tp in
+                        Text(verbatim: label(tp)).tag(tp.id)
+                    }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            } label: {
+                HStack(spacing: 4) {
+                    Text(verbatim: label(current))
+                        .multilineTextAlignment(.trailing)
+                        .lineLimit(nil)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.caption)
+                        .fixedSize()
+                }
+                .frame(maxWidth: .infinity, minHeight: 24, alignment: .trailing)
+                .contentShape(Rectangle())
+            }
+            .menuIndicator(.hidden)
+            .accessibilityLabel("Transponder")
+            .accessibilityValue(Text(verbatim: label(current)))
+        } else {
+            Text("No transponder loaded").foregroundStyle(ODTheme.muted)
+        }
     }
 
     static func == (lhs: TransponderPicker, rhs: TransponderPicker) -> Bool {
-        lhs.transponders == rhs.transponders && lhs.selection == rhs.selection
+        lhs.transponders == rhs.transponders && lhs.selection == rhs.selection && lhs.showFrequency == rhs.showFrequency
     }
 }
 
@@ -111,7 +129,7 @@ struct SingleLineMenuPicker<Value: Hashable, Options: View>: View {
                     .accessibilityHidden(true)
             }
         }
-        .accessibilityLabel(title)
+        .accessibilityLabel(Text(LocalizedStringKey(title)))
         .accessibilityValue(current)
     }
 }
@@ -119,7 +137,7 @@ struct SingleLineMenuPicker<Value: Hashable, Options: View>: View {
 extension AdaptiveMenuRow where Label == Text {
     /// A plain-text label.
     init(_ title: String, @ViewBuilder control: @escaping () -> Control) {
-        self.init(label: { Text(title) }, control: control)
+        self.init(label: { Text(LocalizedStringKey(title)) }, control: control)
     }
 }
 
@@ -161,11 +179,15 @@ enum ODFormat {
     /// Tiny BASIC deliberately ignores this and always uses UTC.
     nonisolated(unsafe) static var useLocalTime = false
 
+    private static var appLocale: Locale {
+        Locale(identifier: Bundle.main.preferredLocalizations.first ?? Locale.current.identifier)
+    }
+
     // UTC is always 24-hour with a literal 'UTC' (the ham convention; `zzz` in the
     // GMT zone renders "GMT"). POSIX locale pins 24-hour regardless of the device.
     private static func fixedUTC(_ format: String) -> DateFormatter {
         let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
+        f.locale = appLocale
         f.timeZone = TimeZone(secondsFromGMT: 0)
         f.dateFormat = format
         return f
@@ -180,7 +202,7 @@ enum ODFormat {
     // (AM/PM symbols), with the live zone abbreviation via `zzz`.
     private static func local(_ format24: String, _ format12: String) -> DateFormatter {
         let f = DateFormatter()
-        f.locale = .current
+        f.locale = appLocale
         f.timeZone = .current
         f.dateFormat = deviceUses24Hour ? format24 : format12
         return f
@@ -188,8 +210,9 @@ enum ODFormat {
 
     private static let utcFull = fixedUTC("yyyy-MM-dd HH:mm:ss 'UTC'")
     private static let localFull = local("yyyy-MM-dd HH:mm:ss zzz", "yyyy-MM-dd h:mm:ss a zzz")
-    private static let utcShortFixed = fixedUTC("MMM d HH:mm:ss 'UTC'")
-    private static let localShort = local("MMM d HH:mm:ss zzz", "MMM d h:mm:ss a zzz")
+    private static let shortDay = DateFormatter.dateFormat(fromTemplate: "MMMd", options: 0, locale: appLocale) ?? "MMM d"
+    private static let utcShortFixed = fixedUTC("\(shortDay) HH:mm:ss 'UTC'")
+    private static let localShort = local("\(shortDay) HH:mm:ss zzz", "\(shortDay) h:mm:ss a zzz")
     private static let utcDayFixed = fixedUTC("yyyy-MM-dd")
     private static let localDay = local("yyyy-MM-dd", "yyyy-MM-dd")
     private static let utcClock = fixedUTC("HH:mm 'UTC'")
@@ -209,8 +232,8 @@ enum ODFormat {
     static var utc: DateFormatter { useLocalTime ? localFull : utcFull }
     static var utcShort: DateFormatter { useLocalTime ? localShort : utcShortFixed }
 
-    private static let utcMinuteFixed = fixedUTC("MMM d HH:mm 'UTC'")
-    private static let localMinute = local("MMM d HH:mm zzz", "MMM d h:mm a zzz")
+    private static let utcMinuteFixed = fixedUTC("\(shortDay) HH:mm 'UTC'")
+    private static let localMinute = local("\(shortDay) HH:mm zzz", "\(shortDay) h:mm a zzz")
     /// `utcShort` without the seconds ("Dec 19 14:32 UTC"), for menu options and
     /// other tight spots where the seconds only crowd out the rest of the label.
     static var shortMinute: DateFormatter { useLocalTime ? localMinute : utcMinuteFixed }
@@ -477,8 +500,8 @@ extension ODFormat {
         let m = (s % 3600) / 60
         let sec = s % 60
         return h > 0
-            ? String(format: "%dh %02dm %02ds", h, m, sec)
-            : String(format: "%dm %02ds", m, sec)
+            ? String(format: String(localized: "%lldh %02lldm %02llds"), h, m, sec)
+            : String(format: String(localized: "%lldm %02llds"), m, sec)
     }
 
     static func compass(_ azimuth: Double) -> String {
@@ -486,7 +509,12 @@ extension ODFormat {
                       "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"]
         let index = Int((azimuth.truncatingRemainder(dividingBy: 360) + 360)
             .truncatingRemainder(dividingBy: 360) / 22.5 + 0.5) % 16
-        return points[index]
+        return compassLabel(points[index])
+    }
+
+    static func compassLabel(_ point: String) -> String {
+        let key = "compass.\(point)"
+        return String(localized: String.LocalizationValue(key))
     }
 }
 
@@ -514,7 +542,7 @@ struct SelectedSatelliteHeader: View {
                         .foregroundStyle(isFav ? ODTheme.warning : ODTheme.muted)
                 }
                 .buttonStyle(.borderless)
-                .accessibilityLabel(isFav ? "Remove favorite" : "Add favorite")
+                .accessibilityLabel(isFav ? String(localized: "Remove favorite") : String(localized: "Add favorite"))
             } else {
                 Label("No satellite selected", systemImage: "exclamationmark.triangle")
                     .foregroundStyle(ODTheme.warning)
@@ -588,7 +616,7 @@ struct PolarSkyPlot: View {
                     y: center.y - labelRadius * cos(theta)
                 )
                 context.draw(
-                    Text(text)
+                    Text(ODFormat.compassLabel(text))
                         .font(.caption2.monospaced())
                         .foregroundStyle(text.count == 1 ? ODTheme.muted : ODTheme.muted.opacity(0.7)),
                     at: location
@@ -746,7 +774,7 @@ struct PassAlarmButton: View {
         .accessibilityLabel(scheduled ? "Cancel pass reminder" : "Set pass reminder \(leadMinutes) minutes before AOS")
         .task(id: pass.id) { scheduled = await PassAlarmService.isScheduled(pass: pass, satellite: satellite) }
         .alert("Pass alarm", isPresented: Binding(get: { errorText != nil }, set: { if !$0 { errorText = nil } })) {
-            Button("OK", role: .cancel) {}
+            Button("Dismiss", role: .cancel) {}
         } message: { Text(errorText ?? "") }
     }
 
@@ -806,7 +834,7 @@ struct SatelliteSwitcherButton: View {
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: "dot.scope")
-                Text(store.selectedSatellite?.name ?? "Select satellite")
+                Text(store.selectedSatellite?.name ?? String(localized: "Select satellite"))
                     .lineLimit(1)
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.caption2)
@@ -814,7 +842,7 @@ struct SatelliteSwitcherButton: View {
             }
         }
         .tint(ODTheme.accent)
-        .accessibilityLabel("Active satellite: \(store.selectedSatellite?.name ?? "none"). Tap to change.")
+        .accessibilityLabel("Active satellite: \(store.selectedSatellite?.name ?? String(localized: "none")). Tap to change.")
         .sheet(isPresented: $showingPicker) {
             SatellitePickerSheet()
                 .environmentObject(store)
@@ -992,8 +1020,8 @@ struct SatelliteStatusLine: View {
 
     private func countdown(now: Date) -> String {
         guard let p = pass else { return "" }
-        if now < p.aos { return "AOS \(ODFormat.duration(p.aos.timeIntervalSince(now)))" }
-        if now <= p.los { return "LOS \(ODFormat.duration(p.los.timeIntervalSince(now)))" }
+        if now < p.aos { return "\(String(localized: "AOS")) \(ODFormat.duration(p.aos.timeIntervalSince(now)))" }
+        if now <= p.los { return "\(String(localized: "LOS")) \(ODFormat.duration(p.los.timeIntervalSince(now)))" }
         return ""
     }
 
@@ -1052,12 +1080,12 @@ struct DopplerFrequencyLine: View {
         // already including the passband offset the operator chose within the transponder.
         if rig.connected, rig.downlinkDialHz > 0 {
             if rig.uplinkDialHz > 0 {
-                return "Tune  RX \(mhz(rig.downlinkDialHz)) · TX \(mhz(rig.uplinkDialHz)) MHz"
+                return String(localized: "Tune  RX \(mhz(rig.downlinkDialHz)) · TX \(mhz(rig.uplinkDialHz)) MHz")
             }
-            return "Tune  RX \(mhz(rig.downlinkDialHz)) MHz"
+            return String(localized: "Tune  RX \(mhz(rig.downlinkDialHz)) MHz")
         }
         guard let look = try? OrbitPredictor.look(satellite, observer: store.preferences.observer, at: date) else {
-            return "Tune \(mhz(tp.downlinkCenter)) MHz"
+            return String(localized: "Tune \(mhz(tp.downlinkCenter)) MHz")
         }
         // No CAT: fold in the passband offset (where you're operating in the transponder),
         // matching the CAT loop's math, so the manual-tune hint tracks your actual spot.
@@ -1073,9 +1101,9 @@ struct DopplerFrequencyLine: View {
                                                   rangeRateKmS: look.rangeRateKmS,
                                                   downlinkCalibrationHz: cal, uplinkCalibrationHz: 0)
         if tp.uplinkCenter > 0, c.tx > 0 {
-            return "Tune  RX \(mhz(c.rx)) · TX \(mhz(c.tx)) MHz"
+            return String(localized: "Tune  RX \(mhz(c.rx)) · TX \(mhz(c.tx)) MHz")
         }
-        return "Tune  RX \(mhz(c.rx)) MHz"
+        return String(localized: "Tune  RX \(mhz(c.rx)) MHz")
     }
 
     private func mhz(_ hz: Int64) -> String { String(format: "%.4f", Double(hz) / 1_000_000) }
@@ -1456,8 +1484,9 @@ struct PassTimelineChart: View {
         }
         .sorted { $0.1.date < $1.1.date }
         .prefix(4)
-        .map { "\($0.0) peaks \(Int($0.1.elevation.rounded())) degrees at \(ODFormat.axisClock($0.1.date))" }
-        return upcoming.isEmpty ? "Pass timeline: no passes in this window." : "Pass timeline. " + upcoming.joined(separator: ". ")
+        .map { String(localized: "\($0.0) peaks \(Int($0.1.elevation.rounded())) degrees at \(ODFormat.axisClock($0.1.date)).") }
+        if upcoming.isEmpty { return String(localized: "Pass timeline: no passes in this window.") }
+        return String(localized: "Pass timeline. \(upcoming.joined(separator: " "))")
     }
 }
 
@@ -1564,7 +1593,9 @@ struct PreciseAdjuster: View {
         }
         .buttonStyle(.bordered)
         .buttonRepeatBehavior(.enabled)
-        .accessibilityLabel("\(direction > 0 ? "Increase" : "Decrease") \(title) by \(stepLabel(step))")
+        .accessibilityLabel(direction > 0
+            ? String(localized: "Increase \(title) by \(stepLabel(step))")
+            : String(localized: "Decrease \(title) by \(stepLabel(step))"))
     }
 
     private func commit() {
@@ -1607,8 +1638,8 @@ struct SatelliteNoticeBadge: View {
     private func accessibilityText(_ top: SatelliteNoticeSeverity) -> String {
         let lead = notices.first?.text ?? ""
         return notices.count == 1
-            ? "Notice, \(top.label): \(lead)"
-            : "\(notices.count) notices, most severe \(top.label): \(lead)"
+            ? String(localized: "Notice, \(top.label): \(lead)")
+            : String(localized: "\(notices.count) notices, most severe \(top.label): \(lead)")
     }
 }
 
@@ -1673,7 +1704,7 @@ struct SatelliteNoticeBanner: View {
         Button {
             editing = true
         } label: {
-            Label(store.userNote(for: satellite.id) == nil ? "Add operating note" : "Edit my note",
+            Label(store.userNote(for: satellite.id) == nil ? String(localized: "Add operating note") : String(localized: "Edit my note"),
                   systemImage: "square.and.pencil")
                 .font(.caption)
         }
@@ -1686,8 +1717,8 @@ struct SatelliteNoticeBanner: View {
 
     private func caption(_ notice: SatelliteNotice) -> String {
         var parts = [notice.source.label]
-        if let start = notice.start { parts.append("from \(ODFormat.shortMinute.string(from: start))") }
-        if let end = notice.end { parts.append("until \(ODFormat.shortMinute.string(from: end))") }
+        if let start = notice.start { parts.append(String(localized: "from \(ODFormat.shortMinute.string(from: start))")) }
+        if let end = notice.end { parts.append(String(localized: "until \(ODFormat.shortMinute.string(from: end))")) }
         return parts.joined(separator: " · ")
     }
 }

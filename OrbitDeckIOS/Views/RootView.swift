@@ -41,58 +41,58 @@ enum OrbitDestination: String, CaseIterable, Identifiable, Hashable {
 
     var title: String {
         switch self {
-        case .home: "Home"
-        case .track: "Track"
-        case .globe: "3D Globe"
-        case .radar: "Sky Radar"
-        case .gridfinder: "Grid Finder"
-        case .passes: "Next Passes"
-        case .skyglance: "Sky at a Glance"
-        case .schedule: "Daily Schedule"
-        case .passdetail: "Pass Detail"
-        case .groundtrack: "Ground Track"
-        case .tenday: "Pass Progression"
-        case .orbit: "Orbital Analysis"
-        case .orbithistory: "Orbital History"
-        case .illum: "Illumination"
-        case .zones: "Orbital Zones"
-        case .ao7: "AO-7 Mode"
-        case .mutual: "Mutual Windows"
-        case .transits: "Sun/Moon Transits"
-        case .astronomy: "Astronomy"
-        case .skymap: "Sky Map"
-        case .conjunction: "Conjunctions"
-        case .grids: "Workable"
-        case .radio: "Radio"
-        case .log: "Log"
-        case .sstv: "SSTV Images"
-        case .planning: "Planning"
-        case .tools: "Tools"
-        case .graphcalc: "Graphing Calc"
-        case .tinybasic: "Tiny BASIC"
-        case .datafeeds: "Activations / QRZ"
-        case .amsatstatus: "AMSAT Status"
-        case .nearby: "Nearby & DX"
-        case .oscarsim: "OSCARLOCATOR Sim"
-        case .oscarref: "OSCARLOCATOR Reference Orbits"
-        case .learn: "Learn"
-        case .references: "References"
-        case .exports: "Exports"
-        case .notes: "Notes"
-        case .sunmoon: "Sun / Moon"
-        case .celestial: "Celestial"
-        case .eme: "EME"
-        case .spacewx: "Space Wx"
-        case .muf: "MUF / HF Prop"
-        case .propagation: "Propagation"
-        case .satellites: "Satellites"
-        case .newlaunch: "New Launches"
-        case .sites: "Sites"
-        case .calibrations: "Calibrations"
-        case .autoswitch: "Auto Switching"
-        case .settings: "Settings"
-        case .help: "Help"
-        case .about: "About"
+        case .home: String(localized: "nav.home")
+        case .track: String(localized: "nav.track")
+        case .globe: String(localized: "nav.globe")
+        case .radar: String(localized: "nav.radar")
+        case .gridfinder: String(localized: "nav.gridFinder")
+        case .passes: String(localized: "nav.nextPasses")
+        case .skyglance: String(localized: "nav.skyAtGlance")
+        case .schedule: String(localized: "nav.dailySchedule")
+        case .passdetail: String(localized: "nav.passDetail")
+        case .groundtrack: String(localized: "nav.groundTrack")
+        case .tenday: String(localized: "nav.passProgression")
+        case .orbit: String(localized: "nav.orbitalAnalysis")
+        case .orbithistory: String(localized: "nav.orbitalHistory")
+        case .illum: String(localized: "nav.illumination")
+        case .zones: String(localized: "nav.orbitalZones")
+        case .ao7: String(localized: "nav.ao7Mode")
+        case .mutual: String(localized: "nav.mutualWindows")
+        case .transits: String(localized: "nav.sunMoonTransits")
+        case .astronomy: String(localized: "nav.astronomy")
+        case .skymap: String(localized: "nav.skyMap")
+        case .conjunction: String(localized: "nav.conjunctions")
+        case .grids: String(localized: "nav.workable")
+        case .radio: String(localized: "nav.radio")
+        case .log: String(localized: "nav.log")
+        case .sstv: String(localized: "nav.sstvImages")
+        case .planning: String(localized: "nav.planning")
+        case .tools: String(localized: "nav.tools")
+        case .graphcalc: String(localized: "nav.graphingCalc")
+        case .tinybasic: String(localized: "nav.tinyBasic")
+        case .datafeeds: String(localized: "nav.activationsQRZ")
+        case .amsatstatus: String(localized: "nav.amsatStatus")
+        case .nearby: String(localized: "nav.nearbyDX")
+        case .oscarsim: String(localized: "nav.oscarLocatorSim")
+        case .oscarref: String(localized: "nav.oscarLocatorReferenceOrbits")
+        case .learn: String(localized: "nav.learn")
+        case .references: String(localized: "nav.references")
+        case .exports: String(localized: "nav.exports")
+        case .notes: String(localized: "nav.notes")
+        case .sunmoon: String(localized: "nav.sunMoon")
+        case .celestial: String(localized: "nav.celestial")
+        case .eme: String(localized: "nav.eme")
+        case .spacewx: String(localized: "nav.spaceWeather")
+        case .muf: String(localized: "nav.mufHFPropagation")
+        case .propagation: String(localized: "nav.propagation")
+        case .satellites: String(localized: "nav.satellites")
+        case .newlaunch: String(localized: "nav.newLaunches")
+        case .sites: String(localized: "nav.sites")
+        case .calibrations: String(localized: "nav.calibrations")
+        case .autoswitch: String(localized: "nav.autoSwitching")
+        case .settings: String(localized: "nav.settings")
+        case .help: String(localized: "nav.help")
+        case .about: String(localized: "nav.about")
         }
     }
 
@@ -101,7 +101,7 @@ enum OrbitDestination: String, CaseIterable, Identifiable, Hashable {
     /// menu keeps the full `title`.
     var navigationTitle: String {
         switch self {
-        case .oscarref: "Reference Orbits"
+        case .oscarref: String(localized: "nav.referenceOrbits")
         default: title
         }
     }
@@ -197,12 +197,12 @@ private struct NavGroup: Identifiable {
 }
 
 private let navGroups: [NavGroup] = [
-    NavGroup(id: "live", title: "LIVE", items: [.home, .globe, .radar, .gridfinder]),
-    NavGroup(id: "passes", title: "PASSES", items: [.passes, .skyglance, .schedule, .groundtrack, .tenday]),
-    NavGroup(id: "analysis", title: "ANALYSIS", items: [.orbit, .orbithistory, .illum, .zones, .ao7, .mutual, .transits, .astronomy, .skymap, .conjunction, .grids]),
-    NavGroup(id: "operating", title: "OPERATING TOOLS", items: [.radio, .log, .sstv, .planning, .tools, .graphcalc, .tinybasic, .datafeeds, .amsatstatus, .nearby, .oscarsim, .oscarref, .learn, .references, .exports, .notes]),
-    NavGroup(id: "sky", title: "SKY & SPACE", items: [.sunmoon, .celestial, .eme, .spacewx, .muf, .propagation]),
-    NavGroup(id: "catalog", title: "CATALOG & CONFIGURATION", items: [.satellites, .newlaunch, .sites, .calibrations, .autoswitch, .settings, .help, .about])
+    NavGroup(id: "live", title: String(localized: "navGroup.live"), items: [.home, .globe, .radar, .gridfinder]),
+    NavGroup(id: "passes", title: String(localized: "navGroup.passes"), items: [.passes, .skyglance, .schedule, .groundtrack, .tenday]),
+    NavGroup(id: "analysis", title: String(localized: "navGroup.analysis"), items: [.orbit, .orbithistory, .illum, .zones, .ao7, .mutual, .transits, .astronomy, .skymap, .conjunction, .grids]),
+    NavGroup(id: "operating", title: String(localized: "navGroup.operatingTools"), items: [.radio, .log, .sstv, .planning, .tools, .graphcalc, .tinybasic, .datafeeds, .amsatstatus, .nearby, .oscarsim, .oscarref, .learn, .references, .exports, .notes]),
+    NavGroup(id: "sky", title: String(localized: "navGroup.skySpace"), items: [.sunmoon, .celestial, .eme, .spacewx, .muf, .propagation]),
+    NavGroup(id: "catalog", title: String(localized: "navGroup.catalogConfiguration"), items: [.satellites, .newlaunch, .sites, .calibrations, .autoswitch, .settings, .help, .about])
 ]
 
 /// Reports whether any receive/transmit session that shouldn't be interrupted by
@@ -432,7 +432,7 @@ struct RootView: View {
             get: { store.lastError != nil },
             set: { if !$0 { store.clearError() } }
         )) {
-            Button("OK", role: .cancel) { store.clearError() }
+            Button("Confirm alert", role: .cancel) { store.clearError() }
         } message: {
             Text(store.lastError ?? "")
         }
@@ -498,11 +498,11 @@ struct RootView: View {
 
     /// Explains the toolbar refresh button in the menu.
     private var refreshHelp: String {
-        let base = "The ↻ button (top of this menu) downloads the latest orbital element sets (GP/TLE) for the whole catalog from your configured source."
+        let base = String(localized: "The ↻ button (top of this menu) downloads the latest orbital element sets (GP/TLE) for the whole catalog from your configured source.")
         if let updated = store.lastGPRefresh {
-            return base + " Last updated \(updated.formatted(date: .abbreviated, time: .shortened))."
+            return base + " " + String(localized: "Last updated \(updated.formatted(date: .abbreviated, time: .shortened)).")
         }
-        return base + " Not updated yet this session."
+        return base + " " + String(localized: "Not updated yet this session.")
     }
 
     /// Visual/full-bleed screens that should use the entire detail width rather

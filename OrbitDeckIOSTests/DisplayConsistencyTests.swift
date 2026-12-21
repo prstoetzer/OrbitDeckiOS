@@ -171,3 +171,76 @@ struct GlobeLabelPlacementTests {
         #expect(right.x + label.width / 2 <= canvas.width)
     }
 }
+
+// Read the packaged resources so these checks also run on English-language simulators.
+struct RadioLocalizationTests {
+    private func translation(_ key: String, language: String = "zh-Hans") throws -> String {
+        let path = try #require(Bundle.main.path(forResource: language, ofType: "lproj"))
+        let bundle = try #require(Bundle(path: path))
+        return bundle.localizedString(forKey: key, value: nil, table: nil)
+    }
+
+    @Test func radioActionsDescribeWhatTheControlsDo() throws {
+        #expect(try translation("Hold TX") == "固定发射频率")
+        #expect(try translation("Hold RX") == "固定接收频率")
+        #expect(try translation("Clear spot") == "选用空闲频点")
+        #expect(try translation("My frame was digipeated") == "本台数据帧已由卫星转发")
+        #expect(try translation("Log QSO") == "记录通联")
+        #expect(try translation("Log QSO", language: "en") == "Log QSO")
+    }
+
+    @Test func liveScreensUseRadioAndNavigationTerms() throws {
+        #expect(try translation("Course") == "移动方向")
+        #expect(try translation("Heading") == "设备朝向")
+        let bearings = ["NNE": "北北东", "ENE": "东北东", "ESE": "东南东", "SSE": "南南东",
+                        "SSW": "南南西", "WSW": "西南西", "WNW": "西北西", "NNW": "北北西"]
+        for (point, name) in bearings {
+            #expect(try translation("compass.\(point)") == name)
+            #expect(try translation("spokenCompass.\(point)") == name)
+        }
+        #expect(try translation("China") == "中国")
+        #expect(try translation("Footprint diameter") == "覆盖直径")
+        #expect(try translation("Star satellite") == "收藏卫星")
+        #expect(String(format: try translation("%lld above horizon"), Int64(4)) == "地平线上方有 4 颗卫星")
+    }
+
+    @Test func passScreensUseConsistentTermsAndParameterOrder() throws {
+        #expect(try translation("TCA") == "最近时刻")
+        #expect(try translation("Orbits ahead") == "预报圈数")
+        #expect(try translation("MAX EL") == translation("Maximum elevation"))
+        #expect(try translation("Quietest stretch").contains("无过境"))
+        let summary = try translation("%lld passes over %lld days")
+        #expect(String(format: summary, Int64(42), Int64(10)) == "10 天内共 42 次过境")
+        let alert = try translation("AOS in %lld min at %@. Maximum elevation: %@.")
+        let message = String(format: alert, Int64(5), "PM01", "72°")
+        #expect(message.contains("PM01"))
+        #expect(message.contains("距入境 5 分钟"))
+        #expect(message.contains("最高仰角 72°"))
+    }
+
+    @Test func transponderLabelsKeepTheRigTypeStable() {
+        var tp = TransponderRecord(id: "test", description: "", downlinkLow: 145_900_000,
+                                   downlinkHigh: 145_930_000, uplinkLow: 435_000_000, uplinkHigh: 435_030_000,
+                                   mode: "SSB", invert: true, type: "Transponder", baud: 0, service: "")
+        #expect(tp.kind == "Linear (inverting)")
+        #expect(tp.localizedKind == String(localized: "Linear (inverting)"))
+        tp.uplinkLow = 0
+        tp.mode = "BPSK"
+        #expect(tp.kind == "Data (BPSK)")
+        #expect(tp.localizedKind == String(localized: "Data (\(tp.mode))"))
+    }
+
+    @Test func publicReportAttributesTheRightStation() throws {
+        #expect(AmsatStatusService.reportStatuses == ["Heard", "Telemetry Only", "Not Heard", "Crew Active"])
+        let prompts = [
+            "This publicly posts %@ for %@ as %@ / %@ on amsat.org.",
+            "This will publicly post %@ for %@ as %@ / %@ on amsat.org. The report is attributed and visible to other operators."
+        ]
+        for key in prompts {
+            let text = String(format: try translation(key), try translation("Heard"), "RS-44", "BA1ABC", "OM89")
+            #expect(text.contains("RS-44 的状态“已收到信号”"))
+            #expect(text.contains("本台呼号 BA1ABC"))
+            #expect(text.contains("网格定位码 OM89"))
+        }
+    }
+}

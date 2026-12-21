@@ -145,6 +145,7 @@ struct DebugLogScreen: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button { text = ODLog.shared.currentText() } label: { Image(systemName: "arrow.clockwise") }
+                    .accessibilityLabel("Refresh diagnostic log")
             }
         }
         .onAppear { text = ODLog.shared.currentText() }

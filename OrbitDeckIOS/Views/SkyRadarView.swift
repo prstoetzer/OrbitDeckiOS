@@ -161,7 +161,7 @@ struct SkyRadarView: View {
             for (label, azimuth) in [("N", 0.0), ("E", 90.0), ("S", 180.0), ("W", 270.0)] {
                 let a = azimuth * .pi / 180
                 let p = CGPoint(x: center.x + (outer + 15) * sin(a), y: center.y - (outer + 15) * cos(a))
-                let resolved = context.resolve(Text(label).font(.caption.bold()).foregroundStyle(ODTheme.muted))
+                let resolved = context.resolve(Text(ODFormat.compassLabel(label)).font(.caption.bold()).foregroundStyle(ODTheme.muted))
                 let size = resolved.measure(in: CGSize(width: 40, height: 40))
                 placedLabels.append(CGRect(x: p.x - size.width / 2, y: p.y - size.height / 2,
                                            width: size.width, height: size.height))

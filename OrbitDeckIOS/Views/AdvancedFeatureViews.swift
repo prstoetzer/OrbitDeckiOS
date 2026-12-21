@@ -87,7 +87,7 @@ struct OscarLocatorView: View {
             if useLabSatellite {
                 HStack {
                     Image(systemName: "testtube.2")
-                    Text("LAB-SAT").font(.headline)
+                    Text(String(localized: "LAB-SAT")).font(.headline)
                     Spacer()
                     Text(ODFormat.units(String(format: "%.0f km · i %.1f° · e %.3f", labAltitudeKm, labInclination, labEccentricity)))
                         .font(.caption.monospacedDigit()).foregroundStyle(ODTheme.muted)
@@ -119,7 +119,7 @@ struct OscarLocatorView: View {
                     if let error {
                         Text(error).font(.caption).foregroundStyle(ODTheme.warning)
                     }
-                    Text("Edit a lab orbit to see how each element changes the track. Freeze a copy to compare it with your edits as a ghost track, or try a guided orbit-design challenge. Lab orbits and their frozen copies are propagated exactly like catalog satellites.")
+                    Text(String(localized: "Edit a lab orbit to see how each element changes the track. Freeze a copy to compare it with your edits as a ghost track, or try a guided orbit-design challenge. Lab orbits and their frozen copies are propagated exactly like catalog satellites."))
                         .font(.caption)
                         .foregroundStyle(ODTheme.muted)
                 }
@@ -160,7 +160,7 @@ struct OscarLocatorView: View {
                 MetricRow(label: "Time", value: ODFormat.utc.string(from: date))
                 MetricRow(label: "Sub-point", value: String(format: "%.2f°, %.2f°", look.subLatitude, look.subLongitude))
                 MetricRow(label: "Altitude", value: ODFormat.distance(look.altitudeKm))
-                MetricRow(label: "From QTH", value: String(format: "az %.0f° / el %+.1f°", look.azimuth, look.elevation), valueColor: look.elevation >= 0 ? ODTheme.good : ODTheme.muted)
+                MetricRow(label: "From QTH", value: String(format: String(localized: "az %.0f° / el %+.1f°"), look.azimuth, look.elevation), valueColor: look.elevation >= 0 ? ODTheme.good : ODTheme.muted)
                 MetricRow(label: "Footprint radius", value: ODFormat.distance(look.footprintRadiusKm))
                 if drive != .live {
                     MetricRow(label: "EQX", value: String(format: "%@  %.1f°%@", ODFormat.utcShort.string(from: nodeDate), abs(nodeLongitude), nodeLongitude >= 0 ? "E" : "W"))
@@ -171,119 +171,119 @@ struct OscarLocatorView: View {
 
     private var controls: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Picker("Drive", selection: $drive) {
-                ForEach(OscarDrive.allCases) { Text($0.rawValue).tag($0) }
+            Picker(String(localized: "Drive"), selection: $drive) {
+                ForEach(OscarDrive.allCases) { Text(LocalizedStringKey($0.rawValue)).tag($0) }
             }
             .pickerStyle(.segmented)
             // Labeled rows so the menus sit on the trailing edge, in line with the
             // toggles, instead of floating indented under the row labels.
             HStack {
-                Text("Projection")
+                Text(String(localized: "Projection"))
                 Spacer(minLength: 12)
-                Picker("Projection", selection: $projection) {
-                    ForEach(OscarProjection.allCases) { Text($0.rawValue).tag($0) }
+                Picker(String(localized: "Projection"), selection: $projection) {
+                    ForEach(OscarProjection.allCases) { Text(LocalizedStringKey($0.rawValue)).tag($0) }
                 }
                 .pickerStyle(.menu)
                 .labelsHidden()
             }
-            Toggle("QTH range circle", isOn: $showRange)
-            Toggle("Satellite footprint", isOn: $showFootprint)
+            Toggle(String(localized: "QTH range circle"), isOn: $showRange)
+            Toggle(String(localized: "Satellite footprint"), isOn: $showFootprint)
             Divider()
-            Toggle("Use lab satellite", isOn: $useLabSatellite)
+            Toggle(String(localized: "Use lab satellite"), isOn: $useLabSatellite)
             if useLabSatellite {
-                DisclosureGroup("Lab orbital elements") {
+                DisclosureGroup(String(localized: "Lab orbital elements")) {
                     Menu {
-                        Button("ISS-like LEO") { applyLabPreset("iss") }
-                        Button("Sun-synchronous") { applyLabPreset("sso") }
-                        Button("Polar") { applyLabPreset("polar") }
-                        Button("Molniya") { applyLabPreset("molniya") }
-                        Button("GPS-like MEO") { applyLabPreset("gps") }
-                        Button("Geostationary") { applyLabPreset("geo") }
-                    } label: { Label("Preset orbit", systemImage: "slider.horizontal.3") }
-                    labSlider("Mean altitude", value: $labAltitudeKm, range: 200...40000, unit: "km")
-                    labSlider("Eccentricity", value: $labEccentricity, range: 0...0.70, unit: "")
-                    labSlider("Inclination", value: $labInclination, range: 0...180, unit: "°")
-                    labSlider("RAAN", value: $labRAAN, range: 0...360, unit: "°")
-                    labSlider("Arg. perigee", value: $labArgumentOfPerigee, range: 0...360, unit: "°")
-                    labSlider("Mean anomaly", value: $labMeanAnomaly, range: 0...360, unit: "°")
+                        Button(String(localized: "ISS-like LEO")) { applyLabPreset("iss") }
+                        Button(String(localized: "Sun-synchronous")) { applyLabPreset("sso") }
+                        Button(String(localized: "Polar")) { applyLabPreset("polar") }
+                        Button(String(localized: "Molniya")) { applyLabPreset("molniya") }
+                        Button(String(localized: "GPS-like MEO")) { applyLabPreset("gps") }
+                        Button(String(localized: "Geostationary")) { applyLabPreset("geo") }
+                    } label: { Label(String(localized: "Preset orbit"), systemImage: "slider.horizontal.3") }
+                    labSlider(String(localized: "Mean altitude"), value: $labAltitudeKm, range: 200...40000, unit: "km")
+                    labSlider(String(localized: "Eccentricity"), value: $labEccentricity, range: 0...0.70, unit: "")
+                    labSlider(String(localized: "Inclination"), value: $labInclination, range: 0...180, unit: "°")
+                    labSlider(String(localized: "RAAN"), value: $labRAAN, range: 0...360, unit: "°")
+                    labSlider(String(localized: "Argument of perigee"), value: $labArgumentOfPerigee, range: 0...360, unit: "°")
+                    labSlider(String(localized: "Mean anomaly"), value: $labMeanAnomaly, range: 0...360, unit: "°")
                     if let sat = activeSatellite {
-                        Text(ODFormat.units(String(format: "Period %.1f min · perigee %.0f km · apogee %.0f km", sat.periodMinutes, sat.perigeeKm, sat.apogeeKm)))
+                        Text(ODFormat.units(String(format: String(localized: "Period %.1f min · perigee %.0f km · apogee %.0f km"), sat.periodMinutes, sat.perigeeKm, sat.apogeeKm)))
                             .font(.caption.monospacedDigit()).foregroundStyle(ODTheme.muted)
                         Text(labOrbitType).font(.caption).foregroundStyle(ODTheme.good)
                     }
-                    Button("Save lab satellite to catalog") { saveLabSatellite() }
+                    Button(String(localized: "Save lab satellite to catalog")) { saveLabSatellite() }
                     Divider()
                     if compareSnapshot == nil {
-                        Button { freezeComparison() } label: { Label("Freeze current orbit as comparison B", systemImage: "square.on.square") }
+                        Button { freezeComparison() } label: { Label(String(localized: "Freeze current orbit as comparison B"), systemImage: "square.on.square") }
                     } else {
                         HStack {
-                            Label("Comparison B frozen", systemImage: "checkmark.circle").foregroundStyle(ODTheme.good)
+                            Label(String(localized: "Comparison B frozen"), systemImage: "checkmark.circle").foregroundStyle(ODTheme.good)
                             Spacer()
-                            Button("Clear") { compareSnapshot = nil; compareTrack = []; compareLook = nil }
+                            Button(String(localized: "Clear")) { compareSnapshot = nil; compareTrack = []; compareLook = nil }
                         }
                     }
                     Menu {
                         ForEach(OscarChallenge.allCases) { item in
                             Button(item.rawValue) { challenge = item }
                         }
-                        if challenge != nil { Divider(); Button("End challenge") { challenge = nil } }
-                    } label: { Label("Guided challenge", systemImage: "graduationcap") }
+                        if challenge != nil { Divider(); Button(String(localized: "End challenge")) { challenge = nil } }
+                    } label: { Label(String(localized: "Guided challenge"), systemImage: "graduationcap") }
                     if let challenge {
-                        Text(challenge.rawValue).font(.caption.bold())
-                        Text(ODFormat.units(challenge.hint)).font(.caption).foregroundStyle(ODTheme.muted)
-                        Label(challengeComplete(challenge) ? "Challenge complete" : "Adjust the elements to meet the goal", systemImage: challengeComplete(challenge) ? "checkmark.seal.fill" : "circle.dashed")
+                        Text(LocalizedStringKey(challenge.rawValue)).font(.caption.bold())
+                        Text(ODFormat.units(String(localized: String.LocalizationValue(challenge.hint)))).font(.caption).foregroundStyle(ODTheme.muted)
+                        Label(challengeComplete(challenge) ? String(localized: "Challenge complete") : String(localized: "Adjust the elements to meet the goal"), systemImage: challengeComplete(challenge) ? "checkmark.seal.fill" : "circle.dashed")
                             .font(.caption).foregroundStyle(challengeComplete(challenge) ? ODTheme.good : ODTheme.warning)
                     }
-                    DisclosureGroup("Orbital element glossary") {
-                        Text("Mean altitude sets semi-major axis and therefore orbital period.")
-                        Text("Eccentricity controls how elongated the orbit is; zero is circular.")
-                        Text("Inclination sets the maximum latitude of the ground track; values above 90° are retrograde.")
-                        Text("RAAN rotates the orbit plane around Earth's axis.")
-                        Text("Argument of perigee rotates the ellipse inside its plane.")
-                        Text("Mean anomaly moves the spacecraft along the same orbit at the epoch.")
+                    DisclosureGroup(String(localized: "Orbital element glossary")) {
+                        Text(String(localized: "Mean altitude sets semi-major axis and therefore orbital period."))
+                        Text(String(localized: "Eccentricity controls how elongated the orbit is; zero is circular."))
+                        Text(String(localized: "Inclination sets the maximum latitude of the ground track; values above 90° are retrograde."))
+                        Text(String(localized: "RAAN rotates the orbit plane around Earth's axis."))
+                        Text(String(localized: "Argument of perigee rotates the ellipse inside its plane."))
+                        Text(String(localized: "Mean anomaly moves the spacecraft along the same orbit at the epoch."))
                     }.font(.caption).foregroundStyle(ODTheme.muted)
                 }
             }
             if drive != .live {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(String(format: "EQX longitude: %.1f°%@", abs(nodeLongitude), nodeLongitude >= 0 ? "E" : "W"))
+                    Text(String(format: String(localized: "EQX longitude: %.1f°%@"), abs(nodeLongitude), nodeLongitude >= 0 ? "E" : "W"))
                         .font(.caption.monospacedDigit())
                     Slider(value: $nodeLongitude.snapping(to: 0, within: 4), in: -180...180, step: 1)
-                    Text("Minutes after equator crossing: \(Int(minutesAfterNode.rounded()))")
+                    Text(String(format: String(localized: "Minutes after equator crossing: %lld"), Int(minutesAfterNode.rounded())))
                         .font(.caption.monospacedDigit())
                     Slider(value: $minutesAfterNode, in: 0...max(1, activeSatellite?.periodMinutes ?? 95), step: 1)
                 }
                 HStack {
-                    Button("Previous EQX") { Task { await shiftNode(-1) } }
-                    Button("Next EQX") { Task { await shiftNode(1) } }
+                    Button(String(localized: "Previous EQX")) { Task { await shiftNode(-1) } }
+                    Button(String(localized: "Next EQX")) { Task { await shiftNode(1) } }
                 }
             }
             Button {
                 drive = .nextPass
             } label: {
-                Label("Seed from next visible pass", systemImage: "forward.end")
+                Label(String(localized: "Seed from next visible pass"), systemImage: "forward.end")
             }
             Button {
                 drive = .live
             } label: {
-                Label("Go live", systemImage: "dot.radiowaves.left.and.right")
+                Label(String(localized: "Go live"), systemImage: "dot.radiowaves.left.and.right")
             }
             AdaptiveMenuRow("Printable") {
                 Picker("Printable", selection: $pdfKind) {
-                    ForEach(OscarPDFKind.allCases) { Text($0.rawValue).tag($0) }
+                    ForEach(OscarPDFKind.allCases) { Text(LocalizedStringKey($0.rawValue)).tag($0) }
                 }
                 .pickerStyle(.menu)
                 .labelsHidden()
             }
             if pdfKind != .baseMap {
-                Toggle("Clean transparencies (no overlay text)", isOn: $pdfCleanTransparencies)
+                Toggle(String(localized: "Clean transparencies (no overlay text)"), isOn: $pdfCleanTransparencies)
                     .font(.caption)
             }
             Button { prepareLocatorPDF() } label: {
-                Label("Prepare \(pdfKind.rawValue)", systemImage: "doc.richtext")
+                Label(String(format: String(localized: "Prepare %@"), String(localized: String.LocalizationValue(pdfKind.rawValue))), systemImage: "doc.richtext")
             }
             if let locatorPDFURL {
-                ShareLink(item: locatorPDFURL) { Label("Share OSCARLOCATOR PDF", systemImage: "square.and.arrow.up") }
+                ShareLink(item: locatorPDFURL) { Label(String(localized: "Share OSCARLOCATOR PDF"), systemImage: "square.and.arrow.up") }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -300,17 +300,23 @@ struct OscarLocatorView: View {
 
             for ring in stride(from: 30.0, through: 90.0, by: 30.0) {
                 let r = radius * ring / 90.0
-                context.stroke(Path(ellipseIn: CGRect(x: center.x-r, y: center.y-r, width: 2*r, height: 2*r)), with: .color(ODTheme.grid), lineWidth: ring == 90 ? 1.6 : 0.8)
+                let ringRect = CGRect(x: center.x - r, y: center.y - r, width: 2 * r, height: 2 * r)
+                let ringPath = Path(ellipseIn: ringRect)
+                let ringColor = Color(ODTheme.grid)
+                let ringWidth: CGFloat = ring == 90 ? 1.6 : 0.8
+                context.stroke(ringPath, with: .color(ringColor), lineWidth: ringWidth)
             }
             var radials = Path()
             for a in stride(from: 0.0, to: 360.0, by: 30.0) {
                 let theta = a * .pi / 180
+                let sinTheta = Foundation.sin(theta)
+                let cosTheta = Foundation.cos(theta)
                 let edge: CGPoint
                 if mode == .qth {
-                    edge = CGPoint(x: center.x + radius * sin(theta), y: center.y - radius * cos(theta))
+                    edge = CGPoint(x: center.x + radius * sinTheta, y: center.y - radius * cosTheta)
                 } else {
                     let sign = mode == .south ? -1.0 : 1.0
-                    edge = CGPoint(x: center.x + sign * radius * sin(theta), y: center.y + radius * cos(theta))
+                    edge = CGPoint(x: center.x + sign * radius * sinTheta, y: center.y + radius * cosTheta)
                 }
                 radials.move(to: center); radials.addLine(to: edge)
             }
@@ -319,15 +325,25 @@ struct OscarLocatorView: View {
             if mode == .qth {
                 for (label, angle) in [("N", 0.0), ("E", 90.0), ("S", 180.0), ("W", 270.0)] {
                     let t = angle * .pi / 180
-                    let p = CGPoint(x: center.x + (radius+14)*sin(t), y: center.y - (radius+14)*cos(t))
+                    let sinT = Foundation.sin(t)
+                    let cosT = Foundation.cos(t)
+                    let labelRadius = radius + 14
+                    let p = CGPoint(x: center.x + labelRadius * sinT, y: center.y - labelRadius * cosT)
                     context.draw(Text(label).font(.caption.bold()).foregroundStyle(ODTheme.muted), at: p)
                 }
             } else {
                 for lon in stride(from: -150, through: 180, by: 30) {
                     let t = Double(lon) * .pi / 180
                     let sign = mode == .south ? -1.0 : 1.0
-                    let p = CGPoint(x: center.x + sign*(radius+14)*sin(t), y: center.y + (radius+14)*cos(t))
-                    context.draw(Text("\(abs(lon))°\(lon < 0 ? "W" : lon > 0 ? "E" : "")").font(.system(size: 7, design: .monospaced)).foregroundStyle(ODTheme.muted), at: p)
+                    let sinT = Foundation.sin(t)
+                    let cosT = Foundation.cos(t)
+                    let labelRadius = radius + 14
+                    let p = CGPoint(x: center.x + sign * labelRadius * sinT, y: center.y + labelRadius * cosT)
+                    let direction = lon < 0 ? "W" : lon > 0 ? "E" : ""
+                    let label = Text("\(abs(lon))°\(direction)")
+                        .font(.system(size: 7, design: .monospaced))
+                        .foregroundStyle(ODTheme.muted)
+                    context.draw(label, at: p)
                 }
             }
 
@@ -335,7 +351,10 @@ struct OscarLocatorView: View {
             // OSCARLOCATOR's underlying world map).
             let landColor = ODTheme.mapLand
             for polyline in WorldMapData.coastlines {
-                drawGeoPath(polyline.map { OscarGeoPoint(latitude: $0.1, longitude: $0.0) },
+                let points = polyline.map { coordinate in
+                    OscarGeoPoint(latitude: coordinate.1, longitude: coordinate.0)
+                }
+                drawGeoPath(points,
                             mode: mode, center: center, radius: radius, context: &context,
                             color: landColor, width: 0.8)
             }
@@ -417,21 +436,21 @@ struct OscarLocatorView: View {
 
     @ViewBuilder private func labSlider(_ label: String, value: Binding<Double>, range: ClosedRange<Double>, unit: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(ODFormat.units("\(label): \(String(format: unit.isEmpty ? "%.3f" : "%.1f", value.wrappedValue)) \(unit)"))
+            Text(ODFormat.units("\(String(localized: String.LocalizationValue(label))): \(String(format: unit.isEmpty ? "%.3f" : "%.1f", value.wrappedValue)) \(unit)"))
                 .font(.caption.monospacedDigit())
             Slider(value: value, in: range)
         }
     }
 
     private var labOrbitType: String {
-        if labAltitudeKm >= 34_000 && labEccentricity < 0.05 { return labInclination < 1 ? "Geostationary" : "Geosynchronous" }
-        if labEccentricity >= 0.5 && (60...65).contains(labInclination) && labAltitudeKm > 20_000 { return "Molniya-like high ellipse" }
-        if labEccentricity >= 0.4 { return "Highly elliptical orbit" }
-        if labAltitudeKm >= 8_000 { return "Medium Earth orbit" }
-        if (96...102).contains(labInclination) { return "Sun-synchronous-like LEO" }
-        if labInclination > 102 { return "Retrograde LEO" }
-        if labInclination < 20 { return "Low-inclination LEO" }
-        return "Low Earth orbit"
+        if labAltitudeKm >= 34_000 && labEccentricity < 0.05 { return labInclination < 1 ? String(localized: "Geostationary") : String(localized: "Geosynchronous") }
+        if labEccentricity >= 0.5 && (60...65).contains(labInclination) && labAltitudeKm > 20_000 { return String(localized: "Molniya-like high ellipse") }
+        if labEccentricity >= 0.4 { return String(localized: "Highly elliptical orbit") }
+        if labAltitudeKm >= 8_000 { return String(localized: "Medium Earth orbit") }
+        if (96...102).contains(labInclination) { return String(localized: "Sun-synchronous-like LEO") }
+        if labInclination > 102 { return String(localized: "Retrograde LEO") }
+        if labInclination < 20 { return String(localized: "Low-inclination LEO") }
+        return String(localized: "Low Earth orbit")
     }
 
     @MainActor private func applyLabPreset(_ preset: String) {
@@ -477,7 +496,7 @@ struct OscarLocatorView: View {
             argumentOfPerigeeDeg: labArgumentOfPerigee, meanAnomalyDeg: labMeanAnomaly,
             meanMotionRevPerDay: labMeanMotion(altitudeKm: labAltitudeKm), bstar: 0)
         store.saveManualSatellite(definition)
-        error = "Saved LAB-SAT as manual satellite NORAD \(norad)."
+        error = String(localized: "Saved LAB-SAT as manual satellite NORAD \(norad).")
     }
 
     @MainActor private func freezeComparison() {
@@ -641,7 +660,7 @@ struct OscarLocatorView: View {
         guard let sat = activeSatellite else { return }
         do {
             let passes = try OrbitPredictor.predictPasses(sat, observer: store.preferences.observer, minElevation: store.preferences.minElevation, maxCount: 1, horizonDays: 3)
-            guard let pass = passes.first else { error = "No visible pass found in the next three days."; return }
+            guard let pass = passes.first else { error = String(localized: "No visible pass found in the next three days."); return }
             let asc = store.preferences.observer.latitude >= 0
             let span = max(9000, sat.periodMinutes * 60 * 1.6)
             let crossings = try OrbitPredictor.equatorCrossings(sat, from: pass.aos.addingTimeInterval(-span), to: pass.aos.addingTimeInterval(600), ascending: asc)
@@ -820,34 +839,34 @@ struct ExportsView: View {
             SelectedSatelliteHeader()
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    SectionCard("Pass schedule") {
-                        Picker("Window", selection: $days) {
-                            Text("1 day").tag(1); Text("3 days").tag(3); Text("7 days").tag(7)
+                    SectionCard(String(localized: "Pass schedule")) {
+                        Picker(String(localized: "Window"), selection: $days) {
+                            Text(String(localized: "1 day")).tag(1); Text(String(localized: "3 days")).tag(3); Text(String(localized: "7 days")).tag(7)
                         }.pickerStyle(.segmented)
-                        Toggle("All favorite satellites", isOn: $scheduleAllFavorites)
+                        Toggle(String(localized: "All favorite satellites"), isOn: $scheduleAllFavorites)
                         HStack {
-                            Button("CSV") { prepare(.csv) }
-                            Button("Excel") { prepare(.xlsx) }
-                            Button("iCalendar") { prepare(.ics) }
-                            Button("JSON") { prepare(.json) }
-                            Button("PDF Report") { prepare(.pdf) }
+                            Button(String(localized: "CSV")) { prepare(.csv) }
+                            Button(String(localized: "Excel")) { prepare(.xlsx) }
+                            Button(String(localized: "iCalendar")) { prepare(.ics) }
+                            Button(String(localized: "JSON")) { prepare(.json) }
+                            Button(String(localized: "PDF Report")) { prepare(.pdf) }
                             if loading { ProgressView() }
                         }
                         Button { Task { await addToCalendar() } } label: {
-                            Label("Add to Calendar", systemImage: "calendar.badge.plus")
+                            Label(String(localized: "Add to Calendar"), systemImage: "calendar.badge.plus")
                         }
                         if scheduleAllFavorites {
-                            Text("CSV, iCalendar and Add to Calendar cover all favorites; Excel/JSON/PDF export the selected satellite.")
+                            Text(String(localized: "CSV, iCalendar and Add to Calendar cover all favorites; Excel/JSON/PDF export the selected satellite."))
                                 .font(.caption2).foregroundStyle(ODTheme.muted)
                         }
                         Text(status).font(.caption).foregroundStyle(ODTheme.muted)
                     }
 
-                    SectionCard("Compare favorites") {
-                        Text("Compare favorite satellites over the same planning window and export the rollup as CSV.")
+                    SectionCard(String(localized: "Compare favorites")) {
+                        Text(String(localized: "Compare favorite satellites over the same planning window and export the rollup as CSV."))
                             .font(.caption).foregroundStyle(ODTheme.muted)
                         Button { Task { await prepareComparison() } } label: {
-                            Label("Compute favorite comparison", systemImage: "tablecells")
+                            Label(String(localized: "Compute favorite comparison"), systemImage: "tablecells")
                         }
                         if !comparison.isEmpty {
                             ForEach(comparison.prefix(16)) { entry in
@@ -864,46 +883,46 @@ struct ExportsView: View {
                         }
                     }
 
-                    SectionCard("Pass card") {
-                        Text("Create a shareable summary card with the sky track, a Doppler curve for the satellite's downlink and key pass facts.")
+                    SectionCard(String(localized: "Pass card")) {
+                        Text(String(localized: "Create a shareable summary card with the sky track, a Doppler curve for the satellite's downlink and key pass facts."))
                             .font(.caption).foregroundStyle(ODTheme.muted)
                         if !passes.isEmpty {
-                            Picker("Pass", selection: $cardPassIndex) {
+                            Picker(String(localized: "Pass"), selection: $cardPassIndex) {
                                 ForEach(Array(passes.prefix(12).enumerated()), id: \.offset) { index, pass in
                                     Text("\(ODFormat.utcShort.string(from: pass.aos)) · \(ODFormat.angle(pass.maxElevation, decimals: 0))").tag(index)
                                 }
                             }
                             Button { preparePassCard() } label: {
-                                Label("Prepare PNG pass card", systemImage: "photo")
+                                Label(String(localized: "Prepare PNG pass card"), systemImage: "photo")
                             }
                         } else {
-                            Text("No upcoming pass is available.").foregroundStyle(ODTheme.muted)
+                            Text(String(localized: "No upcoming pass is available.")).foregroundStyle(ODTheme.muted)
                         }
                     }
 
-                    SectionCard("Printable reports") {
-                        Text("Printable operational reports using the same propagated results as the live screens. The complete satellite report includes analysis, passes, EQX, sky tracks, a 60-day illumination raster and 30-day progression; the two graphic reports are also available separately.")
+                    SectionCard(String(localized: "Printable reports")) {
+                        Text(String(localized: "Printable operational reports using the same propagated results as the live screens. The complete satellite report includes analysis, passes, EQX, sky tracks, a 60-day illumination raster and 30-day progression; the two graphic reports are also available separately."))
                             .font(.caption).foregroundStyle(ODTheme.muted)
                         ViewThatFits {
                             HStack {
-                                Button("Satellite report PDF") { Task { await prepareSatelliteReport() } }
-                                Button("Favorites schedule PDF") { prepareFavoritesReport() }
-                                Button("Sites comparison PDF") { prepareSitesReport() }
+                                Button(String(localized: "Satellite report PDF")) { Task { await prepareSatelliteReport() } }
+                                Button(String(localized: "Favorites schedule PDF")) { prepareFavoritesReport() }
+                                Button(String(localized: "Sites comparison PDF")) { prepareSitesReport() }
                             }
                             VStack(alignment: .leading) {
-                                Button("Satellite report PDF") { Task { await prepareSatelliteReport() } }
-                                Button("Favorites chronological schedule PDF") { prepareFavoritesReport() }
-                                Button("Selected satellite by site PDF") { prepareSitesReport() }
+                                Button(String(localized: "Satellite report PDF")) { Task { await prepareSatelliteReport() } }
+                                Button(String(localized: "Favorites chronological schedule PDF")) { prepareFavoritesReport() }
+                                Button(String(localized: "Selected satellite by site PDF")) { prepareSitesReport() }
                             }
                         }
                         ViewThatFits {
                             HStack {
-                                Button("Illumination PDF") { Task { await prepareIlluminationReport() } }
-                                Button("30-day progression PDF") { Task { await prepareProgressionReport() } }
+                                Button(String(localized: "Illumination PDF")) { Task { await prepareIlluminationReport() } }
+                                Button(String(localized: "30-day progression PDF")) { Task { await prepareProgressionReport() } }
                             }
                             VStack(alignment: .leading) {
-                                Button("60-day illumination PDF") { Task { await prepareIlluminationReport() } }
-                                Button("30-day pass progression PDF") { Task { await prepareProgressionReport() } }
+                                Button(String(localized: "60-day illumination PDF")) { Task { await prepareIlluminationReport() } }
+                                Button(String(localized: "30-day pass progression PDF")) { Task { await prepareProgressionReport() } }
                             }
                         }
                         if loading { ProgressView() }
@@ -911,40 +930,40 @@ struct ExportsView: View {
 
                     StationReportsCard()
 
-                    SectionCard("Listings & reference orbits") {
-                        Text("Compact pass, equator-crossing and stepped ephemeris exports. Position listings include az/el/range, range-rate, sub-point, altitude and Sun/shadow state.")
+                    SectionCard(String(localized: "Listings & reference orbits")) {
+                        Text(String(localized: "Compact pass, equator-crossing and stepped ephemeris exports. Position listings include az/el/range, range-rate, sub-point, altitude and Sun/shadow state."))
                             .font(.caption).foregroundStyle(ODTheme.muted)
                         ViewThatFits {
                             HStack {
-                                Button("AOS/LOS CSV") { prepareCompactListing() }
-                                Button("EQX CSV") { Task { await prepareEquatorCrossings() } }
-                                Button("6 h position CSV") { prepareSteppedListing() }
+                                Button(String(localized: "AOS/LOS CSV")) { prepareCompactListing() }
+                                Button(String(localized: "EQX CSV")) { Task { await prepareEquatorCrossings() } }
+                                Button(String(localized: "6 h position CSV")) { prepareSteppedListing() }
                             }
                             VStack(alignment:.leading) {
-                                Button("AOS/LOS CSV") { prepareCompactListing() }
-                                Button("Equator-crossing CSV") { Task { await prepareEquatorCrossings() } }
-                                Button("6 h position listing CSV") { prepareSteppedListing() }
+                                Button(String(localized: "AOS/LOS CSV")) { prepareCompactListing() }
+                                Button(String(localized: "Equator-crossing CSV")) { Task { await prepareEquatorCrossings() } }
+                                Button(String(localized: "6 h position listing CSV")) { prepareSteppedListing() }
                             }
                         }
                         if let second = store.preferences.savedSites?.first {
                             Button("3 h two-site listing: \(store.preferences.observer.name) + \(second.name)") { prepareTwoSiteListing(second) }
                         }
                         Divider()
-                        Text("Physical OSCARLOCATOR reference orbits").font(.headline)
-                        Text("For each UTC day, export the first ascending equator crossing for a northern station or descending crossing for a southern station. The UTC time and sub-longitude are the settings used by a physical OSCARLOCATOR reference overlay.")
+                        Text(String(localized: "Physical OSCARLOCATOR reference orbits")).font(.headline)
+                        Text(String(localized: "For each UTC day, export the first ascending equator crossing for a northern station or descending crossing for a southern station. The UTC time and sub-longitude are the settings used by a physical OSCARLOCATOR reference overlay."))
                             .font(.caption).foregroundStyle(ODTheme.muted)
-                        Picker("Span", selection: $referenceDays) {
-                            Text("30 days").tag(30)
-                            Text("60 days").tag(60)
+                        Picker(String(localized: "Span"), selection: $referenceDays) {
+                            Text(String(localized: "30 days")).tag(30)
+                            Text(String(localized: "60 days")).tag(60)
                         }.pickerStyle(.segmented)
-                        Toggle("All favorite satellites", isOn: $referenceFavorites)
+                        Toggle(String(localized: "All favorite satellites"), isOn: $referenceFavorites)
                         Button { prepareReferenceOrbits() } label: {
                             Label("Prepare reference-orbits PDF", systemImage: "doc.richtext")
                         }
                     }
 
-                    SectionCard("Local pass alarms") {
-                        Text("Notification permission is requested only when you schedule your first pass alarm.")
+                    SectionCard(String(localized: "Local pass alarms")) {
+                        Text(String(localized: "Notification permission is requested only when you schedule your first pass alarm."))
                             .font(.caption).foregroundStyle(ODTheme.muted)
                         ForEach(passes.prefix(12)) { pass in
                             HStack {
@@ -957,7 +976,7 @@ struct ExportsView: View {
                                 Button {
                                     Task { await schedule(pass) }
                                 } label: {
-                                    Label("Alarm", systemImage: "bell.badge")
+                                    Label(String(localized: "Alarm"), systemImage: "bell.badge")
                                 }
                             }
                             Divider().overlay(ODTheme.grid)
@@ -988,7 +1007,7 @@ struct ExportsView: View {
             passes = try OrbitPredictor.predictPasses(sat, observer: store.preferences.observer, minElevation: store.preferences.minElevation, maxCount: 200, horizonDays: Double(days))
             if cardPassIndex >= min(passes.count, 12) { cardPassIndex = 0 }
             comparison = []
-            status = "\(passes.count) pass\(passes.count == 1 ? "" : "es") over \(days) day\(days == 1 ? "" : "s")."
+            status = String(format: String(localized: "%lld passes over %lld days"), Int64(passes.count), Int64(days))
         } catch { status = error.localizedDescription }
     }
 
@@ -1005,7 +1024,7 @@ struct ExportsView: View {
     @MainActor private func addToCalendar() async {
         // Requesting access crashes without the usage-description key, so guard on it.
         guard Bundle.main.object(forInfoDictionaryKey: "NSCalendarsWriteOnlyAccessUsageDescription") != nil else {
-            status = "Calendar isn't enabled in this build (missing calendar usage description)."
+            status = String(localized: "Calendar isn't enabled in this build (missing calendar usage description).")
             return
         }
         let lead = store.preferences.passAlarmLeadMinutes ?? 10
@@ -1017,24 +1036,25 @@ struct ExportsView: View {
         } else {
             entries = []
         }
-        guard !entries.isEmpty else { status = "No passes to add."; return }
+        guard !entries.isEmpty else { status = String(localized: "No passes to add."); return }
         let eventStore = EKEventStore()
         do {
             let granted = try await eventStore.requestWriteOnlyAccessToEvents()
-            guard granted else { status = "Calendar access was denied."; return }
-            guard let calendar = eventStore.defaultCalendarForNewEvents else { status = "No default calendar is available."; return }
+            guard granted else { status = String(localized: "Calendar access was denied."); return }
+            guard let calendar = eventStore.defaultCalendarForNewEvents else { status = String(localized: "No default calendar is available."); return }
             for entry in entries {
                 let event = EKEvent(eventStore: eventStore)
-                event.title = "\(entry.name) pass"
+                event.title = String(localized: "\(entry.name) pass")
                 event.startDate = entry.pass.aos
                 event.endDate = entry.pass.los
                 event.calendar = calendar
-                event.notes = "Max elevation \(String(format: "%.0f", entry.pass.maxElevation))°. Station: \(store.preferences.observer.name)."
+                let elevation = ODFormat.angle(entry.pass.maxElevation, decimals: 0)
+                event.notes = String(localized: "Maximum elevation: \(elevation). Observer site: \(store.preferences.observer.name).")
                 if lead > 0 { event.addAlarm(EKAlarm(relativeOffset: -Double(lead * 60))) }
                 try eventStore.save(event, span: .thisEvent, commit: false)
             }
             try eventStore.commit()
-            status = "Added \(entries.count) event\(entries.count == 1 ? "" : "s") to your calendar."
+            status = String(localized: "Calendar events added: \(entries.count).")
         } catch {
             status = error.localizedDescription
         }
@@ -1043,25 +1063,25 @@ struct ExportsView: View {
     @MainActor private func prepare(_ kind: ExportKind) {
         if scheduleAllFavorites, kind == .csv || kind == .ics {
             let groups = favoriteGroups()
-            guard !groups.isEmpty else { status = "Mark satellites as favorites first."; return }
+            guard !groups.isEmpty else { status = String(localized: "Mark satellites as favorites first."); return }
             do {
                 if kind == .csv {
-                    shareURL = try OrbitExportService.temporaryTextFile(name: "favorites_passes.csv", text: OrbitExportService.favoritesPassesCSV(groups, observer: store.preferences.observer)); shareLabel = "favorites CSV"
+                    shareURL = try OrbitExportService.temporaryTextFile(name: "favorites_passes.csv", text: OrbitExportService.favoritesPassesCSV(groups, observer: store.preferences.observer)); shareLabel = String(localized: "favorites CSV")
                 } else {
-                    shareURL = try OrbitExportService.temporaryTextFile(name: "favorites_passes.ics", text: OrbitExportService.favoritesPassesICS(groups, observer: store.preferences.observer, leadMinutes: store.preferences.passAlarmLeadMinutes ?? 10)); shareLabel = "favorites iCalendar"
+                    shareURL = try OrbitExportService.temporaryTextFile(name: "favorites_passes.ics", text: OrbitExportService.favoritesPassesICS(groups, observer: store.preferences.observer, leadMinutes: store.preferences.passAlarmLeadMinutes ?? 10)); shareLabel = String(localized: "favorites iCalendar")
                 }
-                status = "Prepared \(shareLabel) for \(groups.count) favorite\(groups.count == 1 ? "" : "s")."
+                status = String(localized: "Prepared \(shareLabel) · favorites: \(groups.count).")
             } catch { status = error.localizedDescription }
             return
         }
-        guard let sat = store.selectedSatellite, !passes.isEmpty else { status = "No passes to export."; return }
+        guard let sat = store.selectedSatellite, !passes.isEmpty else { status = String(localized: "No passes to export."); return }
         do {
             let base = sat.name.replacingOccurrences(of: " ", with: "_").replacingOccurrences(of: "/", with: "-")
             switch kind {
             case .csv:
                 shareURL = try OrbitExportService.temporaryTextFile(name: "passes_\(base).csv", text: OrbitExportService.passesCSV(passes, satellite: sat, observer: store.preferences.observer)); shareLabel = "CSV"
             case .xlsx:
-                shareURL = try OrbitExportService.temporaryFile(name: "passes_\(base).xlsx", data: OrbitExportService.passScheduleXLSX(passes, satellite: sat, observer: store.preferences.observer)); shareLabel = "Excel workbook"
+                shareURL = try OrbitExportService.temporaryFile(name: "passes_\(base).xlsx", data: OrbitExportService.passScheduleXLSX(passes, satellite: sat, observer: store.preferences.observer)); shareLabel = String(localized: "Excel workbook")
             case .ics:
                 shareURL = try OrbitExportService.temporaryTextFile(name: "passes_\(base).ics", text: OrbitExportService.passesICS(passes, satellite: sat, observer: store.preferences.observer, leadMinutes: store.preferences.passAlarmLeadMinutes ?? 10)); shareLabel = "iCalendar"
             case .json:
@@ -1069,13 +1089,13 @@ struct ExportsView: View {
             case .pdf:
                 shareURL = try OrbitExportService.temporaryFile(name: "passes_\(base).pdf", data: OrbitExportService.passReportPDF(passes, satellite: sat, observer: store.preferences.observer, minElevation: store.preferences.minElevation)); shareLabel = "PDF"
             }
-            status = "Prepared \(shareLabel) export for the system share sheet."
+            status = String(localized: "Prepared \(shareLabel) export for the system share sheet.")
         } catch { status = error.localizedDescription }
     }
 
     @MainActor private func prepareComparison() async {
         let favorites = store.satellites.filter { store.preferences.favorites.contains($0.id) }
-        guard !favorites.isEmpty else { comparison = []; status = "Mark satellites as favorites first."; return }
+        guard !favorites.isEmpty else { comparison = []; status = String(localized: "Mark satellites as favorites first."); return }
         loading = true; defer { loading = false }
         var rows: [PassComparisonEntry] = []
         for satellite in favorites.prefix(40) {
@@ -1088,25 +1108,25 @@ struct ExportsView: View {
         }
         do {
             shareURL = try OrbitExportService.temporaryTextFile(name: "favorite_pass_comparison.csv", text: OrbitExportService.comparisonCSV(comparison, observer: store.preferences.observer, days: days))
-            shareLabel = "comparison CSV"
-            status = "Compared \(comparison.count) favorite satellite\(comparison.count == 1 ? "" : "s"); CSV is ready to share."
+            shareLabel = String(localized: "comparison CSV")
+            status = String(localized: "Comparison complete · favorites: \(comparison.count). CSV is ready to share.")
         } catch { status = error.localizedDescription }
     }
 
     @MainActor private func preparePassCard() {
-        guard let satellite = store.selectedSatellite, !passes.isEmpty else { status = "No pass to render."; return }
+        guard let satellite = store.selectedSatellite, !passes.isEmpty else { status = String(localized: "No pass to render."); return }
         let index = max(0, min(cardPassIndex, min(passes.count, 12) - 1))
         let pass = passes[index]
         do {
             let base = satellite.name.replacingOccurrences(of: " ", with: "_").replacingOccurrences(of: "/", with: "-")
             shareURL = try OrbitExportService.temporaryFile(name: "passcard_\(base).png", data: OrbitExportService.passCardPNG(pass: pass, satellite: satellite, observer: store.preferences.observer))
-            shareLabel = "pass card"
-            status = "Pass card prepared for the system share sheet."
+            shareLabel = String(localized: "pass card")
+            status = String(localized: "Pass card prepared for the system share sheet.")
         } catch { status = error.localizedDescription }
     }
 
     @MainActor private func prepareSatelliteReport() async {
-        guard let satellite = store.selectedSatellite else { status = "Select a satellite first."; return }
+        guard let satellite = store.selectedSatellite else { status = String(localized: "Select a satellite first."); return }
         let observer = store.preferences.observer
         let minimum = store.preferences.minElevation
         let reportDays = max(3, days)
@@ -1121,13 +1141,13 @@ struct ExportsView: View {
             }.value
             let base = satellite.name.replacingOccurrences(of: " ", with: "_").replacingOccurrences(of: "/", with: "-")
             shareURL = try OrbitExportService.temporaryFile(name: "satellite_report_\(base).pdf", data: data)
-            shareLabel = "satellite report PDF"
-            status = "Prepared analysis, passes, EQX, sky-track, 60-day illumination and 30-day progression for \(satellite.name)."
+            shareLabel = String(localized: "satellite report PDF")
+            status = String(localized: "Prepared analysis, passes, EQX, sky-track, 60-day illumination and 30-day progression for \(satellite.name).")
         } catch { status = error.localizedDescription }
     }
 
     @MainActor private func prepareIlluminationReport() async {
-        guard let satellite = store.selectedSatellite else { status = "Select a satellite first."; return }
+        guard let satellite = store.selectedSatellite else { status = String(localized: "Select a satellite first."); return }
         loading = true; defer { loading = false }
         do {
             let data = try await Task.detached(priority: .userInitiated) {
@@ -1135,13 +1155,13 @@ struct ExportsView: View {
             }.value
             let base = satellite.name.replacingOccurrences(of: " ", with: "_").replacingOccurrences(of: "/", with: "-")
             shareURL = try OrbitExportService.temporaryFile(name: "illumination_\(base).pdf", data: data)
-            shareLabel = "illumination PDF"
-            status = "Prepared the 60-day illumination raster."
+            shareLabel = String(localized: "illumination PDF")
+            status = String(localized: "Prepared the 60-day illumination raster.")
         } catch { status = error.localizedDescription }
     }
 
     @MainActor private func prepareProgressionReport() async {
-        guard let satellite = store.selectedSatellite else { status = "Select a satellite first."; return }
+        guard let satellite = store.selectedSatellite else { status = String(localized: "Select a satellite first."); return }
         let observer = store.preferences.observer
         let minimum = store.preferences.minElevation
         loading = true; defer { loading = false }
@@ -1153,14 +1173,14 @@ struct ExportsView: View {
             }.value
             let base = satellite.name.replacingOccurrences(of: " ", with: "_").replacingOccurrences(of: "/", with: "-")
             shareURL = try OrbitExportService.temporaryFile(name: "progression_\(base).pdf", data: data)
-            shareLabel = "progression PDF"
-            status = "Prepared the 30-day pass-progression report."
+            shareLabel = String(localized: "progression PDF")
+            status = String(localized: "Prepared the 30-day pass-progression report.")
         } catch { status = error.localizedDescription }
     }
 
     @MainActor private func prepareFavoritesReport() {
         let favorites = store.satellites.filter { store.preferences.favorites.contains($0.id) }
-        guard !favorites.isEmpty else { status = "Mark at least one satellite as a favorite first."; return }
+        guard !favorites.isEmpty else { status = String(localized: "Mark at least one satellite as a favorite first."); return }
         do {
             let data = OrbitExportService.favoritesPassSchedulePDF(
                 satellites: favorites,
@@ -1169,15 +1189,15 @@ struct ExportsView: View {
                 days: max(3, days)
             )
             shareURL = try OrbitExportService.temporaryFile(name: "favorites_pass_schedule.pdf", data: data)
-            shareLabel = "favorites schedule PDF"
-            status = "Prepared a chronological schedule across \(favorites.count) favorite satellite\(favorites.count == 1 ? "" : "s")."
+            shareLabel = String(localized: "favorites schedule PDF")
+            status = String(localized: "Prepared a schedule for \(favorites.count) favorite satellites.")
         } catch { status = error.localizedDescription }
     }
 
     @MainActor private func prepareSitesReport() {
-        guard let satellite = store.selectedSatellite else { status = "Select a satellite first."; return }
+        guard let satellite = store.selectedSatellite else { status = String(localized: "Select a satellite first."); return }
         let sites = [store.preferences.observer] + (store.preferences.savedSites ?? [])
-        guard sites.count > 1 else { status = "Add at least one secondary site first."; return }
+        guard sites.count > 1 else { status = String(localized: "Add at least one secondary site first."); return }
         do {
             let base = satellite.name.replacingOccurrences(of: " ", with: "_").replacingOccurrences(of: "/", with: "-")
             let data = OrbitExportService.siteComparisonPDF(
@@ -1187,8 +1207,8 @@ struct ExportsView: View {
                 days: max(3, days)
             )
             shareURL = try OrbitExportService.temporaryFile(name: "site_comparison_\(base).pdf", data: data)
-            shareLabel = "site comparison PDF"
-            status = "Prepared pass comparison across \(sites.count) site\(sites.count == 1 ? "" : "s")."
+            shareLabel = String(localized: "site comparison PDF")
+            status = String(localized: "Prepared pass comparison for \(sites.count) sites.")
         } catch { status = error.localizedDescription }
     }
 
@@ -1196,17 +1216,17 @@ struct ExportsView: View {
         let sats: [SatelliteRecord]
         if referenceFavorites {
             sats = store.satellites.filter { store.preferences.favorites.contains($0.id) }
-            guard !sats.isEmpty else { status = "Mark at least one satellite as a favorite first."; return }
+            guard !sats.isEmpty else { status = String(localized: "Mark at least one satellite as a favorite first."); return }
         } else {
-            guard let selected = store.selectedSatellite else { status = "Select a satellite first."; return }
+            guard let selected = store.selectedSatellite else { status = String(localized: "Select a satellite first."); return }
             sats = [selected]
         }
         do {
             let base = referenceFavorites ? "favorites" : sats[0].name.replacingOccurrences(of:" ",with:"_").replacingOccurrences(of:"/",with:"-")
             let data = OrbitExportService.referenceOrbitsPDF(satellites: sats, observer: store.preferences.observer, days: referenceDays)
             shareURL = try OrbitExportService.temporaryFile(name: "reference_orbits_\(base).pdf", data: data)
-            shareLabel = "reference-orbits PDF"
-            status = "Prepared \(referenceDays)-day OSCARLOCATOR reference orbits for \(sats.count) satellite\(sats.count == 1 ? "" : "s")."
+            shareLabel = String(localized: "reference-orbits PDF")
+            status = String(localized: "Prepared \(referenceDays)-day OSCARLOCATOR reference orbits · satellites: \(sats.count).")
         } catch { status = error.localizedDescription }
     }
 
@@ -1226,7 +1246,8 @@ struct ExportsView: View {
             let crossings=try OrbitPredictor.equatorCrossings(sat,from:.now,to:Date().addingTimeInterval(Double(days)*86400),ascending:ascending)
             let base=sat.name.replacingOccurrences(of:" ",with:"_").replacingOccurrences(of:"/",with:"-")
             shareURL=try OrbitExportService.temporaryTextFile(name:"equator_crossings_\(base).csv",text:OrbitExportService.equatorCrossingsCSV(crossings,satellite:sat))
-            shareLabel="equator-crossing CSV"; status="Prepared \(crossings.count) \(ascending ? "ascending" : "descending") equator crossings."
+            shareLabel = String(localized: "equator-crossing CSV")
+            status = ascending ? String(localized: "Ascending crossings: \(crossings.count).") : String(localized: "Descending crossings: \(crossings.count).")
         } catch { status=error.localizedDescription }
     }
 
@@ -1236,7 +1257,7 @@ struct ExportsView: View {
             let base=sat.name.replacingOccurrences(of:" ",with:"_").replacingOccurrences(of:"/",with:"-")
             let csv=try OrbitExportService.steppedListingCSV(satellite:sat,observer:store.preferences.observer,hours:6,stepSeconds:60)
             shareURL=try OrbitExportService.temporaryTextFile(name:"position_listing_\(base).csv",text:csv)
-            shareLabel="position listing CSV"; status="Prepared six-hour one-minute ephemeris listing."
+            shareLabel=String(localized: "position listing CSV"); status=String(localized: "Prepared six-hour one-minute ephemeris listing.")
         } catch { status=error.localizedDescription }
     }
 
@@ -1246,7 +1267,7 @@ struct ExportsView: View {
             let base=sat.name.replacingOccurrences(of:" ",with:"_").replacingOccurrences(of:"/",with:"-")
             let csv=try OrbitExportService.twoSiteListingCSV(satellite:sat,first:store.preferences.observer,second:second,hours:3,stepSeconds:60)
             shareURL=try OrbitExportService.temporaryTextFile(name:"two_site_listing_\(base).csv",text:csv)
-            shareLabel="two-site listing CSV"; status="Prepared three-hour two-observer ephemeris listing."
+            shareLabel=String(localized: "two-site listing CSV"); status=String(localized: "Prepared three-hour two-observer ephemeris listing.")
         } catch { status=error.localizedDescription }
     }
 
@@ -1255,7 +1276,7 @@ struct ExportsView: View {
         let lead = store.preferences.passAlarmLeadMinutes ?? 10
         do {
             try await PassAlarmService.schedule(pass: pass, satellite: sat, observer: store.preferences.observer, leadMinutes: lead)
-            status = "Alarm scheduled \(lead) minute\(lead == 1 ? "" : "s") before \(ODFormat.utcShort.string(from: pass.aos))."
+            status = String(localized: "Alarm scheduled \(lead) min before \(ODFormat.utcShort.string(from: pass.aos)).")
         } catch { status = error.localizedDescription }
     }
 }
@@ -1330,13 +1351,13 @@ struct ManualSatelliteEditor: View {
     }
 
     private func field(_ label: String, _ binding: Binding<String>) -> some View {
-        labeled(label) { TextField(label, text: binding).keyboardType(.numbersAndPunctuation).textFieldStyle(.odField) }
+        labeled(label) { TextField(LocalizedStringKey(label), text: binding).keyboardType(.numbersAndPunctuation).textFieldStyle(.odField) }
     }
 
     /// A visible label beside the field, so a filled-in value keeps its meaning.
     private func labeled<Field: View>(_ label: String, @ViewBuilder _ field: () -> Field) -> some View {
         HStack {
-            Text(label)
+            Text(LocalizedStringKey(label))
             field().multilineTextAlignment(.trailing)
         }
     }
@@ -1349,11 +1370,11 @@ struct ManualSatelliteEditor: View {
               let ma = Double(meanAnomaly), let mm = Double(meanMotion), mm > 0,
               let bs = Double(bstar), ecc >= 0, ecc < 1,
               [inc, node, ap, ma, mm, bs].allSatisfy(\.isFinite) else {
-            error = "Enter a name, numeric ID (1–999999999), finite mean elements, 0 ≤ eccentricity < 1, and mean motion > 0."
+            error = String(localized: "Enter a name, numeric ID (1–999999999), finite mean elements, 0 ≤ eccentricity < 1, and mean motion > 0.")
             return
         }
         if let existing = store.satellites.first(where: { $0.id == n }), existing.id != record?.id {
-            error = "NORAD / synthetic ID \(n) already exists as \(existing.name). Choose a unique ID."
+            error = String(localized: "NORAD / synthetic ID \(n) already exists as \(existing.name). Choose a unique ID.")
             return
         }
         let def = ManualSatelliteDefinition(name: name.trimmingCharacters(in: .whitespacesAndNewlines), norad: n, internationalDesignator: designator.trimmingCharacters(in: .whitespacesAndNewlines), epoch: epoch, inclinationDeg: inc, raanDeg: node, eccentricity: ecc, argumentOfPerigeeDeg: ap, meanAnomalyDeg: ma, meanMotionRevPerDay: mm, bstar: bs)
@@ -1413,8 +1434,8 @@ struct ManualTransponderManager: View {
     private func transponderField(_ label: String, _ prompt: String, _ text: Binding<String>,
                                   keyboard: UIKeyboardType = .decimalPad) -> some View {
         HStack {
-            Text(label)
-            TextField(prompt, text: text).keyboardType(keyboard)
+            Text(LocalizedStringKey(label))
+            TextField(LocalizedStringKey(prompt), text: text).keyboardType(keyboard)
                 .multilineTextAlignment(.trailing).textFieldStyle(.odField)
         }
     }
@@ -1426,7 +1447,7 @@ struct ManualTransponderManager: View {
 
     private func add() {
         let dl = mhz(downlink)
-        guard dl > 0 else { error = "A downlink frequency is required."; return }
+        guard dl > 0 else { error = String(localized: "A downlink frequency is required."); return }
         let dlhi = max(dl, mhz(downlinkHigh))
         let ul = mhz(uplink)
         let ulhi = ul > 0 ? max(ul, mhz(uplinkHigh)) : 0
@@ -1449,7 +1470,7 @@ struct OscarReferenceOrbitsView: View {
     @State private var shareURL: URL?
 
     private static let dayFmt: DateFormatter = {
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX")
+        let f = DateFormatter(); f.locale = Locale(identifier: Bundle.main.preferredLocalizations.first ?? Locale.current.identifier)
         f.timeZone = TimeZone(secondsFromGMT: 0); f.dateFormat = "yyyy-MM-dd EEE"; return f
     }()
     private static let timeFmt: DateFormatter = {
@@ -1464,8 +1485,8 @@ struct OscarReferenceOrbitsView: View {
                 content(satellite)
             } else {
                 Spacer()
-                ContentUnavailableView("No satellite selected", systemImage: "calendar.badge.clock",
-                    description: Text("Load or select a satellite to list its daily reference orbits."))
+                ContentUnavailableView(String(localized: "No satellite selected"), systemImage: "calendar.badge.clock",
+                    description: Text(String(localized: "Load or select a satellite to list its daily reference orbits.")))
                 Spacer()
             }
         }
@@ -1476,19 +1497,21 @@ struct OscarReferenceOrbitsView: View {
         let node = store.preferences.observer.latitude < 0 ? "descending" : "ascending"
         Form {
             Section {
-                Text("The first equator crossing of each UTC day for the loaded satellite: the time and longitude to set on a real OSCARLOCATOR. Northern-hemisphere stations use the ascending node; southern-hemisphere stations use the descending node.")
+                Text(String(localized: "The first equator crossing of each UTC day for the loaded satellite: the time and longitude to set on a real OSCARLOCATOR. Northern-hemisphere stations use the ascending node; southern-hemisphere stations use the descending node."))
                     .font(.callout)
-                Picker("Days", selection: $days) { Text("30 days").tag(30); Text("60 days").tag(60) }
+                Picker(String(localized: "Days"), selection: $days) { Text(String(localized: "30 days")).tag(30); Text(String(localized: "60 days")).tag(60) }
                     .pickerStyle(.segmented)
             }
-            Section("First \(node) crossing per UTC day") {
+            Section(String(localized: node == "ascending"
+                ? "First ascending crossing per UTC day"
+                : "First descending crossing per UTC day")) {
                 if loading {
                     HStack { Spacer(); ProgressView(); Spacer() }
                 } else if satellite.periodMinutes > 600 {
-                    Text("This satellite is geosynchronous / high-altitude and has no useful daily equator-crossing reference orbit.")
+                    Text(String(localized: "This satellite is geosynchronous / high-altitude and has no useful daily equator-crossing reference orbit."))
                         .font(.caption).foregroundStyle(ODTheme.muted)
                 } else if rows.isEmpty {
-                    Text("No crossings found.").foregroundStyle(ODTheme.muted)
+                    Text(String(localized: "No crossings found.")).foregroundStyle(ODTheme.muted)
                 } else {
                     ForEach(rows) { row in
                         HStack(spacing: 10) {
@@ -1504,9 +1527,9 @@ struct OscarReferenceOrbitsView: View {
                 }
             }
             Section {
-                Button("Prepare printable PDF") { preparePDF(satellite) }
+                Button(String(localized: "Prepare printable PDF")) { preparePDF(satellite) }
                 if let shareURL {
-                    ShareLink(item: shareURL) { Label("Share Reference Orbits PDF", systemImage: "square.and.arrow.up") }
+                    ShareLink(item: shareURL) { Label(String(localized: "Share Reference Orbits PDF"), systemImage: "square.and.arrow.up") }
                 }
             }
         }

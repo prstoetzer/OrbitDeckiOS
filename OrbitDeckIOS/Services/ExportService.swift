@@ -173,11 +173,11 @@ struct OrbitExportService {
             for satellite in satellites {
                 if satellite.periodMinutes > 600 {
                     context.beginPage()
-                    ("\(satellite.name) — OSCARLOCATOR Reference Orbits" as NSString).draw(
+                    (String(localized: "\(satellite.name) — OSCARLOCATOR Reference Orbits") as NSString).draw(
                         in: CGRect(x: 44, y: 58, width: 524, height: 40),
                         withAttributes: [.font: UIFont.boldSystemFont(ofSize: 18), .foregroundColor: UIColor.label]
                     )
-                    ("This satellite is geosynchronous / high-altitude and does not have a useful daily equator-crossing reference orbit for a physical OSCARLOCATOR." as NSString).draw(
+                    (String(localized: "This satellite is geosynchronous / high-altitude and does not have a useful daily equator-crossing reference orbit for a physical OSCARLOCATOR.") as NSString).draw(
                         in: CGRect(x: 44, y: 145, width: 524, height: 110),
                         withAttributes: [.font: UIFont.systemFont(ofSize: 11), .foregroundColor: UIColor.secondaryLabel]
                     )
@@ -185,26 +185,26 @@ struct OrbitExportService {
                 }
                 let rows = (try? referenceOrbitRows(satellite: satellite, observer: observer, days: dayCount, start: start)) ?? []
                 let descending = observer.latitude < 0
-                let nodeName = descending ? "Descending" : "Ascending"
-                let hemisphere = descending ? "southern" : "northern"
+                let nodeName = descending ? String(localized: "Descending") : String(localized: "Ascending")
+                let hemisphere = descending ? String(localized: "southern") : String(localized: "northern")
 
                 for pageStart in stride(from: 0, to: max(rows.count, 1), by: 31) {
                     context.beginPage()
-                    let title = "\(satellite.name) — OSCARLOCATOR Reference Orbits"
+                    let title = String(localized: "\(satellite.name) — OSCARLOCATOR Reference Orbits")
                     (title as NSString).draw(
                         in: CGRect(x: 44, y: 42, width: 524, height: 30),
                         withAttributes: [.font: UIFont.boldSystemFont(ofSize: 17), .foregroundColor: UIColor.label]
                     )
-                    ("First \(nodeName.lowercased()) equator crossing of each UTC day (\(hemisphere)-hemisphere station, lat \(String(format: "%.2f", observer.latitude))°)" as NSString).draw(
+                    (String(localized: "First \(nodeName.lowercased()) equator crossing of each UTC day (\(hemisphere)-hemisphere station, lat \(String(format: "%.2f", observer.latitude))°)") as NSString).draw(
                         in: CGRect(x: 44, y: 74, width: 524, height: 28),
                         withAttributes: [.font: UIFont.systemFont(ofSize: 9.5), .foregroundColor: UIColor.secondaryLabel]
                     )
-                    ("Set the path-arc overlay to the listed sub-longitude at the listed UTC time, then step forward one orbit per pass." as NSString).draw(
+                    (String(localized: "Set the path-arc overlay to the listed sub-longitude at the listed UTC time, then step forward one orbit per pass.") as NSString).draw(
                         in: CGRect(x: 44, y: 98, width: 524, height: 30),
                         withAttributes: [.font: UIFont.systemFont(ofSize: 8.5), .foregroundColor: UIColor.secondaryLabel]
                     )
 
-                    let headers = ["UTC date", "\(nodeName) UTC", "Sub-longitude"]
+                    let headers = [String(localized: "UTC date"), String(localized: "\(nodeName) UTC"), String(localized: "Sub-longitude")]
                     let xs: [CGFloat] = [54, 245, 405]
                     for (i, header) in headers.enumerated() {
                         (header as NSString).draw(
@@ -230,7 +230,7 @@ struct OrbitExportService {
                         }
                         y += 19
                     }
-                    ("OrbitDeck · Paul Stoetzer, N8HM · reference-orbit planning sheet · \(observer.name)" as NSString).draw(
+                    (String(localized: "OrbitDeck · Paul Stoetzer, N8HM · reference-orbit planning sheet · \(observer.name)") as NSString).draw(
                         in: CGRect(x: 44, y: 754, width: 524, height: 16),
                         withAttributes: [.font: UIFont.systemFont(ofSize: 7), .foregroundColor: UIColor.secondaryLabel]
                     )
@@ -317,8 +317,8 @@ struct OrbitExportService {
             "METHOD:PUBLISH"
         ]
         for (index, pass) in passes.enumerated() {
-            let summary = "\(satellite.name) pass (max el \(String(format: "%.0f", pass.maxElevation)) deg)"
-            let description = "Max elevation \(String(format: "%.1f", pass.maxElevation)) deg at \(iso(pass.tca)). AOS az \(String(format: "%.0f", pass.aosAzimuth)), LOS az \(String(format: "%.0f", pass.losAzimuth)). Station: \(observer.name)."
+            let summary = String(localized: "\(satellite.name) pass (max el \(String(format: "%.0f", pass.maxElevation)) deg)")
+            let description = String(localized: "Max elevation \(String(format: "%.1f", pass.maxElevation)) deg at \(iso(pass.tca)). AOS az \(String(format: "%.0f", pass.aosAzimuth)), LOS az \(String(format: "%.0f", pass.losAzimuth)). Station: \(observer.name).")
             lines += [
                 "BEGIN:VEVENT",
                 "UID:\(satellite.id)-\(index)-\(icsDate(pass.aos))@orbitdeck-ios",
@@ -354,8 +354,8 @@ struct OrbitExportService {
         let all = groups.flatMap { g in g.passes.map { (g.satellite, $0) } }.sorted { $0.1.aos < $1.1.aos }
         for (index, entry) in all.enumerated() {
             let (satellite, pass) = entry
-            let summary = "\(satellite.name) pass (max el \(String(format: "%.0f", pass.maxElevation)) deg)"
-            let description = "Max elevation \(String(format: "%.1f", pass.maxElevation)) deg at \(iso(pass.tca)). AOS az \(String(format: "%.0f", pass.aosAzimuth)), LOS az \(String(format: "%.0f", pass.losAzimuth)). Station: \(observer.name)."
+            let summary = String(localized: "\(satellite.name) pass (max el \(String(format: "%.0f", pass.maxElevation)) deg)")
+            let description = String(localized: "Max elevation \(String(format: "%.1f", pass.maxElevation)) deg at \(iso(pass.tca)). AOS az \(String(format: "%.0f", pass.aosAzimuth)), LOS az \(String(format: "%.0f", pass.losAzimuth)). Station: \(observer.name).")
             lines += [
                 "BEGIN:VEVENT",
                 "UID:\(satellite.id)-\(index)-\(icsDate(pass.aos))@orbitdeck-ios",
@@ -411,14 +411,14 @@ struct OrbitExportService {
             }
 
             context.beginPage()
-            draw("OrbitDeck Pass Schedule", x: margin, width: 500, font: titleFont)
+            draw(String(localized: "OrbitDeck Pass Schedule"), x: margin, width: 500, font: titleFont)
             y += 28
             draw("\(satellite.name) — NORAD \(satellite.id)", x: margin, width: 500, font: UIFont.boldSystemFont(ofSize: 13))
             y += 19
-            draw("Station: \(observer.name)  \(String(format: "%.4f", observer.latitude)), \(String(format: "%.4f", observer.longitude))   minimum elevation \(String(format: "%.0f", minElevation))°", x: margin, width: 520, font: UIFont.systemFont(ofSize: 9), color: muted)
+            draw(String(localized: "Station: \(observer.name)  \(String(format: "%.4f", observer.latitude)), \(String(format: "%.4f", observer.longitude))   minimum elevation \(String(format: "%.0f", minElevation))°"), x: margin, width: 520, font: UIFont.systemFont(ofSize: 9), color: muted)
             y += 26
 
-            let columns: [(String, CGFloat)] = [("AOS UTC", 145), ("LOS UTC", 145), ("Max El", 55), ("AOS Az", 55), ("LOS Az", 55)]
+            let columns: [(String, CGFloat)] = [(String(localized: "AOS UTC"), 145), (String(localized: "LOS UTC"), 145), (String(localized: "Max El"), 55), (String(localized: "AOS Az"), 55), (String(localized: "LOS Az"), 55)]
             var x = margin
             for (label, width) in columns {
                 draw(label, x: x, width: width, font: headFont)
@@ -552,11 +552,11 @@ struct OrbitExportService {
             let margin: CGFloat = 42
             let usable = page.width - margin * 2
             context.beginPage()
-            ("\(satellite.name) — mutual windows" as NSString).draw(in: CGRect(x: margin, y: 42, width: usable, height: 28), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 20), .foregroundColor: UIColor.label])
-            ("\(home.name) (\(String(format: "%.3f", home.latitude)), \(String(format: "%.3f", home.longitude))) ↔ \(dx.name) (\(String(format: "%.3f", dx.latitude)), \(String(format: "%.3f", dx.longitude))) · minimum elevation \(String(format: "%.0f", minimumElevation))° · \(String(format: "%.0f", days)) day\(days == 1 ? "" : "s")" as NSString).draw(in: CGRect(x: margin, y: 74, width: usable, height: 34), withAttributes: [.font: UIFont.systemFont(ofSize: 9), .foregroundColor: UIColor.secondaryLabel])
+            (String(localized: "\(satellite.name) — mutual windows") as NSString).draw(in: CGRect(x: margin, y: 42, width: usable, height: 28), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 20), .foregroundColor: UIColor.label])
+            (String(localized: "\(home.name) (\(String(format: "%.3f", home.latitude)), \(String(format: "%.3f", home.longitude))) ↔ \(dx.name) (\(String(format: "%.3f", dx.latitude)), \(String(format: "%.3f", dx.longitude))) · minimum elevation \(String(format: "%.0f", minimumElevation))° · \(String(format: "%.0f", days)) d") as NSString).draw(in: CGRect(x: margin, y: 74, width: usable, height: 34), withAttributes: [.font: UIFont.systemFont(ofSize: 9), .foregroundColor: UIColor.secondaryLabel])
             var y: CGFloat = 120
             let widths: [CGFloat] = [80, 72, 72, 65, 75, 75]
-            let headers = ["Day", "Start", "End", "Dur", "Home max", "DX max"]
+            let headers = [String(localized: "Day"), String(localized: "Window start"), String(localized: "Window end"), String(localized: "Dur"), String(localized: "Home max"), String(localized: "DX max")]
             var x = margin
             func drawHeaders() {
                 x = margin
@@ -585,19 +585,19 @@ struct OrbitExportService {
                 y += 15
             }
             if windows.isEmpty {
-                ("No simultaneous visibility windows were found." as NSString).draw(in: CGRect(x: margin, y: y + 10, width: usable, height: 20), withAttributes: [.font: UIFont.systemFont(ofSize: 10), .foregroundColor: UIColor.secondaryLabel])
+                (String(localized: "No simultaneous visibility windows were found.") as NSString).draw(in: CGRect(x: margin, y: y + 10, width: usable, height: 20), withAttributes: [.font: UIFont.systemFont(ofSize: 10), .foregroundColor: UIColor.secondaryLabel])
             }
-            ("OrbitDeck · mutual-window report · paired sky plots follow for up to 12 windows" as NSString).draw(in: CGRect(x: margin, y: 764, width: usable, height: 12), withAttributes: [.font: UIFont.systemFont(ofSize: 6.8), .foregroundColor: UIColor.secondaryLabel])
+            (String(localized: "OrbitDeck · mutual-window report · paired sky plots follow for up to 12 windows") as NSString).draw(in: CGRect(x: margin, y: 764, width: usable, height: 12), withAttributes: [.font: UIFont.systemFont(ofSize: 6.8), .foregroundColor: UIColor.secondaryLabel])
 
             for (index, window) in windows.prefix(12).enumerated() {
                 context.beginPage()
-                ("\(satellite.name) — mutual window #\(index + 1)" as NSString).draw(in: CGRect(x: margin, y: 38, width: usable, height: 26), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 17), .foregroundColor: UIColor.label])
-                ("\(human(window.start)) UTC → \(human(window.end)) UTC · \(durationHMS(window.duration)) · home max \(String(format: "%.0f°", window.myMaxElevation)) · DX max \(String(format: "%.0f°", window.dxMaxElevation))" as NSString).draw(in: CGRect(x: margin, y: 68, width: usable, height: 22), withAttributes: [.font: UIFont.systemFont(ofSize: 8.7), .foregroundColor: UIColor.secondaryLabel])
+                (String(localized: "\(satellite.name) — mutual window #\(index + 1)") as NSString).draw(in: CGRect(x: margin, y: 38, width: usable, height: 26), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 17), .foregroundColor: UIColor.label])
+                (String(localized: "\(human(window.start)) UTC → \(human(window.end)) UTC · \(durationHMS(window.duration)) · home max \(String(format: "%.0f°", window.myMaxElevation)) · DX max \(String(format: "%.0f°", window.dxMaxElevation))") as NSString).draw(in: CGRect(x: margin, y: 68, width: usable, height: 22), withAttributes: [.font: UIFont.systemFont(ofSize: 8.7), .foregroundColor: UIColor.secondaryLabel])
                 let homeTrack = (try? DXDopplerEngine.skyTrack(satellite: satellite, observer: home, window: window)) ?? []
                 let dxTrack = (try? DXDopplerEngine.skyTrack(satellite: satellite, observer: dx, window: window)) ?? []
                 drawSkyPlot(context.cgContext, rect: CGRect(x: 36, y: 150, width: 255, height: 255), title: home.name, points: homeTrack)
                 drawSkyPlot(context.cgContext, rect: CGRect(x: 321, y: 150, width: 255, height: 255), title: dx.name, points: dxTrack)
-                ("Green = window start · orange = window end · center = zenith" as NSString).draw(in: CGRect(x: margin, y: 430, width: usable, height: 18), withAttributes: [.font: UIFont.systemFont(ofSize: 9), .foregroundColor: UIColor.secondaryLabel])
+                (String(localized: "Green = window start · orange = window end · center = zenith") as NSString).draw(in: CGRect(x: margin, y: 430, width: usable, height: 18), withAttributes: [.font: UIFont.systemFont(ofSize: 9), .foregroundColor: UIColor.secondaryLabel])
             }
         }
 #else
@@ -647,12 +647,12 @@ struct OrbitExportService {
             let usable = page.width - margin * 2
             let tpName = transponder.description.isEmpty ? transponder.kind : transponder.description
             context.beginPage()
-            ("Activation operating detail — \(detail.activation.callsign) on \(detail.satellite.name)" as NSString).draw(in: CGRect(x: margin, y: 28, width: usable, height: 26), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 18), .foregroundColor: UIColor.label])
-            ("\(detail.activation.grid) · advertised \(detail.activation.frequency.isEmpty ? "frequency not listed" : detail.activation.frequency) · \(human(window.start))–\(human(window.end)) UTC · \(mode.label) · anchor \(anchor.label) · offset \(offsetHz) Hz" as NSString).draw(in: CGRect(x: margin, y: 58, width: usable, height: 32), withAttributes: [.font: UIFont.systemFont(ofSize: 8.7), .foregroundColor: UIColor.secondaryLabel])
-            ("Transponder: \(tpName)" as NSString).draw(in: CGRect(x: margin, y: 92, width: usable, height: 18), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 9.5), .foregroundColor: UIColor.label])
+            (String(localized: "Activation operating detail — \(detail.activation.callsign) on \(detail.satellite.name)") as NSString).draw(in: CGRect(x: margin, y: 28, width: usable, height: 26), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 18), .foregroundColor: UIColor.label])
+            (String(localized: "\(detail.activation.grid) · advertised \(detail.activation.frequency.isEmpty ? String(localized: "frequency not listed") : detail.activation.frequency) · \(human(window.start))–\(human(window.end)) UTC · \(String(localized: String.LocalizationValue(mode.label))) · anchor \(String(localized: String.LocalizationValue(anchor.label))) · offset \(offsetHz) Hz") as NSString).draw(in: CGRect(x: margin, y: 58, width: usable, height: 32), withAttributes: [.font: UIFont.systemFont(ofSize: 8.7), .foregroundColor: UIColor.secondaryLabel])
+            (String(localized: "Transponder: \(tpName)") as NSString).draw(in: CGRect(x: margin, y: 92, width: usable, height: 18), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 9.5), .foregroundColor: UIColor.label])
             var y: CGFloat = 122
             let widths: [CGFloat] = [100, 135, 135, 135, 135]
-            let heads = ["UTC", "My RX MHz", "My TX MHz", "DX RX MHz", "DX TX MHz"]
+            let heads = [String(localized: "UTC"), String(localized: "My RX MHz"), String(localized: "My TX MHz"), String(localized: "DX RX MHz"), String(localized: "DX TX MHz")]
             var x = margin
             for (h, w) in zip(heads, widths) { (h as NSString).draw(in: CGRect(x: x, y: y, width: w, height: 16), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 8.5), .foregroundColor: UIColor.label]); x += w }
             y += 18
@@ -660,7 +660,7 @@ struct OrbitExportService {
             for row in rows {
                 if y > 570 {
                     context.beginPage(); y = 42
-                    ("\(detail.activation.callsign) / \(detail.satellite.name) — DX Doppler (continued)" as NSString).draw(in: CGRect(x: margin, y: 20, width: usable, height: 18), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 11), .foregroundColor: UIColor.label])
+                    (String(localized: "\(detail.activation.callsign) / \(detail.satellite.name) — DX Doppler (continued)") as NSString).draw(in: CGRect(x: margin, y: 20, width: usable, height: 18), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 11), .foregroundColor: UIColor.label])
                 }
                 let vals = [tf.string(from: row.date), mhz(row.myRX), mhz(row.myTX), mhz(row.dxRX), mhz(row.dxTX)]
                 x = margin
@@ -739,13 +739,13 @@ struct OrbitExportService {
             func beginPage(_ continuation: Bool = false) {
                 context.beginPage()
                 y = 42
-                let header = continuation ? "\(satellite.name) — satellite report (continued)" : "OrbitDeck Satellite Report"
+                let header = continuation ? String(localized: "\(satellite.name) — satellite report (continued)") : String(localized: "OrbitDeck Satellite Report")
                 (header as NSString).draw(in: CGRect(x: margin, y: y, width: usable, height: 28), withAttributes: [.font: continuation ? UIFont.boldSystemFont(ofSize: 12) : titleFont, .foregroundColor: UIColor.label])
                 y += continuation ? 28 : 34
                 if !continuation {
                     ("\(satellite.name) — NORAD \(satellite.id)" as NSString).draw(in: CGRect(x: margin, y: y, width: usable, height: 22), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 14), .foregroundColor: UIColor.label])
                     y += 20
-                    ("Station \(observer.name) · \(String(format: "%.4f", observer.latitude)), \(String(format: "%.4f", observer.longitude)) · generated \(human(generatedAt)) UTC" as NSString).draw(in: CGRect(x: margin, y: y, width: usable, height: 20), withAttributes: [.font: UIFont.systemFont(ofSize: 8.8), .foregroundColor: muted])
+                    (String(localized: "Station \(observer.name) · \(String(format: "%.4f", observer.latitude)), \(String(format: "%.4f", observer.longitude)) · generated \(human(generatedAt)) UTC") as NSString).draw(in: CGRect(x: margin, y: y, width: usable, height: 20), withAttributes: [.font: UIFont.systemFont(ofSize: 8.8), .foregroundColor: muted])
                     y += 30
                 }
             }
@@ -777,57 +777,57 @@ struct OrbitExportService {
                 }
             }
             func footer() {
-                ("OrbitDeck iOS · satellite report · planning/operating reference" as NSString).draw(in: CGRect(x: margin, y: 764, width: usable, height: 14), withAttributes: [.font: UIFont.systemFont(ofSize: 6.8), .foregroundColor: muted])
+                (String(localized: "OrbitDeck iOS · satellite report · planning/operating reference") as NSString).draw(in: CGRect(x: margin, y: 764, width: usable, height: 14), withAttributes: [.font: UIFont.systemFont(ofSize: 6.8), .foregroundColor: muted])
             }
 
             beginPage()
-            section("Orbital analysis")
+            section(String(localized: "Orbital analysis"))
             var analysis: [(String, String)] = [
-                ("Catalog #", String(satellite.id)),
-                ("Int'l designator", satellite.internationalDesignator.isEmpty ? "—" : satellite.internationalDesignator),
-                ("Inclination", String(format: "%.4f°", satellite.inclinationDeg)),
-                ("Eccentricity", String(format: "%.7f", satellite.eccentricity)),
-                ("Mean motion", String(format: "%.8f rev/day", satellite.meanMotionRevPerDay)),
-                ("Period", String(format: "%.2f min", satellite.periodMinutes)),
-                ("Semi-major axis", String(format: "%.1f km", satellite.semiMajorAxisKm)),
-                ("Mean altitude", String(format: "%.1f km", meanAltitude)),
-                ("Perigee", String(format: "%.1f km", satellite.perigeeKm)),
-                ("Apogee", String(format: "%.1f km", satellite.apogeeKm)),
-                ("RAAN", String(format: "%.4f°", satellite.raanDeg)),
-                ("Arg. of perigee", String(format: "%.4f°", satellite.argumentOfPerigeeDeg)),
-                ("Mean anomaly", String(format: "%.4f°", satellite.meanAnomalyDeg)),
-                ("BSTAR", String(format: "%.6g", satellite.bstar)),
-                ("Footprint diameter", String(format: "%.0f km", 2 * footprintRadiusKm)),
-                ("Node regression", String(format: "%.4f°/day", rates.nodeDegDay)),
-                ("Perigee precession", String(format: "%.4f°/day", rates.perigeeDegDay)),
-                ("Sun-synchronous", sunSync ? "yes" : "no"),
-                ("Element epoch", human(satellite.epoch) + " UTC"),
-                ("Element age", String(format: "%.2f days", generatedAt.timeIntervalSince(satellite.epoch) / 86400))
+                (String(localized: "Catalog #"), String(satellite.id)),
+                (String(localized: "Int'l designator"), satellite.internationalDesignator.isEmpty ? "—" : satellite.internationalDesignator),
+                (String(localized: "Inclination"), String(format: "%.4f°", satellite.inclinationDeg)),
+                (String(localized: "Eccentricity"), String(format: "%.7f", satellite.eccentricity)),
+                (String(localized: "Mean motion"), String(format: String(localized: "%.8f rev/day"), satellite.meanMotionRevPerDay)),
+                (String(localized: "Period"), String(format: "%.2f min", satellite.periodMinutes)),
+                (String(localized: "Semi-major axis"), String(format: "%.1f km", satellite.semiMajorAxisKm)),
+                (String(localized: "Mean altitude"), String(format: "%.1f km", meanAltitude)),
+                (String(localized: "Perigee"), String(format: "%.1f km", satellite.perigeeKm)),
+                (String(localized: "Apogee"), String(format: "%.1f km", satellite.apogeeKm)),
+                (String(localized: "RAAN"), String(format: "%.4f°", satellite.raanDeg)),
+                (String(localized: "Arg. of perigee"), String(format: "%.4f°", satellite.argumentOfPerigeeDeg)),
+                (String(localized: "Mean anomaly"), String(format: "%.4f°", satellite.meanAnomalyDeg)),
+                (String(localized: "BSTAR"), String(format: "%.6g", satellite.bstar)),
+                (String(localized: "Footprint diameter"), String(format: "%.0f km", 2 * footprintRadiusKm)),
+                (String(localized: "Node regression"), String(format: String(localized: "%.4f°/day"), rates.nodeDegDay)),
+                (String(localized: "Perigee precession"), String(format: String(localized: "%.4f°/day"), rates.perigeeDegDay)),
+                (String(localized: "Sun-synchronous"), sunSync ? String(localized: "yes") : String(localized: "no")),
+                (String(localized: "Element epoch"), human(satellite.epoch) + " UTC"),
+                (String(localized: "Element age"), String(format: String(localized: "%.2f days"), generatedAt.timeIntervalSince(satellite.epoch) / 86400))
             ]
             if decay.days.isFinite {
-                analysis.append(("Est. orbital lifetime", decay.days >= 1e7 ? "effectively stable" : String(format: "%.0f days (%@)", decay.days, decay.source)))
+                analysis.append((String(localized: "Est. orbital lifetime"), decay.days >= 1e7 ? String(localized: "effectively stable") : String(format: String(localized: "%.0f days (%@)"), decay.days, decay.source)))
             }
             kv(analysis)
 
             if let look = currentLook {
-                section("Current propagated state")
+                section(String(localized: "Current propagated state"))
                 kv([
-                    ("Azimuth / elevation", String(format: "%.1f° / %.1f°", look.azimuth, look.elevation)),
-                    ("Range / range-rate", String(format: "%.0f km / %+.3f km/s", look.rangeKm, look.rangeRateKmS)),
-                    ("Sub-point", String(format: "%.2f°, %.2f°", look.subLatitude, look.subLongitude)),
-                    ("Altitude", String(format: "%.1f km", look.altitudeKm)),
-                    ("Illumination", look.sunlit ? "sunlit" : "Earth shadow"),
-                    ("Beta angle", String(format: "%.1f°", look.betaAngleDeg))
+                    (String(localized: "Azimuth / elevation"), String(format: "%.1f° / %.1f°", look.azimuth, look.elevation)),
+                    (String(localized: "Range / range-rate"), String(format: "%.0f km / %+.3f km/s", look.rangeKm, look.rangeRateKmS)),
+                    (String(localized: "Sub-point"), String(format: "%.2f°, %.2f°", look.subLatitude, look.subLongitude)),
+                    (String(localized: "Altitude"), String(format: "%.1f km", look.altitudeKm)),
+                    (String(localized: "Illumination"), look.sunlit ? String(localized: "sunlit") : String(localized: "Earth shadow")),
+                    (String(localized: "Beta angle"), String(format: "%.1f°", look.betaAngleDeg))
                 ])
             }
 
-            section("Next passes — minimum elevation \(String(format: "%.0f", minElevation))° · next \(horizonDays) day\(horizonDays == 1 ? "" : "s")")
+            section(String(localized: "Next passes — minimum elevation \(String(format: "%.0f", minElevation))° · days: \(horizonDays)"))
             if passes.isEmpty {
-                ("No passes above the configured minimum elevation in this window." as NSString).draw(in: CGRect(x: margin, y: y, width: usable, height: 20), withAttributes: [.font: keyFont, .foregroundColor: muted])
+                (String(localized: "No passes above the configured minimum elevation in this window.") as NSString).draw(in: CGRect(x: margin, y: y, width: usable, height: 20), withAttributes: [.font: keyFont, .foregroundColor: muted])
                 y += 20
             } else {
                 let widths: [CGFloat] = [72, 73, 45, 65, 45, 65, 45, 55]
-                let headers = ["Date", "AOS", "Az", "TCA", "Max", "LOS", "Az", "Dur"]
+                let headers = [String(localized: "Date"), String(localized: "AOS"), String(localized: "Az"), String(localized: "TCA"), String(localized: "Max"), String(localized: "LOS"), String(localized: "Az"), String(localized: "Dur")]
                 ensure(22)
                 UIColor.secondarySystemBackground.setFill(); UIBezierPath(rect: CGRect(x: margin, y: y-2, width: usable, height: 18)).fill()
                 var x = margin
@@ -844,11 +844,11 @@ struct OrbitExportService {
                 }
             }
 
-            section("Equator crossings — \(ascending ? "ascending" : "descending") node · next \(horizonDays) day\(horizonDays == 1 ? "" : "s")")
+            section(String(localized: "Equator crossings — \(ascending ? String(localized: "Ascending") : String(localized: "Descending")) node · days: \(horizonDays)"))
             if satellite.periodMinutes > 600 {
-                ("Geosynchronous / high-altitude orbit: no useful OSCARLOCATOR daily equator-crossing schedule." as NSString).draw(in:CGRect(x:margin,y:y,width:usable,height:30),withAttributes:[.font:keyFont,.foregroundColor:muted]); y += 30
+                (String(localized: "Geosynchronous / high-altitude orbit: no useful OSCARLOCATOR daily equator-crossing schedule.") as NSString).draw(in:CGRect(x:margin,y:y,width:usable,height:30),withAttributes:[.font:keyFont,.foregroundColor:muted]); y += 30
             } else if crossings.isEmpty {
-                ("No equator crossings found in this window." as NSString).draw(in:CGRect(x:margin,y:y,width:usable,height:20),withAttributes:[.font:keyFont,.foregroundColor:muted]); y += 20
+                (String(localized: "No equator crossings found in this window.") as NSString).draw(in:CGRect(x:margin,y:y,width:usable,height:20),withAttributes:[.font:keyFont,.foregroundColor:muted]); y += 20
             } else {
                 for (idx,node) in crossings.prefix(80).enumerated() {
                     ensure(16)
@@ -863,8 +863,8 @@ struct OrbitExportService {
             // as a full-page polar plot using the same predictor samples as Pass Detail.
             if let first = passes.first, let sky = try? OrbitPredictor.skyPath(satellite, observer: observer, pass: first, step: 12) {
                 context.beginPage()
-                ("\(satellite.name) — next-pass sky track" as NSString).draw(in:CGRect(x:margin,y:40,width:usable,height:28),withAttributes:[.font:UIFont.boldSystemFont(ofSize:18),.foregroundColor:UIColor.label])
-                ("AOS \(human(first.aos)) UTC · max \(String(format:"%.0f°",first.maxElevation)) · LOS \(human(first.los)) UTC" as NSString).draw(in:CGRect(x:margin,y:72,width:usable,height:18),withAttributes:[.font:UIFont.systemFont(ofSize:9),.foregroundColor:muted])
+                (String(localized: "\(satellite.name) — next-pass sky track") as NSString).draw(in:CGRect(x:margin,y:40,width:usable,height:28),withAttributes:[.font:UIFont.boldSystemFont(ofSize:18),.foregroundColor:UIColor.label])
+                (String(localized: "AOS \(human(first.aos)) UTC · max \(String(format:"%.0f°",first.maxElevation)) · LOS \(human(first.los)) UTC") as NSString).draw(in:CGRect(x:margin,y:72,width:usable,height:18),withAttributes:[.font:UIFont.systemFont(ofSize:9),.foregroundColor:muted])
                 let c = CGPoint(x: page.midX, y: 405), r: CGFloat = 230
                 let cg=context.cgContext
                 cg.setStrokeColor(UIColor.lightGray.cgColor); cg.setLineWidth(0.7)
@@ -894,7 +894,7 @@ struct OrbitExportService {
                         color.setFill(); UIBezierPath(ovalIn:CGRect(x:c.x+rr*sin(t)-5,y:c.y-rr*cos(t)-5,width:10,height:10)).fill()
                     }
                 }
-                ("Green = AOS · orange = LOS · center = zenith" as NSString).draw(in:CGRect(x:margin,y:680,width:usable,height:20),withAttributes:[.font:UIFont.systemFont(ofSize:9),.foregroundColor:muted])
+                (String(localized: "Green = AOS · orange = LOS · center = zenith") as NSString).draw(in:CGRect(x:margin,y:680,width:usable,height:20),withAttributes:[.font:UIFont.systemFont(ofSize:9),.foregroundColor:muted])
                 footer()
             }
 
@@ -948,8 +948,8 @@ struct OrbitExportService {
             [human(p.aos),human(p.aos),sat.name,String(sat.id),String(format:"%.0f",p.aosAzimuth),String(format:"%.0f",p.maxElevation),human(p.los),String(format:"%.1f",p.duration/60)]
         }
         return planningReportPDF(
-            title: "Favorite satellites — chronological pass schedule",
-            subtitle: "Station \(observer.name) · next \(horizon) day\(horizon == 1 ? "" : "s") · minimum elevation \(String(format:"%.0f",minElevation))° · \(satellites.count) favorite\(satellites.count == 1 ? "" : "s") · \(events.count) pass\(events.count == 1 ? "" : "es")",
+            title: String(localized: "Favorite satellites — chronological pass schedule"),
+            subtitle: String(localized: "Station \(observer.name) · days: \(horizon) · minimum elevation \(String(format:"%.0f",minElevation))° · favorite count: \(satellites.count) · pass count: \(events.count)"),
             csvText: csv(rows)
         )
     }
@@ -969,8 +969,8 @@ struct OrbitExportService {
             rows.append([site.name,String(format:"%.4f",site.latitude),String(format:"%.4f",site.longitude),String(passes.count),next.map{human($0.aos)} ?? "—",next.map{String(format:"%.0f",$0.maxElevation)} ?? "—",best.map{String(format:"%.0f",$0.maxElevation)} ?? "—"])
         }
         return planningReportPDF(
-            title: "\(satellite.name) — passes by site",
-            subtitle: "Primary and saved stations · next \(horizon) day\(horizon == 1 ? "" : "s") · minimum elevation \(String(format:"%.0f",minElevation))°",
+            title: String(localized: "\(satellite.name) — passes by site"),
+            subtitle: String(localized: "Primary and saved stations · days: \(horizon) · minimum elevation \(String(format:"%.0f",minElevation))°"),
             csvText: csv(rows)
         )
     }
@@ -1011,7 +1011,7 @@ struct OrbitExportService {
         func drawFooter(_ text: String) {
             (text as NSString).draw(in: CGRect(x: 42, y: 704, width: 528, height: 48),
                                     withAttributes: [.font: UIFont.systemFont(ofSize: 8), .foregroundColor: UIColor.darkGray])
-            let credit = "OrbitDeck · Paul Stoetzer, N8HM · print at 100% (actual size)"
+            let credit = String(localized: "OrbitDeck · Paul Stoetzer, N8HM · print at 100% (actual size)")
             let creditAttrs: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 6.5), .foregroundColor: UIColor(white: 0.6, alpha: 1)]
             let creditSize = (credit as NSString).size(withAttributes: creditAttrs)
             (credit as NSString).draw(at: CGPoint(x: center.x - creditSize.width/2, y: 762), withAttributes: creditAttrs)
@@ -1075,8 +1075,8 @@ struct OrbitExportService {
         func drawBaseMap(_ context: UIGraphicsPDFRendererContext) {
             context.beginPage()
             let cg = context.cgContext
-            drawTitle("\(satellite.name) — OSCARLOCATOR Base Map",
-                      subtitle: "\(south ? "South" : "North") polar azimuthal-equidistant sheet · QTH \(observer.name)  \(String(format: "%.3f", observer.latitude))°, \(String(format: "%.3f", observer.longitude))°")
+            drawTitle(String(localized: "\(satellite.name) — OSCARLOCATOR Base Map"),
+                      subtitle: String(localized: "\(south ? String(localized: "South") : String(localized: "North")) polar azimuthal-equidistant sheet · QTH \(observer.name)  \(String(format: "%.3f", observer.latitude))°, \(String(format: "%.3f", observer.longitude))°"))
             drawFrame(cg)
             for coast in WorldMapData.coastlines {
                 strokeGeo(coast.map { ($0.1, $0.0) }, color: .black, width: 0.75)
@@ -1085,7 +1085,7 @@ struct OrbitExportService {
                 UIColor.systemOrange.setFill(); cg.fillEllipse(in:CGRect(x:q.x-4,y:q.y-4,width:8,height:8))
                 ("QTH" as NSString).draw(at: CGPoint(x:q.x+6,y:q.y-5), withAttributes:[.font:UIFont.boldSystemFont(ofSize:7),.foregroundColor:UIColor.systemOrange])
             }
-            drawFooter("BASE MAP — Print on paper/card. Overlays are same-scale transparencies. Longitude spokes and latitude-distance rings use the same polar convention as the on-screen simulator.")
+            drawFooter(String(localized: "BASE MAP — Print on paper/card. Overlays are same-scale transparencies. Longitude spokes and latitude-distance rings use the same polar convention as the on-screen simulator."))
         }
 
         func drawRangeCircle(_ context: UIGraphicsPDFRendererContext) {
@@ -1098,8 +1098,8 @@ struct OrbitExportService {
             // sheet's distortion for most stations. Matches desktop OSCARLOCATOR.
             let drawnDeg = min(90, max(0, footprintDeg * 1.065))
             let footprintR = radius * CGFloat(drawnDeg / 90)
-            drawTitle("\(satellite.name) — OSCARLOCATOR Range Circle Overlay",
-                      subtitle: String(format: "Mean altitude %.0f km · range-circle angular radius %.1f° (~%.0f km along Earth)", meanAltitude, footprintDeg, footprintDeg * .pi / 180 * 6378.135))
+            drawTitle(String(localized: "\(satellite.name) — OSCARLOCATOR Range Circle Overlay"),
+                      subtitle: String(format: String(localized: "Mean altitude %.0f km · range-circle angular radius %.1f° (~%.0f km along Earth)"), meanAltitude, footprintDeg, footprintDeg * .pi / 180 * 6378.135))
             drawFrame(cg, rings: false, spokes: false)
             cg.setStrokeColor(UIColor.systemGray2.cgColor); cg.setLineWidth(0.55)
             for az in stride(from: 0.0, to: 360.0, by: 15.0) {
@@ -1112,7 +1112,7 @@ struct OrbitExportService {
             cg.move(to:CGPoint(x:center.x-8,y:center.y)); cg.addLine(to:CGPoint(x:center.x+8,y:center.y))
             cg.move(to:CGPoint(x:center.x,y:center.y-8)); cg.addLine(to:CGPoint(x:center.x,y:center.y+8)); cg.strokePath()
             if !cleanTransparencies {
-                drawFooter("RANGE CIRCLE — Print on transparency at 100%. Pin the center cross over the map center. The satellite is geometrically in range while the path-arc overlay lies inside the red circle; AOS/LOS occur where the arc crosses it.")
+                drawFooter(String(localized: "RANGE CIRCLE — Print on transparency at 100%. Pin the center cross over the map center. The satellite is geometrically in range while the path-arc overlay lies inside the red circle; AOS/LOS occur where the arc crosses it."))
             }
         }
 
@@ -1132,8 +1132,8 @@ struct OrbitExportService {
             let canonical = rawTrack.map { ($0.1, wrappedLon($0.2 - nodeLon)) }
             let rates = LearnMath.j2Rates(meanMotionRevDay: satellite.meanMotionRevPerDay, inclinationDeg: satellite.inclinationDeg, eccentricity: satellite.eccentricity)
             let shift = -360 * periodSeconds / siderealDay + rates.nodeDegDay * periodSeconds / 86400
-            drawTitle("\(satellite.name) — OSCARLOCATOR Path Arc Overlay",
-                      subtitle: String(format: "Inclination %.1f° · period %.1f min · successive node shift %.1f° %@ per orbit", satellite.inclinationDeg, satellite.periodMinutes, abs(shift), shift < 0 ? "W" : "E"))
+            drawTitle(String(localized: "\(satellite.name) — OSCARLOCATOR Path Arc Overlay"),
+                      subtitle: String(format: String(localized: "Inclination %.1f° · period %.1f min · successive node shift %.1f° %@ per orbit"), satellite.inclinationDeg, satellite.periodMinutes, abs(shift), shift < 0 ? "W" : "E"))
             drawFrame(cg, rings: true, spokes: false)
             strokeGeo(canonical, color: .systemBlue, width: 2.6)
             // Minute marks after the ascending node: a small perpendicular tick each
@@ -1184,7 +1184,7 @@ struct OrbitExportService {
             arrow.addLine(to: CGPoint(x: eqTip.x - ah*0.6, y: eqTip.y - eqSign*ah))
             arrow.addLine(to: CGPoint(x: eqTip.x + ah*0.6, y: eqTip.y - eqSign*ah))
             arrow.close(); UIColor.systemRed.setFill(); arrow.fill()
-            (south ? "EQX · 0 min (descending node)" : "EQX · 0 min (ascending node)" as NSString)
+            ((south ? String(localized: "EQX · 0 min (descending node)") : String(localized: "EQX · 0 min (ascending node)")) as NSString)
                 .draw(at: CGPoint(x: eqTip.x + 6, y: eqTip.y - eqSign*14),
                       withAttributes: [.font: UIFont.boldSystemFont(ofSize: 7), .foregroundColor: UIColor.systemRed])
 
@@ -1192,10 +1192,10 @@ struct OrbitExportService {
             // between successive passes (node drift = Earth rotation + J2 regression).
             let west = shift < 0
             let ccw = south ? west : !west
-            let sense = ccw ? "counter-clockwise" : "clockwise"
-            let geo = west ? "west" : "east"
+            let sense = ccw ? String(localized: "counter-clockwise") : String(localized: "clockwise")
+            let geo = west ? String(localized: "west") : String(localized: "east")
             if !cleanTransparencies {
-                let rotText = String(format: "Rotate sheet %.1f° %@ (node moves %@) each pass", abs(shift), sense, geo)
+                let rotText = String(format: String(localized: "Rotate sheet %.1f° %@ (node moves %@) each pass"), abs(shift), sense, geo)
                 let attrs: [NSAttributedString.Key: Any] = [.font: UIFont.boldSystemFont(ofSize: 10), .foregroundColor: UIColor.systemRed]
                 let sz = (rotText as NSString).size(withAttributes: attrs)
                 (rotText as NSString).draw(at: CGPoint(x: center.x - sz.width/2, y: center.y - radius - 22), withAttributes: attrs)
@@ -1213,7 +1213,7 @@ struct OrbitExportService {
                 head.close(); UIColor.systemRed.setFill(); head.fill()
             }
             if !cleanTransparencies {
-                drawFooter(String(format: "PATH ARC — Print on transparency at 100%%. Lay over the base map with centers aligned and the EQX arrow at the node longitude from Reference Orbits, then rotate the sheet %.1f° %@ about the center for each successive pass. Ticks count minutes after the EQX; labeled marks every %d min.", abs(shift), sense, labelStep))
+                drawFooter(String(format: String(localized: "PATH ARC — Print on transparency at 100%%. Lay over the base map with centers aligned and the EQX arrow at the node longitude from Reference Orbits, then rotate the sheet %.1f° %@ about the center for each successive pass. Ticks count minutes after the EQX; labeled marks every %d min."), abs(shift), sense, labelStep))
             }
         }
 
@@ -1304,28 +1304,28 @@ struct OrbitExportService {
 
         func drawQTHBaseMap(_ context: UIGraphicsPDFRendererContext) {
             context.beginPage(); let cg = context.cgContext
-            drawTitle("\(satellite.name) — OSCARLOCATOR Base Map",
-                      subtitle: String(format: "Azimuthal-equidistant map centered on %@ (%.3f°, %.3f°) — rings are elevation at %.0f km", observer.name, observer.latitude, observer.longitude, meanAlt))
+            drawTitle(String(localized: "\(satellite.name) — OSCARLOCATOR Base Map"),
+                      subtitle: String(format: String(localized: "Azimuthal-equidistant map centered on %@ (%.3f°, %.3f°) — rings are elevation at %.0f km"), observer.name, observer.latitude, observer.longitude, meanAlt))
             drawQTHFrame(cg, altKm: meanAlt, elevationRings: true, kmRings: false)
             for coast in WorldMapData.coastlines {
                 qStrokeGeo(coast.map { ($0.1, $0.0) }, qlat: observer.latitude, qlon: observer.longitude, color: .black, width: 0.6)
             }
             centerCross(cg, color: .systemOrange)
             ("QTH" as NSString).draw(at: CGPoint(x:center.x+8,y:center.y+4), withAttributes:[.font:UIFont.boldSystemFont(ofSize:7),.foregroundColor:UIColor.systemOrange])
-            drawFooter("QTH BASE MAP — Print on paper/card at 100%. Center is your station; rings are the satellite's elevation angle (0° ring is its range-circle edge), spokes are azimuth (N up). Register overlays on the center cross and rim ticks.")
+            drawFooter(String(localized: "QTH BASE MAP — Print on paper/card at 100%. Center is your station; rings are the satellite's elevation angle (0° ring is its range-circle edge), spokes are azimuth (N up). Register overlays on the center cross and rim ticks."))
         }
         func drawQTHRange(_ context: UIGraphicsPDFRendererContext) {
             context.beginPage(); let cg = context.cgContext
             let footDeg = FeatureEngine.footprintRadiusDegrees(altitudeKm: meanAlt)
-            drawTitle("\(satellite.name) — OSCARLOCATOR Range Circle Overlay",
-                      subtitle: String(format: "Range-circle radius %.1f° (~%.0f km) at %.0f km — concentric on the QTH-centered sheet", footDeg, footDeg*kmPerDeg, meanAlt))
+            drawTitle(String(localized: "\(satellite.name) — OSCARLOCATOR Range Circle Overlay"),
+                      subtitle: String(format: String(localized: "Range-circle radius %.1f° (~%.0f km) at %.0f km — concentric on the QTH-centered sheet"), footDeg, footDeg*kmPerDeg, meanAlt))
             drawQTHFrame(cg, altKm: meanAlt, elevationRings: false, kmRings: true)
             let fr = radius*CGFloat(min(footDeg, qthReach)/qthReach)
             cg.setStrokeColor(UIColor.systemRed.cgColor); cg.setLineWidth(3.0)
             cg.strokeEllipse(in: CGRect(x:center.x-fr,y:center.y-fr,width:2*fr,height:2*fr))
             centerCross(cg, color: .black)
             if !cleanTransparencies {
-                drawFooter("QTH RANGE CIRCLE — Print on transparency at 100%. Pin the center cross over the QTH at the base-map center. The satellite is in range while the path-arc lies inside the red circle; inner rings are ground distance, spokes are azimuth.")
+                drawFooter(String(localized: "QTH RANGE CIRCLE — Print on transparency at 100%. Pin the center cross over the QTH at the base-map center. The satellite is in range while the path-arc lies inside the red circle; inner rings are ground distance, spokes are azimuth."))
             }
         }
         func drawQTHPathArc(_ context: UIGraphicsPDFRendererContext) {
@@ -1340,8 +1340,8 @@ struct OrbitExportService {
             let canonical = rawTrack.map { ($0.1, wrappedLon($0.2 - nodeLon)) }
             let rates = LearnMath.j2Rates(meanMotionRevDay: satellite.meanMotionRevPerDay, inclinationDeg: satellite.inclinationDeg, eccentricity: satellite.eccentricity)
             let shift = -360 * periodSeconds / siderealDay + rates.nodeDegDay * periodSeconds / 86400
-            drawTitle("\(satellite.name) — OSCARLOCATOR Path Arc Overlay",
-                      subtitle: String(format: "Ground track projected for a QTH at %.1f° latitude · period %.1f min · advance %.1f° %@ per pass", observer.latitude, satellite.periodMinutes, abs(shift), shift < 0 ? "W" : "E"))
+            drawTitle(String(localized: "\(satellite.name) — OSCARLOCATOR Path Arc Overlay"),
+                      subtitle: String(format: String(localized: "Ground track projected for a QTH at %.1f° latitude · period %.1f min · advance %.1f° %@ per pass"), observer.latitude, satellite.periodMinutes, abs(shift), shift < 0 ? "W" : "E"))
             drawQTHFrame(cg, altKm: meanAlt, elevationRings: false, kmRings: false)
             // canonical track as seen from a QTH at (observer.lat, 0)
             let trackPath = UIBezierPath(); var open = false; var prev: CGPoint?
@@ -1382,20 +1382,20 @@ struct OrbitExportService {
             }
             if let eqp = qpoint(observer.latitude, 0, 0, 0) {
                 UIColor.systemRed.setFill(); cg.fillEllipse(in: CGRect(x:eqp.x-4,y:eqp.y-4,width:8,height:8))
-                (asc ? "EQX · 0 min (asc)" : "EQX · 0 min (desc)" as NSString).draw(at: CGPoint(x:eqp.x+6,y:eqp.y-6), withAttributes:[.font:UIFont.boldSystemFont(ofSize:7),.foregroundColor:UIColor.systemRed])
+                ((asc ? String(localized: "EQX · 0 min (asc)") : String(localized: "EQX · 0 min (desc)")) as NSString).draw(at: CGPoint(x:eqp.x+6,y:eqp.y-6), withAttributes:[.font:UIFont.boldSystemFont(ofSize:7),.foregroundColor:UIColor.systemRed])
             }
             if !cleanTransparencies {
                 let west = shift < 0
-                let sense = west ? "counter-clockwise" : "clockwise"
-                drawFooter(String(format: "QTH PATH ARC — Print on transparency at 100%%. Pin the center cross over the QTH, align the EQX to the node longitude from Reference Orbits, then rotate the arc %.1f° %@ about the center for each successive pass. Ticks are minutes after the EQX; labels every %d min.", abs(shift), sense, labelStep))
+                let sense = west ? String(localized: "counter-clockwise") : String(localized: "clockwise")
+                drawFooter(String(format: String(localized: "QTH PATH ARC — Print on transparency at 100%%. Pin the center cross over the QTH, align the EQX to the node longitude from Reference Orbits, then rotate the arc %.1f° %@ about the center for each successive pass. Ticks are minutes after the EQX; labels every %d min."), abs(shift), sense, labelStep))
             }
         }
 
         func drawQTHCombined(_ context: UIGraphicsPDFRendererContext) {
             context.beginPage(); let cg = context.cgContext
             let footDeg = FeatureEngine.footprintRadiusDegrees(altitudeKm: meanAlt)
-            drawTitle("\(satellite.name) — OSCARLOCATOR — Map + Range Circle at QTH",
-                      subtitle: String(format: "Range circle over %@ (%.3f°, %.3f°) — radius %.1f° (~%.0f km) at %.0f km", observer.name, observer.latitude, observer.longitude, footDeg, footDeg*kmPerDeg, meanAlt))
+            drawTitle(String(localized: "\(satellite.name) — OSCARLOCATOR — Map + Range Circle at QTH"),
+                      subtitle: String(format: String(localized: "Range circle over %@ (%.3f°, %.3f°) — radius %.1f° (~%.0f km) at %.0f km"), observer.name, observer.latitude, observer.longitude, footDeg, footDeg*kmPerDeg, meanAlt))
             drawQTHFrame(cg, altKm: meanAlt, elevationRings: true, kmRings: false)
             for coast in WorldMapData.coastlines {
                 qStrokeGeo(coast.map { ($0.1, $0.0) }, qlat: observer.latitude, qlon: observer.longitude, color: .black, width: 0.6)
@@ -1405,7 +1405,7 @@ struct OrbitExportService {
             cg.strokeEllipse(in: CGRect(x:center.x-fr,y:center.y-fr,width:2*fr,height:2*fr))
             centerCross(cg, color: .systemOrange)
             ("QTH" as NSString).draw(at: CGPoint(x:center.x+8,y:center.y+4), withAttributes:[.font:UIFont.boldSystemFont(ofSize:7),.foregroundColor:UIColor.systemOrange])
-            drawFooter("QTH MAP + RANGE — Print on paper/card at 100%. The red circle is the satellite's range circle centered on your station; rings are elevation, spokes are azimuth. Use the path-arc overlay to see when the satellite enters this circle.")
+            drawFooter(String(localized: "QTH MAP + RANGE — Print on paper/card at 100%. The red circle is the satellite's range circle centered on your station; rings are elevation, spokes are azimuth. Use the path-arc overlay to see when the satellite enters this circle."))
         }
 
         return renderer.pdfData { context in
@@ -1431,34 +1431,34 @@ struct OrbitExportService {
         let page = CGRect(x: 0, y: 0, width: 612, height: 792)
         let renderer = UIGraphicsPDFRenderer(bounds: page)
         let pages: [(String, String, [(String, String)])] = [
-            ("1. Orbits", "The geometry behind satellite motion", [
-                ("Kepler", "Equal areas are swept in equal times. A spacecraft moves fastest near perigee and slowest near apogee."),
-                ("Period", "T = 2*pi*sqrt(a^3/mu). Higher circular orbits have longer periods and lower speed."),
-                ("Elements", "Inclination sets latitude reach; RAAN rotates the plane; argument of perigee rotates the ellipse; mean anomaly sets position at epoch."),
-                ("Shared lab orbit", labOrbit.map { String(format: "OSCARLOCATOR lab: altitude %.0f km, e %.3f, inclination %.1f deg, RAAN %.1f deg, arg. perigee %.1f deg, mean anomaly %.1f deg.", $0.altitudeKm, $0.eccentricity, $0.inclinationDeg, $0.raanDeg, $0.argumentOfPerigeeDeg, $0.meanAnomalyDeg) } ?? "No shared OSCARLOCATOR lab orbit was saved when this handout was generated."),
-                ("J2", "Earth's equatorial bulge causes nodal and apsidal precession. Near 98 degrees in LEO, nodal drift can be Sun-synchronous."),
-                ("Decay", "Low-orbit lifetime depends strongly on perigee, atmospheric density, drag and solar activity. OrbitDeck uses n-dot when usable, then B* as fallback.")
+            (String(localized: "1. Orbits"), String(localized: "The geometry behind satellite motion"), [
+                (String(localized: "Kepler"), String(localized: "Equal areas are swept in equal times. A spacecraft moves fastest near perigee and slowest near apogee.")),
+                (String(localized: "Period"), String(localized: "T = 2*pi*sqrt(a^3/mu). Higher circular orbits have longer periods and lower speed.")),
+                (String(localized: "Elements"), String(localized: "Inclination sets latitude reach; RAAN rotates the plane; argument of perigee rotates the ellipse; mean anomaly sets position at epoch.")),
+                (String(localized: "Shared lab orbit"), labOrbit.map { String(format: String(localized: "OSCARLOCATOR lab: altitude %.0f km, e %.3f, inclination %.1f deg, RAAN %.1f deg, arg. perigee %.1f deg, mean anomaly %.1f deg."), $0.altitudeKm, $0.eccentricity, $0.inclinationDeg, $0.raanDeg, $0.argumentOfPerigeeDeg, $0.meanAnomalyDeg) } ?? String(localized: "No shared OSCARLOCATOR lab orbit was saved when this handout was generated.")),
+                (String(localized: "J2"), String(localized: "Earth's equatorial bulge causes nodal and apsidal precession. Near 98 degrees in LEO, nodal drift can be Sun-synchronous.")),
+                (String(localized: "Decay"), String(localized: "Low-orbit lifetime depends strongly on perigee, atmospheric density, drag and solar activity. OrbitDeck uses n-dot when usable, then B* as fallback."))
             ]),
-            ("2. Passes", "From ground track to what the operator sees", [
-                ("Footprint", "At altitude h, the horizon footprint half-angle is acos(Re/(Re+h)). Higher satellites cover more Earth at once."),
-                ("Elevation", "A high pass means the ground track comes close to your station. Low passes are longer paths through clutter and atmosphere."),
-                ("Pointing", "Azimuth and elevation change continuously from AOS through TCA to LOS. A horizon mask can represent trees, buildings or terrain."),
-                ("Sunlight", "A satellite is optically visible when it is sunlit while the observer is sufficiently dark and the satellite is above the local horizon."),
-                ("Mutual coverage", "A two-way satellite contact is geometrically possible only while both stations lie inside the satellite footprint at the same time.")
+            (String(localized: "2. Passes"), String(localized: "From ground track to what the operator sees"), [
+                (String(localized: "Footprint"), String(localized: "At altitude h, the horizon footprint half-angle is acos(Re/(Re+h)). Higher satellites cover more Earth at once.")),
+                (String(localized: "Elevation"), String(localized: "A high pass means the ground track comes close to your station. Low passes are longer paths through clutter and atmosphere.")),
+                (String(localized: "Pointing"), String(localized: "Azimuth and elevation change continuously from AOS through TCA to LOS. A horizon mask can represent trees, buildings or terrain.")),
+                (String(localized: "Sunlight"), String(localized: "A satellite is optically visible when it is sunlit while the observer is sufficiently dark and the satellite is above the local horizon.")),
+                (String(localized: "Mutual coverage"), String(localized: "A two-way satellite contact is geometrically possible only while both stations lie inside the satellite footprint at the same time."))
             ]),
-            ("3. Radio", "Doppler, transponders and link margin", [
-                ("Doppler", "Delta-f ~= -f*v_r/c. Approaching signals are heard high; receding signals are heard low."),
-                ("Linear birds", "Full-duplex operation keeps your own signal in the passband. Inverting transponders reverse the passband offset direction."),
-                ("Path loss", "FSPL grows with both distance and frequency. A pass generally improves toward TCA as slant range falls."),
-                ("Link budget", "Received power = EIRP - path loss - losses + receive gain. Margin above receiver sensitivity is the practical verdict."),
-                ("Polarization", "Faraday rotation can strongly rotate linear polarization at VHF. Circular polarization avoids orientation nulls but wrong-hand loss is severe.")
+            (String(localized: "3. Radio"), String(localized: "Doppler, transponders and link margin"), [
+                (String(localized: "Doppler"), String(localized: "Delta-f ~= -f*v_r/c. Approaching signals are heard high; receding signals are heard low.")),
+                (String(localized: "Linear birds"), String(localized: "Full-duplex operation keeps your own signal in the passband. Inverting transponders reverse the passband offset direction.")),
+                (String(localized: "Path loss"), String(localized: "FSPL grows with both distance and frequency. A pass generally improves toward TCA as slant range falls.")),
+                (String(localized: "Link budget"), String(localized: "Received power = EIRP - path loss - losses + receive gain. Margin above receiver sensitivity is the practical verdict.")),
+                (String(localized: "Polarization"), String(localized: "Faraday rotation can strongly rotate linear polarization at VHF. Circular polarization avoids orientation nulls but wrong-hand loss is severe."))
             ]),
-            ("4. Operating", "A compact satellite-operating checklist", [
-                ("Before", "Refresh elements, verify mode/transponder, find the pass, inspect max elevation and AOS/LOS azimuth, and check local obstructions."),
-                ("At AOS", "Start listening early, use full duplex when possible, identify Doppler direction, and avoid transmitting until you can hear the satellite."),
-                ("During", "Track antenna pointing, tune smoothly through Doppler, use minimum power needed, and leave room for other stations."),
-                ("After", "Log UTC, satellite, grid, mode and stations worked. Submit public status only when you intend to publish your callsign/grid."),
-                ("Station", "QTH: \(observer.name)  \(String(format: "%.4f", observer.latitude)), \(String(format: "%.4f", observer.longitude)). Generated by OrbitDeck iOS.")
+            (String(localized: "4. Operating"), String(localized: "A compact satellite-operating checklist"), [
+                (String(localized: "Before"), String(localized: "Refresh elements, verify mode/transponder, find the pass, inspect max elevation and AOS/LOS azimuth, and check local obstructions.")),
+                (String(localized: "At AOS"), String(localized: "Start listening early, use full duplex when possible, identify Doppler direction, and avoid transmitting until you can hear the satellite.")),
+                (String(localized: "During"), String(localized: "Track antenna pointing, tune smoothly through Doppler, use minimum power needed, and leave room for other stations.")),
+                (String(localized: "After"), String(localized: "Log UTC, satellite, grid, mode and stations worked. Submit public status only when you intend to publish your callsign/grid.")),
+                (String(localized: "Station"), String(localized: "QTH: \(observer.name)  \(String(format: "%.4f", observer.latitude)), \(String(format: "%.4f", observer.longitude)). Generated by OrbitDeck iOS."))
             ])
         ]
         return renderer.pdfData { context in
@@ -1470,14 +1470,14 @@ struct OrbitExportService {
                     let style = NSMutableParagraphStyle(); style.lineSpacing = 3
                     (text as NSString).draw(in: CGRect(x: margin, y: y, width: page.width - 2*margin, height: height), withAttributes: [.font:font,.foregroundColor:color,.paragraphStyle:style])
                 }
-                draw("OrbitDeck Satellite Classroom Handout", font: .boldSystemFont(ofSize: 18), height: 28); y += 30
+                draw(String(localized: "OrbitDeck Satellite Classroom Handout"), font: .boldSystemFont(ofSize: 18), height: 28); y += 30
                 draw(item.0, font: .boldSystemFont(ofSize: 24), height: 34); y += 38
                 draw(item.1, font: .systemFont(ofSize: 11), color: .secondaryLabel, height: 34); y += 44
                 for (title, body) in item.2 {
                     draw(title, font: .boldSystemFont(ofSize: 13), height: 20); y += 21
                     draw(body, font: .systemFont(ofSize: 10), height: 62); y += 68
                 }
-                draw("Page \(index + 1) of \(pages.count) - educational planning material, not a substitute for authoritative orbital or safety data.", font: .systemFont(ofSize: 8), color: .secondaryLabel, height: 20)
+                draw(String(localized: "Page \(index + 1) of \(pages.count) - educational planning material, not a substitute for authoritative orbital or safety data."), font: .systemFont(ofSize: 8), color: .secondaryLabel, height: 20)
             }
         }
 #else
@@ -1514,11 +1514,11 @@ struct OrbitExportService {
         let visible = FeatureEngine.historyWindow(samples, lower: lower, upper: upper)
         let subtitle: String
         if let first = visible.first?.epoch, let last = visible.last?.epoch {
-            subtitle = "Space-Track element history · \(human(first)) through \(human(last)) UTC · \(visible.count) archived element sets"
+            subtitle = String(localized: "Space-Track element history · \(human(first)) through \(human(last)) UTC · \(visible.count) archived element sets")
         } else {
-            subtitle = "Space-Track element history · no samples in the selected window"
+            subtitle = String(localized: "Space-Track element history · no samples in the selected window")
         }
-        return planningReportPDF(title: "\(satellite.name) — orbital history",
+        return planningReportPDF(title: String(localized: "\(satellite.name) — orbital history"),
                                  subtitle: subtitle, csvText: orbitalHistorySummaryCSV(visible))
     }
 
@@ -1611,7 +1611,7 @@ struct OrbitExportService {
     }
 
 
-    static func planningReportPDF(title: String, subtitle: String, csvText: String) -> Data {
+    static func planningReportPDF(title: String, subtitle: String, csvText: String, columnTitles: [String]? = nil) -> Data {
 #if canImport(UIKit)
         let page = CGRect(x: 0, y: 0, width: 792, height: 612) // US Letter landscape
         let rows = parseCSV(csvText)
@@ -1625,8 +1625,14 @@ struct OrbitExportService {
             let subFont = UIFont.systemFont(ofSize: 9)
             let paragraph = NSMutableParagraphStyle()
             paragraph.lineBreakMode = .byTruncatingTail
-            let header = rows.first ?? []
-            let body = Array(rows.dropFirst())
+            // Translate presentation headers only. Keep the CSV field names stable for other apps.
+            func columnTitle(_ field: String) -> String {
+                Bundle.main.localizedString(forKey: "report.column." + field, value: field, table: nil)
+            }
+            let header = columnTitles ?? (rows.first ?? []).map(columnTitle)
+            let body = rows.dropFirst().map { row in
+                row.first == "date_utc" && row.dropFirst().first == "eclipses" ? row.map(columnTitle) : row
+            }
             let colCount = max(1, header.count)
             let colWidth = usableWidth / CGFloat(colCount)
             let rowHeight: CGFloat = 18
@@ -1638,7 +1644,7 @@ struct OrbitExportService {
             func drawPageHeader(_ pageIndex: Int) {
                 (title as NSString).draw(in: CGRect(x: margin, y: 28, width: usableWidth, height: 28), withAttributes: [.font: titleFont, .foregroundColor: UIColor.label])
                 (subtitle as NSString).draw(in: CGRect(x: margin, y: 60, width: usableWidth, height: 25), withAttributes: [.font: subFont, .foregroundColor: UIColor.secondaryLabel])
-                let footer = "OrbitDeck iOS planning report · page \(pageIndex + 1) of \(pageCount)"
+                let footer = String(localized: "OrbitDeck iOS planning report · page \(pageIndex + 1) of \(pageCount)")
                 (footer as NSString).draw(in: CGRect(x: margin, y: page.height - 28, width: usableWidth, height: 14), withAttributes: [.font: UIFont.systemFont(ofSize: 7), .foregroundColor: UIColor.secondaryLabel])
             }
             func drawRow(_ cells: [String], y: CGFloat, headerRow: Bool) {
@@ -1801,8 +1807,8 @@ struct OrbitExportService {
         let margin: CGFloat = 42
         let usable = page.width - margin * 2
         let muted = UIColor.secondaryLabel
-        ("\(satellite.name) — illumination" as NSString).draw(in: CGRect(x: margin, y: 38, width: usable, height: 28), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 20), .foregroundColor: UIColor.label])
-        ("Bright = sunlit, dark = Earth shadow. Day vs minutes into one orbit over \(raster.days) days from \(human(generatedAt)) UTC. \(raster.rowsPerOrbit) samples/orbit." as NSString).draw(in: CGRect(x: margin, y: 72, width: usable, height: 32), withAttributes: [.font: UIFont.systemFont(ofSize: 9.2), .foregroundColor: muted])
+        (String(localized: "\(satellite.name) — illumination") as NSString).draw(in: CGRect(x: margin, y: 38, width: usable, height: 28), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 20), .foregroundColor: UIColor.label])
+        (String(localized: "Bright = sunlit, dark = Earth shadow. Day vs minutes into one orbit over \(raster.days) days from \(human(generatedAt)) UTC. \(raster.rowsPerOrbit) samples/orbit.") as NSString).draw(in: CGRect(x: margin, y: 72, width: usable, height: 32), withAttributes: [.font: UIFont.systemFont(ofSize: 9.2), .foregroundColor: muted])
 
         let chart = CGRect(x: 68, y: 126, width: 500, height: 420)
         let cg = context.cgContext
@@ -1820,8 +1826,8 @@ struct OrbitExportService {
         cg.setStrokeColor(UIColor.systemGray.cgColor); cg.setLineWidth(0.7); cg.stroke(chart)
         ("0" as NSString).draw(at: CGPoint(x: chart.minX-18, y: chart.maxY-8), withAttributes: [.font:UIFont.systemFont(ofSize:7),.foregroundColor:muted])
         (String(format:"%.0f", raster.periodMinutes) as NSString).draw(at: CGPoint(x: chart.minX-29, y: chart.minY-5), withAttributes: [.font:UIFont.systemFont(ofSize:7),.foregroundColor:muted])
-        ("minutes into orbit" as NSString).draw(in:CGRect(x:8,y:chart.midY-45,width:55,height:90),withAttributes:[.font:UIFont.systemFont(ofSize:7),.foregroundColor:muted])
-        ("days from start" as NSString).draw(in:CGRect(x:chart.midX-60,y:chart.maxY+8,width:120,height:14),withAttributes:[.font:UIFont.systemFont(ofSize:8),.foregroundColor:muted])
+        (String(localized: "minutes into orbit") as NSString).draw(in:CGRect(x:8,y:chart.midY-45,width:55,height:90),withAttributes:[.font:UIFont.systemFont(ofSize:7),.foregroundColor:muted])
+        (String(localized: "days from start") as NSString).draw(in:CGRect(x:chart.midX-60,y:chart.maxY+8,width:120,height:14),withAttributes:[.font:UIFont.systemFont(ofSize:8),.foregroundColor:muted])
 
         let bars = CGRect(x: 68, y: 596, width: 500, height: 82)
         cg.setStrokeColor(UIColor.systemGray4.cgColor); cg.stroke(bars)
@@ -1831,10 +1837,10 @@ struct OrbitExportService {
             cg.setFillColor(UIColor.systemBlue.cgColor)
             cg.fill(CGRect(x: bars.minX + CGFloat(day) * bars.width / CGFloat(raster.days), y: bars.maxY - h, width: max(0.7, bars.width / CGFloat(raster.days) - 0.2), height: h))
         }
-        ("Eclipse % / orbit" as NSString).draw(in:CGRect(x:margin,y:570,width:120,height:15),withAttributes:[.font:UIFont.boldSystemFont(ofSize:8),.foregroundColor:UIColor.label])
+        (String(localized: "Eclipse % / orbit") as NSString).draw(in:CGRect(x:margin,y:570,width:120,height:15),withAttributes:[.font:UIFont.boldSystemFont(ofSize:8),.foregroundColor:UIColor.label])
         let mean = raster.meanSunlitFraction * 100
-        (String(format:"Mean sunlit fraction %.1f%% · mean eclipse fraction %.1f%% per orbit",mean,100-mean) as NSString).draw(in:CGRect(x:margin,y:704,width:usable,height:18),withAttributes:[.font:UIFont.boldSystemFont(ofSize:10),.foregroundColor:UIColor.label])
-        ("Solid bright bands are full-Sun seasons; repeating dark bands show eclipse duration and are useful for spacecraft power-budget planning." as NSString).draw(in:CGRect(x:margin,y:727,width:usable,height:28),withAttributes:[.font:UIFont.systemFont(ofSize:8.5),.foregroundColor:muted])
+        (String(format:String(localized: "Mean sunlit fraction %.1f%% · mean eclipse fraction %.1f%% per orbit"),mean,100-mean) as NSString).draw(in:CGRect(x:margin,y:704,width:usable,height:18),withAttributes:[.font:UIFont.boldSystemFont(ofSize:10),.foregroundColor:UIColor.label])
+        (String(localized: "Solid bright bands are full-Sun seasons; repeating dark bands show eclipse duration and are useful for spacecraft power-budget planning.") as NSString).draw(in:CGRect(x:margin,y:727,width:usable,height:28),withAttributes:[.font:UIFont.systemFont(ofSize:8.5),.foregroundColor:muted])
     }
 
     private static func drawProgressionPages(
@@ -1861,10 +1867,10 @@ struct OrbitExportService {
             let d1 = min(days, d0 + rowsPerPage)
             context.beginPage()
             let margin: CGFloat = 42, usable = page.width - 84
-            let title = d0 == 0 ? "\(satellite.name) — pass progression" : "\(satellite.name) — pass progression (continued)"
+            let title = d0 == 0 ? String(localized: "\(satellite.name) — pass progression") : String(localized: "\(satellite.name) — pass progression (continued)")
             (title as NSString).draw(in:CGRect(x:margin,y:38,width:usable,height:26),withAttributes:[.font:UIFont.boldSystemFont(ofSize:d0 == 0 ? 20 : 14),.foregroundColor:UIColor.label])
             if d0 == 0 {
-                ("\(days)-day progression from \(human(generatedAt)) UTC · station \(observer.name) · minimum elevation \(String(format:"%.0f",minElevation))° · \(passes.count) passes. Each lane is one UTC day; bars are positioned by AOS→LOS and colored by max elevation." as NSString).draw(in:CGRect(x:margin,y:70,width:usable,height:38),withAttributes:[.font:UIFont.systemFont(ofSize:9),.foregroundColor:UIColor.secondaryLabel])
+                (String(localized: "\(days)-day progression from \(human(generatedAt)) UTC · station \(observer.name) · minimum elevation \(String(format:"%.0f",minElevation))° · \(passes.count) passes. Each lane is one UTC day; bars are positioned by AOS→LOS and colored by max elevation.") as NSString).draw(in:CGRect(x:margin,y:70,width:usable,height:38),withAttributes:[.font:UIFont.systemFont(ofSize:9),.foregroundColor:UIColor.secondaryLabel])
             }
             let chart = CGRect(x: 104, y: d0 == 0 ? 126 : 90, width: 450, height: 590)
             let laneH = chart.height / CGFloat(d1-d0)
@@ -1895,15 +1901,15 @@ struct OrbitExportService {
                 let x=chart.minX+CGFloat(hour)/24*chart.width
                 (String(format:"%02d",hour) as NSString).draw(at:CGPoint(x:x-6,y:chart.maxY+5),withAttributes:[.font:UIFont.systemFont(ofSize:7),.foregroundColor:UIColor.secondaryLabel])
             }
-            ("UTC time of day" as NSString).draw(in:CGRect(x:chart.midX-50,y:chart.maxY+20,width:100,height:14),withAttributes:[.font:UIFont.systemFont(ofSize:8),.foregroundColor:UIColor.secondaryLabel])
+            (String(localized: "UTC time of day") as NSString).draw(in:CGRect(x:chart.midX-50,y:chart.maxY+20,width:100,height:14),withAttributes:[.font:UIFont.systemFont(ofSize:8),.foregroundColor:UIColor.secondaryLabel])
         }
         guard includeTable, !passes.isEmpty else { return }
         context.beginPage()
         let margin: CGFloat=42, usable=page.width-84
-        ("\(satellite.name) — progression pass table" as NSString).draw(in:CGRect(x:margin,y:38,width:usable,height:26),withAttributes:[.font:UIFont.boldSystemFont(ofSize:17),.foregroundColor:UIColor.label])
+        (String(localized: "\(satellite.name) — progression pass table") as NSString).draw(in:CGRect(x:margin,y:38,width:usable,height:26),withAttributes:[.font:UIFont.boldSystemFont(ofSize:17),.foregroundColor:UIColor.label])
         var y: CGFloat=78
         let widths:[CGFloat]=[90,90,55,55,70,55,55]
-        let heads=["AOS UTC","LOS UTC","Dur","Max","TCA UTC","AOS az","LOS az"]
+        let heads=[String(localized: "AOS UTC"),String(localized: "LOS UTC"),String(localized: "Dur"),String(localized: "Max"),String(localized: "TCA UTC"),String(localized: "AOS az"),String(localized: "LOS az")]
         var x=margin
         for (h,w) in zip(heads,widths){(h as NSString).draw(in:CGRect(x:x,y:y,width:w,height:15),withAttributes:[.font:UIFont.boldSystemFont(ofSize:7.5),.foregroundColor:UIColor.label]);x+=w}
         y+=17
@@ -1991,8 +1997,8 @@ struct OrbitExportService {
         at date: Date
     ) -> Data {
         planningReportPDF(
-            title: "Celestial radio sources",
-            subtitle: "Station \(observer.name) · \(String(format: "%.3f", observer.latitude)), \(String(format: "%.3f", observer.longitude)) · \(human(date)) UTC",
+            title: String(localized: "Celestial radio sources"),
+            subtitle: String(localized: "Station \(observer.name) · \(String(format: "%.3f", observer.latitude)), \(String(format: "%.3f", observer.longitude)) · \(human(date)) UTC"),
             csvText: celestialBodiesCSV(points, observer: observer, at: date)
         )
     }
@@ -2019,8 +2025,8 @@ struct OrbitExportService {
         at date: Date
     ) -> Data {
         planningReportPDF(
-            title: "EME — moonbounce analysis",
-            subtitle: "Per-band analysis · station \(observer.name) · \(human(date)) UTC",
+            title: String(localized: "EME — moonbounce analysis"),
+            subtitle: String(localized: "Per-band analysis · station \(observer.name) · \(human(date)) UTC"),
             csvText: emeBandAnalysisCSV(rows, observer: observer, at: date)
         )
     }
@@ -2061,8 +2067,8 @@ struct OrbitExportService {
         thresholdKm: Double
     ) -> Data {
         planningReportPDF(
-            title: "Conjunction screening — \(primary.name) / \(secondary.name)",
-            subtitle: "Public GP awareness screen · \(String(format: "%.0f", hours)) h · threshold \(String(format: "%.0f", thresholdKm)) km · not collision-avoidance data",
+            title: String(localized: "Conjunction screening — \(primary.name) / \(secondary.name)"),
+            subtitle: String(localized: "Public GP awareness screen · \(String(format: "%.0f", hours)) h · threshold \(String(format: "%.0f", thresholdKm)) km · not collision-avoidance data"),
             csvText: conjunctionsCSV(events, primary: primary, secondary: secondary,
                                      hours: hours, thresholdKm: thresholdKm)
         )
@@ -2105,8 +2111,8 @@ struct OrbitExportService {
         pass: PredictedPass
     ) -> Data {
         planningReportPDF(
-            title: "\(satellite.name) — Doppler playbook",
-            subtitle: "\(transponder.description.isEmpty ? transponder.kind : transponder.description) · \(hold == "uplink" ? "fixed uplink" : "fixed downlink") · pass AOS \(human(pass.aos)) UTC",
+            title: String(localized: "\(satellite.name) — Doppler playbook"),
+            subtitle: String(localized: "\(transponder.description.isEmpty ? transponder.kind : transponder.description) · \(hold == "uplink" ? String(localized: "Fixed uplink") : String(localized: "Fixed downlink")) · pass AOS \(human(pass.aos)) UTC"),
             csvText: radioPlaybookCSV(rows, satellite: satellite, transponder: transponder, hold: hold)
         )
     }
@@ -2142,8 +2148,8 @@ struct OrbitExportService {
         days: Int
     ) -> Data {
         planningReportPDF(
-            title: "\(satellite.name) — eclipse ephemeris",
-            subtitle: "Umbral Earth-shadow planning · next \(days) day\(days == 1 ? "" : "s") · beta angle is orbit-plane/Sun geometry",
+            title: String(localized: "\(satellite.name) — eclipse ephemeris"),
+            subtitle: String(localized: "Umbral Earth-shadow planning · days: \(days) · beta angle is orbit-plane/Sun geometry"),
             csvText: satelliteEclipseCSV(periods: periods, daily: daily, satellite: satellite)
         )
     }
@@ -2162,9 +2168,15 @@ struct OrbitExportService {
 
     static func newLaunchesPDF(_ hits: [NewLaunchHit]) -> Data {
         planningReportPDF(
-            title: "New launches with documented transmitters",
-            subtitle: "SatNOGS launches & transmitters × CelesTrak by international designator · user-initiated discovery",
-            csvText: newLaunchesCSV(hits)
+            title: String(localized: "New launches with documented transmitters"),
+            subtitle: String(localized: "SatNOGS launch and transmitter records matched to CelesTrak by international designator"),
+            csvText: newLaunchesCSV(hits),
+            columnTitles: [
+                String(localized: "Object"), "NORAD", String(localized: "Temporary ID"),
+                String(localized: "International designator"), String(localized: "Launch date"), "SatNOGS ID",
+                String(localized: "Downlink (Hz)"), String(localized: "Mode"),
+                String(localized: "Transmitters"), String(localized: "Active transmitters"), String(localized: "In catalog")
+            ]
         )
     }
 
@@ -2201,9 +2213,9 @@ enum OrbitBackupError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .notABackup: "That file is not an OrbitDeck settings backup."
-        case .newerVersion(let v): "This backup was made by a newer OrbitDeck (format \(v)). Update the app, then try again."
-        case .empty: "The backup contains no settings OrbitDeck recognizes."
+        case .notABackup: String(localized: "That file is not an OrbitDeck settings backup.")
+        case .newerVersion(let v): String(localized: "This backup was made by a newer OrbitDeck (format \(v)). Update the app, then try again.")
+        case .empty: String(localized: "The backup contains no settings OrbitDeck recognizes.")
         }
     }
 }
@@ -2279,7 +2291,7 @@ enum OrbitBackupService {
         // on anything it can't encode, such as NaN or infinity; check first.
         guard JSONSerialization.isValidJSONObject(root) else {
             throw NSError(domain: "OrbitBackup", code: 1, userInfo: [NSLocalizedDescriptionKey:
-                "The backup couldn't be created: a setting holds a value that can't be saved as JSON."])
+                String(localized: "The backup couldn't be created: a setting holds a value that can't be saved as JSON.")])
         }
         return try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys])
     }
@@ -2556,30 +2568,30 @@ enum StationReportService {
         var sections = sats.compactMap { sat -> ReportSection? in
             guard let tle = TLEFormatter.lines(for: sat) else { return nil }
             let age = now.timeIntervalSince(sat.epoch) / 86400
-            let summary = String(format: "Epoch %@ (%.1f days old) · set %d · i %.2f° · e %.4f · %.1f min · %.0f × %.0f km",
+            let summary = String(format: String(localized: "Epoch %@ (%.1f days old) · set %d · i %.2f° · e %.4f · %.1f min · %.0f × %.0f km"),
                                  ODFormat.utc.string(from: sat.epoch), age, sat.elements.tleNumber,
                                  sat.inclinationDeg, sat.eccentricity, sat.periodMinutes, sat.perigeeKm, sat.apogeeKm)
             return ReportSection(heading: "\(sat.name) · NORAD \(sat.id)", lines: tle + [summary], monospaced: true)
         }
         let skipped = sats.filter { !TLEFormatter.isRepresentable($0.id) }
         if let note = TLEFormatter.skippedNote(skipped.count) {
-            sections.append(ReportSection(heading: "Not included",
+            sections.append(ReportSection(heading: String(localized: "Not included"),
                                           lines: [note] + skipped.map { "•  \($0.name) · NORAD \($0.id)" }))
         }
-        return textPDF(title: "Favorite satellites — element sets",
-                       subtitle: "\(sats.count) satellite\(sats.count == 1 ? "" : "s") · generated \(ODFormat.utc.string(from: now)). Two-line elements rebuilt from the loaded GP data; n-dot terms are written as zero (SGP4 doesn't use them). Refresh elements before precision work.",
-                       sections: sections, footer: "OrbitDeck iOS · keps export")
+        return textPDF(title: String(localized: "Favorite satellites — element sets"),
+                       subtitle: String(localized: "satellite count: \(sats.count) · generated \(ODFormat.utc.string(from: now)). Two-line elements rebuilt from the loaded GP data; n-dot terms are written as zero (SGP4 doesn't use them). Refresh elements before precision work."),
+                       sections: sections, footer: String(localized: "OrbitDeck iOS · keps export"))
     }
 
     /// One-page "Support AMSAT" sheet (text ported from CardSat's printed pitch page).
     static func supportAMSATPDF() -> Data {
-        textPDF(title: "Support AMSAT",
-                subtitle: "Keep amateur radio in space",
+        textPDF(title: String(localized: "Support AMSAT"),
+                subtitle: String(localized: "Keep amateur radio in space"),
                 sections: [
-                    ReportSection(heading: "", lines: ["AMSAT is the volunteer, nonprofit organization that keeps amateur radio in space — designing, building and operating satellites that any licensed ham can use."]),
-                    ReportSection(heading: "Why it matters", lines: ["Ham satellites give students, experimenters and emergency operators a hands-on path to space: FM repeaters and linear transponders you can work with modest gear, plus telemetry and STEM projects that put real spacecraft in classrooms."]),
-                    ReportSection(heading: "How you can help", lines: ["•  Join or renew your membership at amsat.org", "•  Donate to the satellite programs", "•  Get on the birds and mentor a newcomer", "•  Volunteer your skills", "•  Outside the US, support your national AMSAT group too"]),
-                    ReportSection(heading: "", lines: ["Every membership and donation directly funds the next generation of amateur satellites. The satellites OrbitDeck tracks exist because of AMSAT and volunteer satellite builders. 73 and good passes!"])
+                    ReportSection(heading: "", lines: [String(localized: "AMSAT is the volunteer, nonprofit organization that keeps amateur radio in space — designing, building and operating satellites that any licensed ham can use.")]),
+                    ReportSection(heading: String(localized: "Why it matters"), lines: [String(localized: "Ham satellites give students, experimenters and emergency operators a hands-on path to space: FM repeaters and linear transponders you can work with modest gear, plus telemetry and STEM projects that put real spacecraft in classrooms.")]),
+                    ReportSection(heading: String(localized: "How you can help"), lines: [String(localized: "•  Join or renew your membership at amsat.org"), String(localized: "•  Donate to the satellite programs"), String(localized: "•  Get on the birds and mentor a newcomer"), String(localized: "•  Volunteer your skills"), String(localized: "•  Outside the US, support your national AMSAT group too")]),
+                    ReportSection(heading: "", lines: [String(localized: "Every membership and donation directly funds the next generation of amateur satellites. The satellites OrbitDeck tracks exist because of AMSAT and volunteer satellite builders. 73 and good passes!")])
                 ],
                 footer: "OrbitDeck iOS · amsat.org",
                 qr: (payload: "https://www.amsat.org", caption: "amsat.org"))
@@ -2591,19 +2603,19 @@ enum StationReportService {
         let qrz = call.isEmpty ? "https://www.qrz.com" : "https://www.qrz.com/db/\(call)"
         var identity: [String] = []
         if !name.isEmpty { identity.append(name) }
-        if !grid.isEmpty { identity.append("Grid \(grid)") }
+        if !grid.isEmpty { identity.append(String(localized: "Grid \(grid)")) }
         identity.append(qrz)
-        return textPDF(title: call.isEmpty ? "Amateur Radio Contact" : call,
-                       subtitle: "Amateur radio contact card",
+        return textPDF(title: call.isEmpty ? String(localized: "Amateur Radio Contact") : call,
+                       subtitle: String(localized: "Amateur radio contact card"),
                        sections: [
                            ReportSection(heading: "", lines: identity),
-                           ReportSection(heading: "What is amateur radio?", lines: ["Amateur (\u{201C}ham\u{201D}) radio is a licensed hobby and service: operators use radio to talk across town or around the world, experiment with electronics, and provide communications in emergencies — no internet or phone network required."]),
-                           ReportSection(heading: "Radio… from space?", lines: ["Yes. Amateurs build and use their own satellites. Some carry FM repeaters you can work with a handheld and a small antenna; others carry linear transponders for SSB and CW. The International Space Station has ham gear too. Passes last only minutes, which is half the fun."]),
-                           ReportSection(heading: "How to get started", lines: ["•  Anyone can listen. To transmit, you need a license (in the US, no Morse code is required).", "•  Study, take a simple exam, get your callsign.", "•  Find a local club, or visit arrl.org (US) or your national society.", "•  For satellites specifically: amsat.org."]),
-                           ReportSection(heading: "", lines: ["Ask me about the satellite you just saw me work — I'm happy to show you how it works."])
+                           ReportSection(heading: String(localized: "What is amateur radio?"), lines: [String(localized: "Amateur (\u{201C}ham\u{201D}) radio is a licensed hobby and service: operators use radio to talk across town or around the world, experiment with electronics, and provide communications in emergencies — no internet or phone network required.")]),
+                           ReportSection(heading: String(localized: "Radio… from space?"), lines: [String(localized: "Yes. Amateurs build and use their own satellites. Some carry FM repeaters you can work with a handheld and a small antenna; others carry linear transponders for SSB and CW. The International Space Station has ham gear too. Passes last only minutes, which is half the fun.")]),
+                           ReportSection(heading: String(localized: "How to get started"), lines: [String(localized: "•  Anyone can listen. To transmit, you need a license (in the US, no Morse code is required)."), String(localized: "•  Study, take a simple exam, get your callsign."), String(localized: "•  Find a local club, or visit arrl.org (US) or your national society."), String(localized: "•  For satellites specifically: amsat.org.")]),
+                           ReportSection(heading: "", lines: [String(localized: "Ask me about the satellite you just saw me work — I'm happy to show you how it works.")])
                        ],
-                       footer: "OrbitDeck iOS · contact card",
-                       qr: (payload: qrz, caption: call.isEmpty ? "qrz.com" : "\(call) on QRZ"))
+                       footer: String(localized: "OrbitDeck iOS · contact card"),
+                       qr: (payload: qrz, caption: call.isEmpty ? "qrz.com" : String(localized: "\(call) on QRZ")))
     }
 }
 

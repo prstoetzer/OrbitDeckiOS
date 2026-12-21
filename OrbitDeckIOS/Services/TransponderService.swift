@@ -9,8 +9,8 @@ enum TransponderServiceError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .badResponse(let code): "SatNOGS returned HTTP \(code)."
-        case .invalidJSON: "SatNOGS returned an unexpected response."
+        case .badResponse(let code): String(localized: "SatNOGS returned HTTP \(code).")
+        case .invalidJSON: String(localized: "SatNOGS returned an unexpected response.")
         }
     }
 }

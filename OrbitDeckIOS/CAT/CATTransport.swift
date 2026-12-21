@@ -26,11 +26,11 @@ enum CATError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .bluetoothUnavailable: "Bluetooth is off or unavailable. Enable Bluetooth in Settings."
-        case .deviceNotFound: "The BLE adapter could not be found. Make sure it is powered and in range."
-        case .notConnected: "The radio link is not connected."
-        case .connectTimeout: "Timed out connecting to the radio."
-        case .characteristicsNotFound: "The BLE adapter does not expose a usable UART service."
+        case .bluetoothUnavailable: String(localized: "Bluetooth is off or unavailable. Enable Bluetooth in Settings.")
+        case .deviceNotFound: String(localized: "The BLE adapter could not be found. Make sure it is powered and in range.")
+        case .notConnected: String(localized: "The radio link is not connected.")
+        case .connectTimeout: String(localized: "Timed out connecting to the radio.")
+        case .characteristicsNotFound: String(localized: "The BLE adapter does not expose a usable UART service.")
         case .network(let m): m
         }
     }
@@ -335,7 +335,7 @@ final class IComBLESerialTransport: NSObject, CATTransport, @unchecked Sendable 
         case accessNotGranted
         var errorDescription: String? {
             switch self {
-            case .accessNotGranted: "The radio did not grant CI-V access over Bluetooth."
+            case .accessNotGranted: String(localized: "The radio did not grant CI-V access over Bluetooth.")
             }
         }
     }
@@ -864,8 +864,8 @@ enum HamlibServerKind: String, Codable, Sendable, CaseIterable {
     /// What a client of this server can do, for the approval prompt.
     var capability: String {
         switch self {
-        case .rigctld: "read and tune the radio"
-        case .rotctld: "point the rotator"
+        case .rigctld: String(localized: "read and tune the radio")
+        case .rotctld: String(localized: "point the rotator")
         }
     }
 }
@@ -1169,7 +1169,7 @@ final class HamlibLineServer: @unchecked Sendable {
         listener?.cancel(); listener = nil
         listening = false
         guard let p = NWEndpoint.Port(rawValue: port), port > 0 else {
-            lastError = "Invalid port"; publish(); return
+            lastError = String(localized: "Invalid port"); publish(); return
         }
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
@@ -1832,7 +1832,7 @@ final class FlexTransport: NSObject, CATTransport, @unchecked Sendable {
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             queue.async {
                 guard !self.host.isEmpty, let p = NWEndpoint.Port(rawValue: self.port) else {
-                    cont.resume(throwing: CATError.network("Enter the FlexRadio's IP address."))
+                    cont.resume(throwing: CATError.network(String(localized: "Enter the FlexRadio's IP address.")))
                     return
                 }
                 self.lock.withLock { self.radioState = FlexRadioState(); self.rxLog.removeAll() }
@@ -1852,7 +1852,7 @@ final class FlexTransport: NSObject, CATTransport, @unchecked Sendable {
                         self.lastRxNanos = DispatchTime.now().uptimeNanoseconds
                         self.receiveLoop(c)
                     case .failed(let e), .waiting(let e):
-                        self.linkLost("Can't reach the FlexRadio: \(e.localizedDescription)")
+                        self.linkLost(String(localized: "Can't reach the FlexRadio: \(e.localizedDescription)"))
                     default:
                         break
                     }
@@ -1957,7 +1957,7 @@ final class FlexTransport: NSObject, CATTransport, @unchecked Sendable {
             guard let self, c === self.conn else { return }
             if let data, !data.isEmpty { self.ingest(data) }
             if complete || error != nil {
-                self.linkLost(error.map { "FlexRadio link error: \($0.localizedDescription)" } ?? "The FlexRadio closed the connection.")
+                self.linkLost(error.map { String(localized: "FlexRadio link error: \($0.localizedDescription)") } ?? String(localized: "The FlexRadio closed the connection."))
                 return
             }
             self.receiveLoop(c)
@@ -2015,7 +2015,7 @@ final class FlexTransport: NSObject, CATTransport, @unchecked Sendable {
             guard let self, self.isConnected else { return }
             let silentSec = Double(DispatchTime.now().uptimeNanoseconds &- self.lastRxNanos) / 1e9
             if silentSec > Self.silenceTimeout {
-                self.linkLost("The FlexRadio stopped answering.")
+                self.linkLost(String(localized: "The FlexRadio stopped answering."))
                 return
             }
             self.write(FlexProtocol.ping, waiter: nil, ping: true, completion: nil)
@@ -2095,7 +2095,7 @@ final class FlexDiscoveryListener: @unchecked Sendable {
     /// Start listening; returns an error message when the socket can't be opened.
     func start() -> String? {
         let fd = socket(AF_INET, SOCK_DGRAM, Int32(IPPROTO_UDP))
-        guard fd >= 0 else { return "Couldn't open a UDP socket for discovery (error \(errno))." }
+        guard fd >= 0 else { return String(localized: "Couldn't open a UDP socket for discovery (error \(errno)).") }
         var yes: Int32 = 1
         let size = socklen_t(MemoryLayout<Int32>.size)
         setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, size)
@@ -2111,7 +2111,7 @@ final class FlexDiscoveryListener: @unchecked Sendable {
         guard bound == 0 else {
             let e = errno
             close(fd)
-            return "Couldn't listen on UDP \(FlexProtocol.port) for discovery (error \(e))."
+            return String(localized: "Couldn't listen on UDP \(FlexProtocol.port) for discovery (error \(e)).")
         }
         let onRadio = self.onRadio
         let src = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)

@@ -40,7 +40,7 @@ struct TrackView: View {
                                     MetricRow("Subpoint", String(format: "%.3f°, %.3f°", look.subLatitude, look.subLongitude))
                                     MetricRow("Altitude", ODFormat.units(String(format: "%.1f km", look.altitudeKm)))
                                     MetricRow("Footprint radius", ODFormat.units(String(format: "%.0f km", look.footprintRadiusKm)))
-                                    MetricRow("Illumination", look.sunlit ? "Sunlit" : "Eclipsed", valueColor: look.sunlit ? ODTheme.warning : ODTheme.muted)
+                                    MetricRow("Illumination", String(localized: look.sunlit ? "Sunlit" : "Eclipsed"), valueColor: look.sunlit ? ODTheme.warning : ODTheme.muted)
                                 }
                                 .padding(.horizontal)
 
@@ -74,18 +74,18 @@ struct TrackView: View {
         if let pass = currentPass {
             if OrbitPredictor.isContinuousWindow(pass), now >= pass.aos, now <= pass.los {
                 // An always-up GEO/near-GEO bird: there is no LOS to count down to.
-                MetricRow("Visibility", "continuously visible · max \(ODFormat.angle(pass.maxElevation))", valueColor: ODTheme.good)
+                MetricRow("Visibility", String(format: String(localized: "Continuously visible · max %@"), ODFormat.angle(pass.maxElevation)), valueColor: ODTheme.good)
             } else if now < pass.aos {
-                MetricRow("AOS in", "\(ODFormat.duration(pass.aos.timeIntervalSince(now))) · max \(ODFormat.angle(pass.maxElevation))", valueColor: ODTheme.accent)
+                MetricRow("AOS in", String(format: String(localized: "%@ · max %@"), ODFormat.duration(pass.aos.timeIntervalSince(now)), ODFormat.angle(pass.maxElevation)), valueColor: ODTheme.accent)
             } else if now <= pass.los {
                 MetricRow("LOS in", "\(ODFormat.duration(pass.los.timeIntervalSince(now))) @ \(ODFormat.utcShort.string(from: pass.los))", valueColor: ODTheme.good)
             } else {
-                MetricRow("Next event", "updating…", valueColor: ODTheme.muted)
+                MetricRow("Next event", String(localized: "updating…"), valueColor: ODTheme.muted)
             }
         } else if let satellite = store.selectedSatellite, OrbitPredictor.isNearStationary(satellite) {
-            MetricRow("Next event", "stays below the horizon here", valueColor: ODTheme.muted)
+            MetricRow("Next event", String(localized: "stays below the horizon here"), valueColor: ODTheme.muted)
         } else {
-            MetricRow("Next event", "no pass in 10 days", valueColor: ODTheme.muted)
+            MetricRow("Next event", String(localized: "no pass in 10 days"), valueColor: ODTheme.muted)
         }
     }
 
@@ -98,7 +98,8 @@ struct TrackView: View {
         let corrected = OrbitPredictor.dopplerFrequencies(downlinkHz: downlink, uplinkHz: uplink, rangeRateKmS: rangeRateKmS,
                                                           downlinkCalibrationHz: cal, uplinkCalibrationHz: 0)
         let trueShift = OrbitPredictor.dopplerFrequencies(downlinkHz: downlink, uplinkHz: uplink, rangeRateKmS: rangeRateKmS)
-        let title = transponder.description.isEmpty ? "Live Doppler · \(transponder.kind)" : "Live Doppler · \(transponder.description)"
+        let name = transponder.description.isEmpty ? transponder.kind : transponder.description
+        let title = String(format: String(localized: "Live Doppler · %@"), name)
         return SectionCard(title) {
             MetricRow("Downlink", ODFormat.frequency(downlink))
             MetricRow("RX (tune)", ODFormat.frequency(corrected.rx), valueColor: ODTheme.good)

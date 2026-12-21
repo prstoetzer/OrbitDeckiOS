@@ -58,7 +58,7 @@ struct SetupDisclosure<Content: View>: View {
                 withAnimation(.easeInOut(duration: 0.2)) { isExpanded.toggle() }
             } label: {
                 HStack {
-                    Text(title).foregroundStyle(.primary)
+                    Text(LocalizedStringKey(title)).foregroundStyle(.primary)
                     Spacer(minLength: 8)
                     Image(systemName: "chevron.right")
                         .font(.caption.weight(.semibold))
@@ -90,21 +90,22 @@ struct FineSlider<V: BinaryFloatingPoint>: View where V.Stride: BinaryFloatingPo
     let step: V
     var label: String = ""
     var valueText: String?
+    private var localizedLabel: String { String(localized: String.LocalizationValue(label)) }
 
     var body: some View {
         HStack(spacing: 8) {
-            nudge("minus", label.isEmpty ? "Decrease" : "Decrease \(label)") { value = max(range.lowerBound, value - step) }
+            nudge("minus", label.isEmpty ? String(localized: "Decrease") : String(localized: "Decrease \(localizedLabel)")) { value = max(range.lowerBound, value - step) }
             slider
-            nudge("plus", label.isEmpty ? "Increase" : "Increase \(label)") { value = min(range.upperBound, value + step) }
+            nudge("plus", label.isEmpty ? String(localized: "Increase") : String(localized: "Increase \(localizedLabel)")) { value = min(range.upperBound, value + step) }
         }
     }
     @ViewBuilder private var slider: some View {
         if label.isEmpty {
             Slider(value: $value, in: range)
         } else if let valueText {
-            Slider(value: $value, in: range).accessibilityLabel(label).accessibilityValue(valueText)
+            Slider(value: $value, in: range).accessibilityLabel(localizedLabel).accessibilityValue(valueText)
         } else {
-            Slider(value: $value, in: range).accessibilityLabel(label)
+            Slider(value: $value, in: range).accessibilityLabel(localizedLabel)
         }
     }
     private func nudge(_ symbol: String, _ name: String, _ action: @escaping () -> Void) -> some View {
@@ -135,7 +136,7 @@ struct AudioLevelControl: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack {
-                Text(title).font(.caption2.weight(.semibold)).foregroundStyle(ODTheme.muted)
+                Text(LocalizedStringKey(title)).font(.caption2.weight(.semibold)).foregroundStyle(ODTheme.muted)
                 Spacer()
                 Text(Self.gainText(gain)).font(.caption2.monospacedDigit())
             }
@@ -335,7 +336,7 @@ struct HomeFT4Card: View {
             HStack(spacing: 8) {
                 Image(systemName: nextIsTx ? "antenna.radiowaves.left.and.right" : "waveform")
                     .foregroundStyle(nextIsTx ? ODTheme.warning : ODTheme.accent)
-                Text(ft4.isTransmitting ? "Transmitting…" : String(format: "%@ slot in %.1fs",
+                Text(ft4.isTransmitting ? String(localized: "Transmitting…") : String(format: String(localized: "%@ slot in %.1fs"),
                                                                     nextIsTx ? "TX" : "RX", remaining))
                     .font(.caption.monospacedDigit())
                 Spacer()
@@ -352,7 +353,7 @@ struct HomeFT4Card: View {
                 if let d = p(now), let d1 = p(now.addingTimeInterval(1)) {
                     HStack(spacing: 6) {
                         Image(systemName: "waveform.path").font(.system(size: 9)).foregroundStyle(ODTheme.muted)
-                        Text(String(format: "Doppler  DL %+.0f · UL %+.0f Hz  ·  %+.0f Hz/s", d.dl, d.ul, d1.dl - d.dl))
+                        Text(String(format: String(localized: "Doppler  DL %+.0f · UL %+.0f Hz  ·  %+.0f Hz/s"), d.dl, d.ul, d1.dl - d.dl))
                         Spacer()
                     }
                     .font(.caption2.monospacedDigit()).foregroundStyle(ODTheme.muted)
@@ -385,9 +386,9 @@ struct HomeFT4Card: View {
                     let remaining = period - t.truncatingRemainder(dividingBy: period)
                     let nextIsTx = ((Int(t / period) + 1) % 2 == 0) == ft4.txOnEvenSlots
                     let secs = nextIsTx ? remaining : remaining + period
-                    Text(ft4.isTransmitting ? "On the air now"
-                         : String(format: "Sends in %.0fs · TX %@ Hz on %@ slots",
-                                   secs, "\(Int(ft4.txAudioFreq))", ft4.txOnEvenSlots ? "even" : "odd"))
+                    Text(ft4.isTransmitting ? String(localized: "On the air now")
+                         : String(format: String(localized: "Sends in %.0fs · TX %@ Hz on %@ slots"),
+                                   secs, "\(Int(ft4.txAudioFreq))", ft4.txOnEvenSlots ? String(localized: "Even slots") : String(localized: "Odd slots")))
                         .font(.caption2.monospacedDigit()).foregroundStyle(ODTheme.muted)
                 }
             }
@@ -581,7 +582,7 @@ struct HomeFT4Card: View {
     private func legendSwatch(_ c: Color, _ label: String) -> some View {
         HStack(spacing: 2) {
             RoundedRectangle(cornerRadius: 2).fill(c).frame(width: 10, height: 8)
-            Text(label).font(.system(size: 9)).foregroundStyle(ODTheme.muted)
+            Text(LocalizedStringKey(label)).font(.system(size: 9)).foregroundStyle(ODTheme.muted)
         }
         .fixedSize()
     }
@@ -758,7 +759,7 @@ struct HomeFT4Card: View {
     private var ft4AudioDelayControl: some View {
         let satellite = store.selectedSatellite
         return PerSatelliteDelayControl(
-            title: "TX audio delay", global: $ft4.txAudioDelayMs,
+            title: String(localized: "TX audio delay"), global: $ft4.txAudioDelayMs,
             override: satellite.flatMap { store.txDelayOverride(for: $0.id).ft4AudioDelayMs },
             setOverride: { ms in if let id = satellite?.id { store.setFT4AudioDelayOverride(ms, for: id) } },
             satelliteName: satellite?.name,
@@ -928,7 +929,7 @@ struct HomeFT4Card: View {
             }
             ft4.start(source: source, myCall: myCall, myGrid: store.operatorGrid6, satellite: satellite.name)
         } else {
-            ft4.errorText = "No audio interface available."
+            ft4.errorText = String(localized: "No audio interface available.")
         }
     }
 
@@ -1097,7 +1098,7 @@ struct HomePacketCard: View {
         var parts: [String] = []
         if let me = packet.myAddress { parts.append(me.description) }
         if let tp { parts.append(ODFormat.frequency(tp.downlinkCenter)) }
-        parts.append(packet.isFullDuplex(for: satellite) ? "full duplex" : "half duplex")
+        parts.append(packet.isFullDuplex(for: satellite) ? String(localized: "full duplex") : String(localized: "half duplex"))
         return VStack(alignment: .leading, spacing: 2) {
             Text(parts.joined(separator: " · ")).font(.caption.monospacedDigit()).foregroundStyle(ODTheme.muted)
             TimelineView(.periodic(from: .now, by: 10)) { context in
@@ -1107,8 +1108,8 @@ struct HomePacketCard: View {
                         Label("\(satellite.name) is up · LOS in \(mins) min", systemImage: "dot.radiowaves.up.forward")
                             .font(.caption).foregroundStyle(ODTheme.good)
                     } else {
-                        Label("Below the horizon · AOS \(ODFormat.primaryClock(ev.date)) (in \(mins) min)"
-                              + (packet.settings.blockBelowHorizon ? " — sending is blocked until then" : ""),
+                        Label(String(localized: "Below the horizon · AOS \(ODFormat.primaryClock(ev.date)) (in \(mins) min)")
+                              + (packet.settings.blockBelowHorizon ? String(localized: " — sending is blocked until then") : ""),
                               systemImage: "moon.zzz")
                             .font(.caption).foregroundStyle(ODTheme.warning)
                     }
@@ -1136,7 +1137,7 @@ struct HomePacketCard: View {
     private var profileRow: some View {
         VStack(alignment: .leading, spacing: 6) {
             Picker("Format", selection: profile.format) {
-                ForEach(PacketMessageFormat.allCases) { Text($0.label).tag($0) }
+                ForEach(PacketMessageFormat.allCases) { Text(LocalizedStringKey($0.label)).tag($0) }
             }
             .pickerStyle(.segmented)
             if packet.settings.transport == .builtInModem {
@@ -1145,7 +1146,7 @@ struct HomePacketCard: View {
                 } control: {
                     Picker("Modem", selection: profile.modem) {
                         ForEach(PacketModem.allCases) { m in
-                            Text(m == .automatic ? "Auto (\(autoModemLabel))" : m.label).tag(m)
+                            Text(m == .automatic ? String(localized: "Auto (\(autoModemLabel))") : String(localized: String.LocalizationValue(m.label))).tag(m)
                         }
                     }
                     // `.font` doesn't shrink a menu picker; size the control to match the caption label.
@@ -1177,7 +1178,7 @@ struct HomePacketCard: View {
                     .textFieldStyle(.odField)
                 Menu("Presets") {
                     ForEach(["ARISS", "APRSAT", "WIDE2-1", "ARISS,WIDE2-1", ""], id: \.self) { p in
-                        Button(p.isEmpty ? "Direct (no path)" : p) { profile.wrappedValue.path = p }
+                        Button(p.isEmpty ? String(localized: "Direct (no path)") : p) { profile.wrappedValue.path = p }
                     }
                 }
                 .font(.caption)
@@ -1185,7 +1186,7 @@ struct HomePacketCard: View {
             // Worded for both states: the To field is only on screen while packet runs.
             Text(profile.wrappedValue.format == .plainText
                  ? "UISS-style unproto text: a message's addressee is the AX.25 destination (CQ by default) and your text is sent as is — e.g. \(packet.myAddress?.description ?? "N0CALL")>CQ,\(profile.wrappedValue.path.isEmpty ? "…" : profile.wrappedValue.path):CQ \(String(store.operatorGrid6.prefix(4)))."
-                 : "APRS: a message to CQ (or to no one) goes out as a status; one to a callsign goes out as an APRS message\(packet.settings.requestAcks ? " (numbered, for acks)" : "").")
+                 : "APRS: a message to CQ (or to no one) goes out as a status; one to a callsign goes out as an APRS message\(packet.settings.requestAcks ? String(localized: " (numbered, for acks)") : "").")
                 .font(.caption2).foregroundStyle(ODTheme.muted)
         }
     }
@@ -1194,10 +1195,10 @@ struct HomePacketCard: View {
         let s = packet.stats
         let pct = s.sent > 0 ? Int((Double(s.digipeated) / Double(s.sent) * 100).rounded()) : 0
         return VStack(alignment: .leading, spacing: 2) {
-            Text("Sent \(s.sent) · digipeated \(s.digipeated) (\(pct)%)" + (s.digipeated > 0 ? String(format: " · median delay %.1f s", s.medianDelay) : ""))
+            Text(String(localized: "Sent \(s.sent) · digipeated \(s.digipeated) (\(pct)%)") + (s.digipeated > 0 ? String(format: String(localized: " · median delay %.1f s"), s.medianDelay) : ""))
             if let session = packet.currentSession {
                 let st = session.stats
-                Text("This pass: \(st.framesHeard) frames · \(st.stationsHeard) stations · " + String(format: "%.1f/min", st.framesPerMinute))
+                Text(String(localized: "This pass: \(st.framesHeard) frames · \(st.stationsHeard) stations · ") + String(format: String(localized: "%.1f/min"), st.framesPerMinute))
             }
         }
         .font(.caption.monospacedDigit()).foregroundStyle(ODTheme.muted)
@@ -1220,8 +1221,8 @@ struct HomePacketCard: View {
     }
 
     private func macroLabel(_ macro: String) -> String {
-        if macro == "{POSITION}" { return "Position" }
-        if macro == "{HEARD}" { return "Heard list" }
+        if macro == "{POSITION}" { return String(localized: "Position") }
+        if macro == "{HEARD}" { return String(localized: "Heard list") }
         return packet.expand(macro, to: messageTo.isEmpty ? "CALL" : messageTo)
     }
 
@@ -1235,7 +1236,7 @@ struct HomePacketCard: View {
 
     private var compose: some View {
         HStack {
-            TextField("To", text: $messageTo)
+            TextField("Recipient callsign", text: $messageTo)
                 .textInputAutocapitalization(.characters).autocorrectionDisabled()
                 .textFieldStyle(.odField).frame(width: 96)
             TextField("Message", text: $messageText)
@@ -1258,7 +1259,7 @@ struct HomePacketCard: View {
         return VStack(alignment: .leading, spacing: 6) {
             PacketFilterBar(filter: $packet.settings.monitorFilter, canClear: !packet.log.isEmpty) { packet.clearLog() }
             if entries.isEmpty {
-                Text(filter.activeCount > 0 ? "Nothing matches the filter." : "No packets yet. Frames heard on the downlink appear here.")
+                Text(filter.activeCount > 0 ? String(localized: "Nothing matches the filter.") : String(localized: "No packets yet. Frames heard on the downlink appear here."))
                     .font(.caption).foregroundStyle(ODTheme.muted)
             } else {
                 ForEach(entries.suffix(30).reversed()) { entry in
@@ -1294,7 +1295,7 @@ struct HomePacketCard: View {
                     }
                     Spacer()
                     Button("Reply") { messageTo = station.call }.font(.caption).buttonStyle(.bordered).controlSize(.small)
-                    Button("Log") { packet.logQSO(with: station.call) }.font(.caption).buttonStyle(.bordered).controlSize(.small)
+                    Button("Log QSO") { packet.logQSO(with: station.call) }.font(.caption).buttonStyle(.bordered).controlSize(.small)
                         .disabled(station.logged)
                 }
             }
@@ -1318,9 +1319,9 @@ struct HomePacketCard: View {
                              myTable: packet.settings.symbolTable.first, myCode: packet.settings.symbolCode.first) { call in
                 messageTo = call
             }
-            Text("\(shown.count) on the map" + (objects.isEmpty ? "" : " · \(objects.count) objects/items")
-                 + (unplaced > 0 ? " · \(unplaced) without a position" : "")
-                 + ". Tap a station to put its call in To. The shaded area is \(satellite.name)'s footprint.")
+            Text(String(localized: "\(shown.count) on the map") + (objects.isEmpty ? "" : String(localized: " · \(objects.count) objects/items"))
+                 + (unplaced > 0 ? String(localized: " · \(unplaced) without a position") : "")
+                 + String(localized: ". Tap a station to put its call in To. The shaded area is \(satellite.name)'s footprint."))
                 .font(.caption2).foregroundStyle(ODTheme.muted)
         }
     }
@@ -1355,7 +1356,7 @@ struct HomePacketCard: View {
     private var packetTxDelayControl: some View {
         let satellite = store.selectedSatellite
         return PerSatelliteDelayControl(
-            title: "TX delay", global: $packet.settings.txDelayMs,
+            title: String(localized: "TX delay"), global: $packet.settings.txDelayMs,
             override: satellite.flatMap { store.txDelayOverride(for: $0.id).packetTxDelayMs },
             setOverride: { ms in if let id = satellite?.id { store.setPacketTxDelayOverride(ms, for: id) } },
             satelliteName: satellite?.name,
@@ -1368,7 +1369,7 @@ struct HomePacketCard: View {
             // truncated (and crowded the card edge) on a narrow phone.
             AdaptiveMenuRow("Connection") {
                 Picker("Connection", selection: $packet.settings.transport) {
-                    ForEach(PacketSettings.Transport.allCases) { Text($0.label).tag($0) }
+                    ForEach(PacketSettings.Transport.allCases) { Text(LocalizedStringKey($0.label)).tag($0) }
                 }
                 .pickerStyle(.menu).labelsHidden()
             }
@@ -1379,7 +1380,7 @@ struct HomePacketCard: View {
                     HStack {
                         Text("KISS adapter")
                         Spacer()
-                        Text(packet.settings.bleName.isEmpty ? "Choose…" : packet.settings.bleName).foregroundStyle(ODTheme.muted)
+                        Text(packet.settings.bleName.isEmpty ? String(localized: "Choose…") : packet.settings.bleName).foregroundStyle(ODTheme.muted)
                     }
                     .contentShape(Rectangle())
                 }
@@ -1425,14 +1426,14 @@ struct HomePacketCard: View {
                     HStack {
                         Text("SSID")
                         Spacer()
-                        Text(packet.settings.ssid == 0 ? "None" : "-\(packet.settings.ssid)")
+                        Text(packet.settings.ssid == 0 ? String(localized: "None") : "-\(packet.settings.ssid)")
                             .monospacedDigit().foregroundStyle(ODTheme.muted)
                     }
                 }
                 // Outside a Form a menu picker shows only its selection, so label it.
                 AdaptiveMenuRow("Position precision") {
                     Picker("Position precision", selection: $packet.settings.positionPrecision) {
-                        ForEach(PacketPositionPrecision.allCases) { Text($0.label).tag($0) }
+                        ForEach(PacketPositionPrecision.allCases) { Text(LocalizedStringKey($0.label)).tag($0) }
                     }
                     .pickerStyle(.menu).labelsHidden()
                 }
@@ -1442,11 +1443,11 @@ struct HomePacketCard: View {
                     TextField("{MYGRID4} via OrbitDeck", text: $packet.settings.beaconComment)
                         .textFieldStyle(.odField)
                 }
-                Stepper(packet.settings.beaconMinutes == 0 ? "Timed beacon: off" : "Timed beacon: every \(packet.settings.beaconMinutes) min",
+                Stepper(packet.settings.beaconMinutes == 0 ? String(localized: "Timed beacon: off") : String(localized: "Timed beacon: every \(packet.settings.beaconMinutes) min"),
                         value: $packet.settings.beaconMinutes, in: 0...30)
                 AdaptiveMenuRow("Beacon sends") {
                     Picker("Beacon sends", selection: $packet.settings.beaconContent) {
-                        ForEach(PacketBeaconContent.allCases) { Text($0.label).tag($0) }
+                        ForEach(PacketBeaconContent.allCases) { Text(LocalizedStringKey($0.label)).tag($0) }
                     }
                     .pickerStyle(.menu).labelsHidden()
                 }
@@ -1478,7 +1479,7 @@ struct HomePacketCard: View {
             Group {
                 AdaptiveMenuRow("Duplex") {
                     Picker("Duplex", selection: $packet.settings.duplex) {
-                        ForEach(PacketDuplex.allCases) { Text($0.label).tag($0) }
+                        ForEach(PacketDuplex.allCases) { Text(LocalizedStringKey($0.label)).tag($0) }
                     }
                     .pickerStyle(.menu).labelsHidden()
                 }
@@ -1535,19 +1536,19 @@ private struct PacketLogRow: View {
 
     private var tag: String? {
         if entry.direction == .sent { return "TX" }
-        if entry.ownDigipeated { return "MY DIGI" }
-        if entry.toMe { return "TO ME" }
-        if entry.isTelemetry { return "TLM" }
+        if entry.ownDigipeated { return String(localized: "MY DIGI") }
+        if entry.toMe { return String(localized: "TO ME") }
+        if entry.isTelemetry { return String(localized: "TLM") }
         if entry.isCQ { return "CQ" }
         switch entry.aprs.kind {
-        case .object: return "OBJ"
-        case .item: return "ITEM"
-        case .weather: return "WX"
+        case .object: return String(localized: "OBJ")
+        case .item: return String(localized: "ITEM")
+        case .weather: return String(localized: "WX")
         default: break
         }
-        if entry.aprs.weather != nil { return "WX" }
-        if entry.isStatus { return "STS" }
-        if entry.isBeacon { return "BCN" }
+        if entry.aprs.weather != nil { return String(localized: "WX") }
+        if entry.isStatus { return String(localized: "STS") }
+        if entry.isBeacon { return String(localized: "BCN") }
         return nil
     }
 
@@ -1570,9 +1571,9 @@ private struct PacketLogRow: View {
 
     private var retryText: (String, Color)? {
         if entry.acked { return nil }
-        if entry.ackFailed { return ("no ack", ODTheme.warning) }
-        if entry.retries > 0 { return ("retry \(entry.retries)/\(PacketMessageRetry.maxRetries)", ODTheme.warning) }
-        if entry.awaitingAck { return ("awaiting ack", ODTheme.muted) }
+        if entry.ackFailed { return (String(localized: "no ack"), ODTheme.warning) }
+        if entry.retries > 0 { return (String(localized: "retry \(entry.retries)/\(PacketMessageRetry.maxRetries)"), ODTheme.warning) }
+        if entry.awaitingAck { return (String(localized: "awaiting ack"), ODTheme.muted) }
         return nil
     }
 
@@ -1748,8 +1749,8 @@ private struct PacketSatgateStatus: View {
 
     var body: some View {
         let verifiedText: String = switch satgate.verified {
-        case .some(true): " · verified"
-        case .some(false): " · unverified — check the passcode"
+        case .some(true): String(localized: " · verified")
+        case .some(false): String(localized: " · unverified — check the passcode")
         case .none: ""
         }
         HStack(spacing: 6) {
@@ -1783,7 +1784,7 @@ private struct PacketSessionsView: View {
                 } label: {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack {
-                            Text(s.satellite.isEmpty ? "No satellite" : s.satellite).font(.subheadline.weight(.semibold))
+                            Text(s.satellite.isEmpty ? String(localized: "No satellite") : s.satellite).font(.subheadline.weight(.semibold))
                             if s.id == packet.currentSession?.id {
                                 Text("LIVE").font(.caption2.weight(.bold)).foregroundStyle(ODTheme.good)
                             }
@@ -1841,7 +1842,7 @@ private struct PacketSessionDetailView: View {
                     VStack(alignment: .leading, spacing: 1) {
                         HStack(spacing: 6) {
                             Text(ODFormat.axisClock(r.date)).foregroundStyle(ODTheme.muted)
-                            Text(r.direction == .sent ? (r.retry ? "TX retry" : "TX") : (r.ownDigipeated ? "MY DIGI" : "RX"))
+                            Text(r.direction == .sent ? (r.retry ? String(localized: "TX retry") : "TX") : (r.ownDigipeated ? String(localized: "MY DIGI") : "RX"))
                                 .fontWeight(.bold)
                                 .foregroundStyle(r.direction == .sent ? Color.orange : (r.ownDigipeated ? Color.cyan : ODTheme.muted))
                             if let d = r.digipeatDelay { Text(String(format: "+%.1f s", d)).foregroundStyle(.cyan) }
@@ -1904,7 +1905,7 @@ private struct PacketStationMap: View {
                 ForEach(objects) { o in
                     Annotation(o.name, coordinate: CLLocationCoordinate2D(latitude: o.latitude, longitude: o.longitude)) {
                         APRSSymbolBadge(table: o.symbolTable, code: o.symbolCode, size: 20, tint: .purple)
-                            .accessibilityLabel("\(o.isItem ? "Item" : "Object") \(o.name) from \(o.owner)")
+                            .accessibilityLabel("\(o.isItem ? String(localized: "Item") : String(localized: "Object")) \(o.name) from \(o.owner)")
                     }
                 }
             }
@@ -1960,7 +1961,7 @@ private struct APRSSymbolBadge: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(symbol.name)
+        .accessibilityLabel(LocalizedStringKey(symbol.name))
     }
 }
 
@@ -1983,7 +1984,7 @@ struct APRSSymbol {
         if let entry {
             systemImage = entry.0; name = entry.1
         } else if t == "/", let n = code.wholeNumberValue {
-            systemImage = "\(n).circle.fill"; name = "Numbered circle \(n)"
+            systemImage = "\(n).circle.fill"; name = String(localized: "Numbered circle \(n)")
         } else {
             systemImage = "mappin.circle.fill"; name = "Station"
         }
@@ -2159,11 +2160,11 @@ struct HomeCWCard: View {
     }
 
     private var headline: String {
-        guard cw.isRunning else { return "Idle" }
+        guard cw.isRunning else { return String(localized: "Idle") }
         let s = cw.settings
-        if cw.pitchLocked { return "Locked at \(Int(cw.pitchHz.rounded())) Hz" }
-        return cw.acquired ? "Tracking \(Int(cw.pitchHz.rounded())) Hz"
-                           : "Searching \(Int(s.searchLowHz))–\(Int(s.searchHighHz)) Hz…"
+        if cw.pitchLocked { return String(localized: "Locked at \(Int(cw.pitchHz.rounded())) Hz") }
+        return cw.acquired ? String(localized: "Tracking \(Int(cw.pitchHz.rounded())) Hz")
+                           : String(localized: "Searching \(Int(s.searchLowHz))–\(Int(s.searchHighHz)) Hz…")
     }
 
     /// On a linear transponder the radio needs CW mode and the pitch in the passband.
@@ -2279,7 +2280,7 @@ struct HomeCWCard: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
                     if cw.lines.isEmpty {
-                        Text(cw.acquired ? "Listening…" : "Waiting for a CW signal…")
+                        Text(cw.acquired ? String(localized: "Listening…") : String(localized: "Waiting for a CW signal…"))
                             .font(.caption).foregroundStyle(ODTheme.muted)
                     }
                     ForEach(cw.lines) { line in
@@ -2301,8 +2302,8 @@ struct HomeCWCard: View {
             })
 
             Divider().overlay(ODTheme.muted.opacity(0.3))
-            Text(qso.config.enabled ? "Tap an underlined callsign to put it in the Log QSO card (mode CW)."
-                                    : "Turn on logging (Log settings) to log tapped callsigns.")
+            Text(LocalizedStringKey(qso.config.enabled ? "Tap an underlined callsign to put it in the Log QSO card (mode CW)."
+                                    : "Turn on logging (Log settings) to log tapped callsigns."))
                 .font(.system(size: 10)).foregroundStyle(ODTheme.muted)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 10).padding(.vertical, 4)
@@ -2354,8 +2355,8 @@ struct HomeCWCard: View {
     private func takeCall(_ call: String) {
         qso.prefillQuickLog(call: call, mode: "CW")
         if cw.settings.keyerEnabled { keyer.theirCall = call }
-        handOff = cw.settings.keyerEnabled ? "\(call) is in the Log QSO card and the CW keyer's call."
-                                           : "\(call) is in the Log QSO card (mode CW)."
+        handOff = cw.settings.keyerEnabled ? String(localized: "\(call) is in the Log QSO card and the CW keyer's call.")
+                                           : String(localized: "\(call) is in the Log QSO card (mode CW).")
         Task { try? await Task.sleep(nanoseconds: 3_000_000_000); handOff = nil }
     }
 
@@ -2373,7 +2374,7 @@ struct HomeCWCard: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Decoder").font(.caption2.weight(.semibold)).foregroundStyle(ODTheme.muted)
                 Picker("Decoder", selection: s.engine) {
-                    ForEach(CWDecoderEngine.allCases) { Text($0.label).tag($0) }
+                    ForEach(CWDecoderEngine.allCases) { Text(LocalizedStringKey($0.label)).tag($0) }
                 }
                 .pickerStyle(.segmented)
                 Text(decoderNote).font(.caption2).foregroundStyle(ODTheme.muted)
@@ -2460,12 +2461,12 @@ struct HomeCWCard: View {
 
     private var decoderNote: String {
         if cw.settings.engine == .classic {
-            return "Tracks one tone and times its dits and dahs, using the settings below."
+            return String(localized: "Tracks one tone and times its dits and dahs, using the settings below.")
         }
         if !DeepCWModel.isAvailable {
-            return "The DeepCW model isn't in this build, so the Classic decoder is copying."
+            return String(localized: "The DeepCW model isn't in this build, so the Classic decoder is copying.")
         }
-        return "A neural network (DeepCW by e04) copies the 400–1200 Hz band, including weak signals and uneven fists. Keep the CW pitch in that range. Text appears in bursts, about two seconds behind the audio."
+        return String(localized: "A neural network (DeepCW by e04) copies the 400–1200 Hz band, including weak signals and uneven fists. Keep the CW pitch in that range. Text appears in bursts, about two seconds behind the audio.")
     }
 
     private func toggle() {
@@ -2474,7 +2475,7 @@ struct HomeCWCard: View {
         } else if let source = audio.makeSource(allowMicFallback: visibility == .always) {
             cw.start(source: source)
         } else {
-            cw.errorText = "No audio interface available."
+            cw.errorText = String(localized: "No audio interface available.")
         }
     }
 }
@@ -2537,7 +2538,7 @@ struct CWKeyerPanel: View {
             Circle().fill(keyer.sending ? ODTheme.warning : (keyer.unavailableReason == nil ? ODTheme.good : ODTheme.muted))
                 .frame(width: 10, height: 10)
             VStack(alignment: .leading, spacing: 1) {
-                Text(keyer.sending ? "Sending" : (keyer.unavailableReason == nil ? "Ready" : "Not ready"))
+                Text(keyer.sending ? String(localized: "Sending") : (keyer.unavailableReason == nil ? String(localized: "Ready") : String(localized: "Not ready")))
                     .font(.subheadline.weight(.semibold))
                 Text(verbatim: "\(keyer.wpm) WPM · \(keyer.methodDescription)")
                     .font(.caption.monospacedDigit()).foregroundStyle(ODTheme.muted)
@@ -2562,7 +2563,7 @@ struct CWKeyerPanel: View {
             switch keyer.plannedMethod {
             case .radioKeyer?:
                 if !tp.isLinear {
-                    Text("The radio's keyer sends only in CW mode, which OrbitDeck selects on linear transponders. On this \(tp.mode.isEmpty ? "transponder" : tp.mode + " transponder"), use MCW audio instead.")
+                    Text("The radio's keyer sends only in CW mode, which OrbitDeck selects on linear transponders. Use MCW audio instead for this transponder.")
                         .font(.caption2).foregroundStyle(ODTheme.warning)
                 } else if !cwUp {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -2635,7 +2636,7 @@ struct CWKeyerPanel: View {
                     } label: {
                         VStack(spacing: 1) {
                             Text(verbatim: "F\(i + 1)").font(.caption2.monospacedDigit()).foregroundStyle(ODTheme.muted)
-                            Text(macro.label.isEmpty ? "—" : macro.label)
+                            Text(macro.label.isEmpty ? "—" : macro.displayLabel)
                                 .font(.caption.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
                         }
                         .frame(maxWidth: .infinity)
@@ -2645,7 +2646,7 @@ struct CWKeyerPanel: View {
                     .contextMenu {
                         Button { editingMacro = MacroSlot(id: i) } label: { Label("Edit", systemImage: "pencil") }
                     }
-                    .accessibilityLabel("F\(i + 1), \(macro.label)")
+                    .accessibilityLabel("F\(i + 1), \(macro.displayLabel)")
                     .accessibilityHint(CWMacroExpander.expand(macro.text, keyer.context).text)
                 }
             }
@@ -2756,7 +2757,7 @@ struct CWKeyerPanel: View {
                         HStack(spacing: 8) {
                             Text(verbatim: "F\(i + 1)").font(.caption.monospacedDigit()).foregroundStyle(ODTheme.muted)
                                 .frame(width: 28, alignment: .leading)
-                            Text(macro.label).font(.caption.weight(.semibold)).lineLimit(1)
+                            Text(macro.displayLabel).font(.caption.weight(.semibold)).lineLimit(1)
                             Text(macro.text).font(.caption.monospaced()).foregroundStyle(ODTheme.muted).lineLimit(1)
                             Spacer(minLength: 0)
                             Image(systemName: "chevron.right").font(.caption2).foregroundStyle(ODTheme.muted)
@@ -2774,15 +2775,15 @@ struct CWKeyerPanel: View {
 
     private var methodNote: String {
         if cw.settings.keyerMethod == .mcw {
-            return "Plays a keyed tone into the radio's audio input (USB audio or Icom network audio), keyed by CAT PTT, or by VOX without CAT. Works on SSB and FM uplinks."
+            return String(localized: "Plays a keyed tone into the radio's audio input (USB audio or Icom network audio), keyed by CAT PTT, or by VOX without CAT. Works on SSB and FM uplinks.")
         }
         if let spec = rig.configuredUplinkSpec, let why = spec.cwKeyerUnavailableReason {
             return "\(why) CW goes out as MCW audio instead."
         }
         if rig.configuredUplinkSpec == nil {
-            return "No CAT radio is set up, so CW goes out as MCW audio (keyed by VOX)."
+            return String(localized: "No CAT radio is set up, so CW goes out as MCW audio (keyed by VOX).")
         }
-        return "The radio's keyer sends the text (Icom CI-V, Kenwood KY): no audio path needed. The uplink goes to CW and its Doppler holds still while the radio sends."
+        return String(localized: "The radio's keyer sends the text (Icom CI-V, Kenwood KY): no audio path needed. The uplink goes to CW and its Doppler holds still while the radio sends.")
     }
 
     @ViewBuilder private func mcwSettings(_ s: Binding<CWSettings>) -> some View {

@@ -39,10 +39,10 @@ struct ConjunctionDetailSnapshot: Sendable {
     let curve: [ConjunctionCurvePoint]
 
     var awarenessLabel: String {
-        if missDistanceKm < 10 { return "Very close approach (screening estimate)" }
-        if missDistanceKm < 100 { return "Close approach (screening estimate)" }
-        if missDistanceKm < 800 { return "Within the awareness range" }
-        return "Wide approach"
+        if missDistanceKm < 10 { return String(localized: "Very close approach (screening estimate)") }
+        if missDistanceKm < 100 { return String(localized: "Close approach (screening estimate)") }
+        if missDistanceKm < 800 { return String(localized: "Within the awareness range") }
+        return String(localized: "Wide approach")
     }
 }
 
@@ -147,9 +147,9 @@ struct FeatureCompletionEngine {
     }
 
     static func emeGroundGainDescription(elevationDegrees: Double) -> String {
-        if elevationDegrees <= 0 { return "Moon down" }
-        if elevationDegrees < 8 { return "ground gain ACTIVE (el < 8°)" }
-        return "no ground gain (el ≥ 8°)"
+        if elevationDegrees <= 0 { return String(localized: "Moon down") }
+        if elevationDegrees < 8 { return String(localized: "ground gain ACTIVE (el < 8°)") }
+        return String(localized: "no ground gain (el ≥ 8°)")
     }
 
     static func emeBandAnalysis(

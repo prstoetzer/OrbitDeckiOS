@@ -12,11 +12,11 @@ enum SafeMathError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .emptyExpression: "Empty expression"
-        case .unexpectedToken(let token): "Unexpected token: \(token)"
-        case .unknownName(let name): "Unknown name: \(name)"
-        case .badFunction(let name): "Unknown function: \(name)"
-        case .divisionByZero: "Division by zero"
+        case .emptyExpression: String(localized: "Empty expression")
+        case .unexpectedToken(let token): String(localized: "Unexpected token: \(token)")
+        case .unknownName(let name): String(localized: "Unknown name: \(name)")
+        case .badFunction(let name): String(localized: "Unknown function: \(name)")
+        case .divisionByZero: String(localized: "Division by zero")
         case .domain(let message): message
         }
     }
@@ -136,8 +136,8 @@ private struct MathParser {
 
     mutating func parse() throws -> Double {
         let value = try expression()
-        guard look == .end else { throw SafeMathError.unexpectedToken("trailing input") }
-        guard value.isFinite else { throw SafeMathError.domain("Result is not finite") }
+        guard look == .end else { throw SafeMathError.unexpectedToken(String(localized: "trailing input")) }
+        guard value.isFinite else { throw SafeMathError.domain(String(localized: "Result is not finite")) }
         return value
     }
 
@@ -192,7 +192,7 @@ private struct MathParser {
                         break
                     }
                 }
-                guard look == .rparen else { throw SafeMathError.unexpectedToken("expected )") }
+                guard look == .rparen else { throw SafeMathError.unexpectedToken(String(localized: "expected )")) }
                 try advance()
                 return try call(name, args)
             }
@@ -211,20 +211,20 @@ private struct MathParser {
             throw SafeMathError.unknownName(name)
         case .lparen:
             try advance(); let value = try expression()
-            guard look == .rparen else { throw SafeMathError.unexpectedToken("expected )") }
+            guard look == .rparen else { throw SafeMathError.unexpectedToken(String(localized: "expected )")) }
             try advance(); return value
         default:
-            throw SafeMathError.unexpectedToken("expression")
+            throw SafeMathError.unexpectedToken(String(localized: "expression"))
         }
     }
 
     private func call(_ name: String, _ a: [Double]) throws -> Double {
         func one(_ fn: (Double) -> Double) throws -> Double {
-            guard a.count == 1 else { throw SafeMathError.domain("\(name) expects one argument") }
+            guard a.count == 1 else { throw SafeMathError.domain(String(localized: "\(name) expects one argument")) }
             return fn(a[0])
         }
         func two(_ fn: (Double, Double) -> Double) throws -> Double {
-            guard a.count == 2 else { throw SafeMathError.domain("\(name) expects two arguments") }
+            guard a.count == 2 else { throw SafeMathError.domain(String(localized: "\(name) expects two arguments")) }
             return fn(a[0], a[1])
         }
         let d2r = Double.pi / 180, r2d = 180 / Double.pi
@@ -262,8 +262,8 @@ private struct MathParser {
         case "mod": return try two { $1 == 0 ? .nan : fmod($0, $1) }
         case "ncr": return try two { exp(lgamma($0 + 1) - lgamma($1 + 1) - lgamma($0 - $1 + 1)).rounded() }
         case "npr": return try two { exp(lgamma($0 + 1) - lgamma($0 - $1 + 1)).rounded() }
-        case "min": guard !a.isEmpty else { throw SafeMathError.domain("min expects arguments") }; return a.min()!
-        case "max": guard !a.isEmpty else { throw SafeMathError.domain("max expects arguments") }; return a.max()!
+        case "min": guard !a.isEmpty else { throw SafeMathError.domain(String(localized: "min expects arguments")) }; return a.min()!
+        case "max": guard !a.isEmpty else { throw SafeMathError.domain(String(localized: "max expects arguments")) }; return a.max()!
         // RF / antenna helpers (matching CardSat's calculator functions).
         case "db": return try one { 10 * log10($0) }
         case "undb": return try one { Foundation.pow(10, $0 / 10) }
@@ -409,7 +409,7 @@ enum BenchTools {
             return [row("Shift", String(format: "%+.0f Hz", shift)), row("Observed", String(format: "%.6f MHz", (v("freq")*1e6+shift)/1e6))]
         case "orbit":
             let re=6378.135, mu=398600.4418, r=re+max(1,v("alt")); let period=2*Double.pi*sqrt(pow(r,3)/mu); let speed=sqrt(mu/r); let psi=acos(re/r); let footprint=re*psi
-            return [row("Period", String(format: "%.2f min", period/60)), row("Speed", String(format: "%.3f km/s", speed)), row("Footprint radius", String(format: "%.0f km", footprint)), row("Angular radius", String(format: "%.1f°", psi * 180 / Double.pi))]
+            return [row("Period", String(format: String(localized: "%.2f min"), period/60)), row("Speed", String(format: "%.3f km/s", speed)), row("Footprint radius", String(format: "%.0f km", footprint)), row("Angular radius", String(format: "%.1f°", psi * 180 / Double.pi))]
         case "link":
             let loss=32.44+20*log10(max(v("range"),1e-9))+20*log10(max(v("freq"),1e-9)); let rx=v("eirp")-loss+v("rxgain"); let margin=rx-v("sens")
             return [row("FSPL", String(format: "%.1f dB", loss)), row("RX power", String(format: "%.1f dBm", rx)), row("Margin", String(format: "%+.1f dB", margin), margin >= 0 ? "workable by this simple model" : "below sensitivity")]
@@ -800,9 +800,14 @@ enum HelpLibrary {
     ]
 
     static func search(_ query: String) -> [HelpArticle] {
-        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return articles }
-        return articles.filter { ($0.title + " " + $0.area + " " + $0.body).lowercased().contains(q) }
+        return articles.filter { article in
+            [article.title, article.area, article.body].contains { text in
+                text.localizedCaseInsensitiveContains(q) ||
+                    String(localized: String.LocalizationValue(text)).localizedCaseInsensitiveContains(q)
+            }
+        }
     }
 }
 
@@ -822,7 +827,7 @@ struct BasicRunResult: Sendable {
 enum TinyBasicError: LocalizedError {
     case message(String, Int?)
     var errorDescription: String? {
-        switch self { case .message(let s, let line): line.map { "\(s) (line \($0))" } ?? s }
+        switch self { case .message(let s, let line): line.map { String(localized: "\(s) (line \($0))") } ?? s }
     }
 }
 
@@ -839,7 +844,7 @@ struct TinyBasicEngine: Sendable {
             guard let n=Int(parts[0]) else { return nil }
             return (n, parts.count>1 ? String(parts[1]) : "")
         }.sorted{$0.0<$1.0}
-        guard !numbered.isEmpty else { throw TinyBasicError.message("numbered program required", nil) }
+        guard !numbered.isEmpty else { throw TinyBasicError.message(String(localized: "numbered program required"), nil) }
         let indexByLine = Dictionary(uniqueKeysWithValues: numbered.enumerated().map{($0.element.0,$0.offset)})
         var vars = Dictionary(uniqueKeysWithValues: (0..<26).map{(String(UnicodeScalar(65+$0)!),0.0)})
         var fors: [(name:String,limit:Double,step:Double,line:Int,stmt:Int)] = []
@@ -878,33 +883,33 @@ struct TinyBasicEngine: Sendable {
         while lineIndex>=0 && lineIndex<numbered.count {
             let (lineNo, sourceLine)=numbered[lineIndex]; let statements=splitStatements(sourceLine)
             if stmtIndex>=statements.count { lineIndex+=1; stmtIndex=0; continue }
-            out.steps+=1; if out.steps>maxSteps { throw TinyBasicError.message("too many statements", lineNo) }
+            out.steps+=1; if out.steps>maxSteps { throw TinyBasicError.message(String(localized: "too many statements"), lineNo) }
             let raw=statements[stmtIndex].trimmingCharacters(in:.whitespaces); let upper=raw.uppercased()
             if raw.isEmpty || upper.hasPrefix("REM") || upper.hasPrefix("DATA") || upper=="SHOW" { stmtIndex+=1; continue }
             if upper=="END" || upper=="STOP" { break }
             if upper=="CLS" { out.graphics.append(.init(kind:.cls,values:[],color:0,text:"")); stmtIndex+=1; continue }
             if upper.hasPrefix("PRINT") || raw.hasPrefix("?") { let rest=raw.hasPrefix("?") ? String(raw.dropFirst()) : String(raw.dropFirst(5)); out.output.append(try renderPrint(rest)); stmtIndex+=1; continue }
-            if upper.hasPrefix("PSET") { let a=try basicArgs(String(raw.dropFirst(4)),vars:vars); guard a.count>=2 else{throw TinyBasicError.message("PSET needs x,y",lineNo)}; out.graphics.append(.init(kind:.pset,values:Array(a.prefix(2)),color:a.count>2 ? Int(a[2]):1,text:"")); stmtIndex+=1; continue }
-            if upper.hasPrefix("LINE") { let a=try basicArgs(String(raw.dropFirst(4)),vars:vars); guard a.count>=4 else{throw TinyBasicError.message("LINE needs x1,y1,x2,y2",lineNo)}; out.graphics.append(.init(kind:.line,values:Array(a.prefix(4)),color:a.count>4 ? Int(a[4]):1,text:"")); stmtIndex+=1; continue }
-            if upper.hasPrefix("CIRCLE") { let a=try basicArgs(String(raw.dropFirst(6)),vars:vars); guard a.count>=3 else{throw TinyBasicError.message("CIRCLE needs x,y,r",lineNo)}; out.graphics.append(.init(kind:.circle,values:Array(a.prefix(3)),color:a.count>3 ? Int(a[3]):1,text:"")); stmtIndex+=1; continue }
+            if upper.hasPrefix("PSET") { let a=try basicArgs(String(raw.dropFirst(4)),vars:vars); guard a.count>=2 else{throw TinyBasicError.message(String(localized: "PSET needs x,y"),lineNo)}; out.graphics.append(.init(kind:.pset,values:Array(a.prefix(2)),color:a.count>2 ? Int(a[2]):1,text:"")); stmtIndex+=1; continue }
+            if upper.hasPrefix("LINE") { let a=try basicArgs(String(raw.dropFirst(4)),vars:vars); guard a.count>=4 else{throw TinyBasicError.message(String(localized: "LINE needs x1,y1,x2,y2"),lineNo)}; out.graphics.append(.init(kind:.line,values:Array(a.prefix(4)),color:a.count>4 ? Int(a[4]):1,text:"")); stmtIndex+=1; continue }
+            if upper.hasPrefix("CIRCLE") { let a=try basicArgs(String(raw.dropFirst(6)),vars:vars); guard a.count>=3 else{throw TinyBasicError.message(String(localized: "CIRCLE needs x,y,r"),lineNo)}; out.graphics.append(.init(kind:.circle,values:Array(a.prefix(3)),color:a.count>3 ? Int(a[3]):1,text:"")); stmtIndex+=1; continue }
             if upper.hasPrefix("TEXT") {
-                let rest=String(raw.dropFirst(4)); let parts=rest.split(separator:",",maxSplits:2).map(String.init); guard parts.count==3 else{throw TinyBasicError.message("TEXT needs x,y,\"text\"",lineNo)}
+                let rest=String(raw.dropFirst(4)); let parts=rest.split(separator:",",maxSplits:2).map(String.init); guard parts.count==3 else{throw TinyBasicError.message(String(localized: "TEXT needs x,y,\"text\""),lineNo)}
                 let x=try eval(parts[0]), y=try eval(parts[1]); let txt=parts[2].trimmingCharacters(in:.whitespaces).trimmingCharacters(in:CharacterSet(charactersIn:"\"")); out.graphics.append(.init(kind:.text,values:[x,y],color:1,text:txt)); stmtIndex+=1; continue
             }
-            if upper.hasPrefix("GOTO") { guard let target=Int(raw.dropFirst(4).trimmingCharacters(in:.whitespaces)),let idx=indexByLine[target] else{throw TinyBasicError.message("bad GOTO",lineNo)}; lineIndex=idx; stmtIndex=0; continue }
-            if upper.hasPrefix("GOSUB") { guard let target=Int(raw.dropFirst(5).trimmingCharacters(in:.whitespaces)),let idx=indexByLine[target] else{throw TinyBasicError.message("bad GOSUB",lineNo)}; gosubs.append(lineIndex+1); lineIndex=idx; stmtIndex=0; continue }
-            if upper=="RETURN" { guard let idx=gosubs.popLast() else{throw TinyBasicError.message("RETURN without GOSUB",lineNo)}; lineIndex=idx; stmtIndex=0; continue }
+            if upper.hasPrefix("GOTO") { guard let target=Int(raw.dropFirst(4).trimmingCharacters(in:.whitespaces)),let idx=indexByLine[target] else{throw TinyBasicError.message(String(localized: "bad GOTO"),lineNo)}; lineIndex=idx; stmtIndex=0; continue }
+            if upper.hasPrefix("GOSUB") { guard let target=Int(raw.dropFirst(5).trimmingCharacters(in:.whitespaces)),let idx=indexByLine[target] else{throw TinyBasicError.message(String(localized: "bad GOSUB"),lineNo)}; gosubs.append(lineIndex+1); lineIndex=idx; stmtIndex=0; continue }
+            if upper=="RETURN" { guard let idx=gosubs.popLast() else{throw TinyBasicError.message(String(localized: "RETURN without GOSUB"),lineNo)}; lineIndex=idx; stmtIndex=0; continue }
             if upper.hasPrefix("FOR ") {
-                let rest=String(raw.dropFirst(4)); guard let eq=rest.firstIndex(of:"=") else{throw TinyBasicError.message("bad FOR",lineNo)}; let name=rest[..<eq].trimmingCharacters(in:.whitespaces).uppercased(); let tail=String(rest[rest.index(after:eq)...]); guard let range=tail.range(of:" TO ",options:.caseInsensitive) else{throw TinyBasicError.message("bad FOR",lineNo)}
+                let rest=String(raw.dropFirst(4)); guard let eq=rest.firstIndex(of:"=") else{throw TinyBasicError.message(String(localized: "bad FOR"),lineNo)}; let name=rest[..<eq].trimmingCharacters(in:.whitespaces).uppercased(); let tail=String(rest[rest.index(after:eq)...]); guard let range=tail.range(of:" TO ",options:.caseInsensitive) else{throw TinyBasicError.message(String(localized: "bad FOR"),lineNo)}
                 let start=try eval(String(tail[..<range.lowerBound])); let after=String(tail[range.upperBound...]); let stepRange=after.range(of:" STEP ",options:.caseInsensitive); let limit=try eval(stepRange.map{String(after[..<$0.lowerBound])} ?? after); let step=try eval(stepRange.map{String(after[$0.upperBound...])} ?? "1"); vars[name]=start; fors.append((name,limit,step,lineIndex,stmtIndex)); stmtIndex+=1; continue
             }
-            if upper.hasPrefix("NEXT") { guard var rec=fors.last else{throw TinyBasicError.message("NEXT without FOR",lineNo)}; rec = (rec.name,rec.limit,rec.step,rec.line,rec.stmt); vars[rec.name]=(vars[rec.name] ?? 0)+rec.step; let current=vars[rec.name] ?? 0; if (rec.step>=0 && current<=rec.limit)||(rec.step<0 && current>=rec.limit) { lineIndex=rec.line; stmtIndex=rec.stmt+1 } else { _=fors.popLast(); stmtIndex+=1 }; continue }
+            if upper.hasPrefix("NEXT") { guard var rec=fors.last else{throw TinyBasicError.message(String(localized: "NEXT without FOR"),lineNo)}; rec = (rec.name,rec.limit,rec.step,rec.line,rec.stmt); vars[rec.name]=(vars[rec.name] ?? 0)+rec.step; let current=vars[rec.name] ?? 0; if (rec.step>=0 && current<=rec.limit)||(rec.step<0 && current>=rec.limit) { lineIndex=rec.line; stmtIndex=rec.stmt+1 } else { _=fors.popLast(); stmtIndex+=1 }; continue }
             if upper.hasPrefix("IF ") {
-                let rest=String(raw.dropFirst(3)); guard let r=rest.range(of:" THEN ",options:.caseInsensitive) else{throw TinyBasicError.message("IF needs THEN",lineNo)}; let cond=try basicCondition(String(rest[..<r.lowerBound]),vars:vars); if cond { let action=String(rest[r.upperBound...]).trimmingCharacters(in:.whitespaces); if let target=Int(action),let idx=indexByLine[target] { lineIndex=idx; stmtIndex=0; continue } else if action.uppercased().hasPrefix("GOTO "),let target=Int(action.dropFirst(5).trimmingCharacters(in:.whitespaces)),let idx=indexByLine[target] { lineIndex=idx; stmtIndex=0; continue } else { throw TinyBasicError.message("THEN currently supports a line number/GOTO",lineNo) } }; stmtIndex+=1; continue
+                let rest=String(raw.dropFirst(3)); guard let r=rest.range(of:" THEN ",options:.caseInsensitive) else{throw TinyBasicError.message(String(localized: "IF needs THEN"),lineNo)}; let cond=try basicCondition(String(rest[..<r.lowerBound]),vars:vars); if cond { let action=String(rest[r.upperBound...]).trimmingCharacters(in:.whitespaces); if let target=Int(action),let idx=indexByLine[target] { lineIndex=idx; stmtIndex=0; continue } else if action.uppercased().hasPrefix("GOTO "),let target=Int(action.dropFirst(5).trimmingCharacters(in:.whitespaces)),let idx=indexByLine[target] { lineIndex=idx; stmtIndex=0; continue } else { throw TinyBasicError.message(String(localized: "THEN currently supports a line number/GOTO"),lineNo) } }; stmtIndex+=1; continue
             }
             let assignment = upper.hasPrefix("LET ") ? String(raw.dropFirst(4)) : raw
-            if let eq=assignment.firstIndex(of:"=") { let name=assignment[..<eq].trimmingCharacters(in:.whitespaces).uppercased(); guard name.count==1,name.first?.isLetter==true else{throw TinyBasicError.message("bad variable",lineNo)}; vars[name]=try eval(String(assignment[assignment.index(after:eq)...])); stmtIndex+=1; continue }
-            throw TinyBasicError.message("unknown statement: \(raw)", lineNo)
+            if let eq=assignment.firstIndex(of:"=") { let name=assignment[..<eq].trimmingCharacters(in:.whitespaces).uppercased(); guard name.count==1,name.first?.isLetter==true else{throw TinyBasicError.message(String(localized: "bad variable"),lineNo)}; vars[name]=try eval(String(assignment[assignment.index(after:eq)...])); stmtIndex+=1; continue }
+            throw TinyBasicError.message(String(localized: "unknown statement: \(raw)"), lineNo)
         }
         return out
     }

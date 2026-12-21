@@ -17,7 +17,7 @@ struct OrbitalAnalysisView: View {
             SelectedSatelliteHeader()
             if let satellite = store.selectedSatellite {
                 Picker("Page", selection: $tab) {
-                    ForEach(AnalysisTab.allCases) { Text($0.rawValue).tag($0) }
+                    ForEach(AnalysisTab.allCases) { Text(LocalizedStringKey($0.rawValue)).tag($0) }
                 }
                 .pickerStyle(.segmented)
                 .padding(.horizontal)
@@ -37,7 +37,7 @@ struct OrbitalAnalysisView: View {
                     }
                 }
             } else {
-                LoadingOrError(isLoading: store.isRefreshingGP, error: store.lastError, emptyText: "No satellite selected")
+                LoadingOrError(isLoading: store.isRefreshingGP, error: store.lastError, emptyText: String(localized: "No satellite selected"))
             }
         }
         .task { if tab == .nodal { await loadCrossings() } }
@@ -74,9 +74,9 @@ struct OrbitalAnalysisView: View {
                     MetricRow("Altitude", ODFormat.units(String(format: "%.1f km", look.altitudeKm)))
                     MetricRow("Footprint diameter", ODFormat.units(String(format: "%.0f km", look.footprintRadiusKm * 2)))
                     MetricRow("Beta angle", String(format: "%+.2f°", look.betaAngleDeg))
-                    MetricRow("Illumination", look.sunlit ? "Sunlit" : "Eclipsed", valueColor: look.sunlit ? ODTheme.warning : ODTheme.muted)
+                    MetricRow("Illumination", look.sunlit ? String(localized: "Sunlit") : String(localized: "Eclipsed"), valueColor: look.sunlit ? ODTheme.warning : ODTheme.muted)
                     let eclFrac = LearnMath.eclipseFraction(altitudeKm: look.altitudeKm, betaDeg: look.betaAngleDeg)
-                    MetricRow("Eclipse per orbit", eclFrac <= 0 ? "0% — continuous sun" : String(format: "%.1f%% of orbit", eclFrac * 100),
+                    MetricRow("Eclipse per orbit", eclFrac <= 0 ? String(localized: "0% — continuous sun") : String(format: String(localized: "%.1f%% of orbit"), eclFrac * 100),
                               valueColor: eclFrac <= 0 ? ODTheme.good : ODTheme.muted)
                 } else {
                     Text("Propagation unavailable for the selected element set.").foregroundStyle(ODTheme.warning)
@@ -91,14 +91,14 @@ struct OrbitalAnalysisView: View {
                                                 bstar: satellite.bstar)
             SectionCard("Mean elements") {
                 MetricRow("Epoch", ODFormat.utc.string(from: satellite.epoch))
-                MetricRow("Element age", String(format: "%.2f days", satellite.elementAgeDays))
+                MetricRow("Element age", String(format: String(localized: "%.2f days"), satellite.elementAgeDays))
                 MetricRow("Inclination", ODFormat.angle(satellite.inclinationDeg, decimals: 4))
                 MetricRow("RAAN", ODFormat.angle(satellite.raanDeg, decimals: 4))
                 MetricRow("Eccentricity", String(format: "%.7f", satellite.eccentricity))
                 MetricRow("Argument of perigee", ODFormat.angle(satellite.argumentOfPerigeeDeg, decimals: 4))
                 MetricRow("Mean anomaly", ODFormat.angle(satellite.meanAnomalyDeg, decimals: 4))
-                MetricRow("Mean motion", String(format: "%.8f rev/day", satellite.meanMotionRevPerDay))
-                MetricRow("Period", String(format: "%.3f min", satellite.periodMinutes))
+                MetricRow("Mean motion", String(format: String(localized: "%.8f rev/day"), satellite.meanMotionRevPerDay))
+                MetricRow("Period", String(format: String(localized: "%.3f min"), satellite.periodMinutes))
             }
             SectionCard("Element set & launch") {
                 let trust = FeatureEngine.elementTrust(satellite)
@@ -112,7 +112,7 @@ struct OrbitalAnalysisView: View {
                     let siblings = store.satellites
                         .filter { $0.id != satellite.id && Self.launchPrefix($0.internationalDesignator) == prefix }
                         .sorted { $0.internationalDesignator < $1.internationalDesignator }
-                    MetricRow("Launch siblings", "\(siblings.count) in catalog")
+                    MetricRow("Launch siblings", String(localized: "\(siblings.count) in catalog"))
                     ForEach(siblings.prefix(40)) { sib in
                         HStack {
                             Text(sib.name).lineLimit(1)
@@ -131,29 +131,29 @@ struct OrbitalAnalysisView: View {
                 MetricRow("Semi-major axis", ODFormat.units(String(format: "%.1f km", satellite.semiMajorAxisKm)))
                 MetricRow("Perigee", ODFormat.units(String(format: "%.1f km", satellite.perigeeKm)))
                 MetricRow("Apogee", ODFormat.units(String(format: "%.1f km", satellite.apogeeKm)))
-                MetricRow("J2 node regression", String(format: "%+.4f°/day", j2.nodeDegDay))
-                MetricRow("J2 perigee precession", String(format: "%+.4f°/day", j2.perigeeDegDay))
+                MetricRow("J2 node regression", String(format: String(localized: "%+.4f°/day"), j2.nodeDegDay))
+                MetricRow("J2 perigee precession", String(format: String(localized: "%+.4f°/day"), j2.perigeeDegDay))
                 MetricRow("B* drag term", String(format: "%.4e (1/R⊕)", satellite.bstar))
                 // Sun-synchronous orbits precess ~+0.9856°/day to track the Sun.
                 let sunSync = abs(j2.nodeDegDay - 0.98565) < 0.10
-                MetricRow("Sun-synchronous", sunSync ? "Yes" : "No",
+                MetricRow("Sun-synchronous", sunSync ? String(localized: "Yes") : String(localized: "No"),
                           valueColor: sunSync ? ODTheme.good : ODTheme.muted)
                 if sunSync {
                     let ltan = FeatureEngine.localTimeOfAscendingNode(raanDeg: satellite.raanDeg, at: satellite.epoch)
                     let hh = Int(ltan), mm = Int((ltan - Double(Int(ltan))) * 60)
-                    MetricRow("LTAN", String(format: "%02d:%02d local", hh, mm))
+                    MetricRow("LTAN", String(format: String(localized: "%02d:%02d local"), hh, mm))
                 }
                 if decay.days >= 0 {
                     MetricRow("B* lifetime estimate", decayLabel(decay.days))
                     MetricRow("Decay anchor", decay.source)
                 } else {
-                    MetricRow("B* lifetime estimate", "No usable drag estimate")
+                    MetricRow("B* lifetime estimate", String(localized: "No usable drag estimate"))
                 }
             }
         case .nodal:
             // Northern QTHs use the ascending node; southern QTHs the descending node.
             let ascendingNodes = store.preferences.observer.latitude >= 0
-            SectionCard("\(ascendingNodes ? "Ascending" : "Descending") equator crossings") {
+            SectionCard(ascendingNodes ? String(localized: "Ascending equator crossings") : String(localized: "Descending equator crossings")) {
                 if crossingsLoading {
                     HStack { Spacer(); ProgressView(); Spacer() }
                 } else if crossings.isEmpty {
@@ -214,8 +214,8 @@ struct OrbitalAnalysisView: View {
                     }
                 } else {
                     Text(satellite.transponders.isEmpty
-                         ? "No transponder data for this satellite. Cache the SatNOGS database from Home or Satellites, or add a manual transponder."
-                         : "Propagation unavailable.")
+                         ? String(localized: "No transponder data for this satellite. Cache the SatNOGS database from Home or Satellites, or add a manual transponder.")
+                         : String(localized: "Propagation unavailable."))
                         .foregroundStyle(ODTheme.muted)
                 }
             }
@@ -255,13 +255,13 @@ struct OrbitalAnalysisView: View {
     }
 
     private func ageLabel(_ days: Double) -> String {
-        days < 1 ? String(format: "%.1f h", days * 24) : String(format: "%.2f days", days)
+        days < 1 ? String(format: String(localized: "%.1f h"), days * 24) : String(format: String(localized: "%.2f days"), days)
     }
 
     private func decayLabel(_ days: Double) -> String {
-        if days.isInfinite { return "Effectively stable" }
-        if days < 1 { return "< 1 day" }
-        if days < 365.25 { return String(format: "%.0f days", days) }
-        return String(format: "%.1f years", days / 365.25)
+        if days.isInfinite { return String(localized: "Effectively stable") }
+        if days < 1 { return String(localized: "< 1 day") }
+        if days < 365.25 { return String(format: String(localized: "%.0f days"), days) }
+        return String(format: String(localized: "%.1f years"), days / 365.25)
     }
 }

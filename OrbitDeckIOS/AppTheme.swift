@@ -99,7 +99,7 @@ struct MetricRow: View {
     }
 
     private var labelText: some View {
-        Text(label).foregroundStyle(ODTheme.muted)
+        Text(LocalizedStringKey(label)).foregroundStyle(ODTheme.muted)
     }
 
     private var valueText: some View {
@@ -133,7 +133,7 @@ struct SectionCard<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(ODTheme.headerCase(title))
+            Text(ODTheme.headerCase(String(localized: String.LocalizationValue(title))))
                 .font(.caption.weight(.bold))
                 .foregroundStyle(ODTheme.accent)
             Divider().overlay(ODTheme.grid)

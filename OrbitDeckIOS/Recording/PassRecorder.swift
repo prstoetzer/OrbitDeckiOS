@@ -187,7 +187,7 @@ final class PassRecorder: ObservableObject {
                     self.file = f
                     self.processingFormat = f.processingFormat
                 } catch {
-                    let msg = "Could not create the recording file: \(error.localizedDescription)"
+                    let msg = String(localized: "Could not create the recording file: \(error.localizedDescription)")
                     ODLog.shared.log("recording: AAC file create failed: \(error)", category: "audio")
                     DispatchQueue.main.async { [weak self] in self?.errorText = msg; self?.stop() }
                     return
@@ -278,6 +278,16 @@ struct RecordingMarker: Identifiable, Codable, Equatable, Sendable {
     }
 
     var isPassEvent: Bool { kind != .user }
+
+    // Existing sidecars store the original event names. Preserve operator labels verbatim.
+    var displayLabel: String {
+        switch kind {
+        case .aos: String(localized: "AOS")
+        case .los: String(localized: "LOS")
+        case .tca: label.replacingOccurrences(of: "TCA", with: String(localized: "TCA"), options: .anchored)
+        case .user: label
+        }
+    }
 }
 
 /// The Audio Explorer's per-recording sidecar (`<clip>.markers.json`).
@@ -605,7 +615,7 @@ struct SpectrogramBuilder {
 enum AudioEnvelopeCache {
     enum Failure: Error, LocalizedError {
         case empty
-        var errorDescription: String? { "The recording has no audio." }
+        var errorDescription: String? { String(localized: "The recording has no audio.") }
     }
 
     static func url(for audioURL: URL) -> URL {

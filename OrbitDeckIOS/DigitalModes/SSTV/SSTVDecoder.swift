@@ -61,7 +61,7 @@ final class SSTVDecoder: ObservableObject {
     @Published private(set) var isListening = false
     @Published private(set) var image: UIImage?
     @Published private(set) var modeName = ""
-    @Published private(set) var status = "Idle"
+    @Published private(set) var status = String(localized: "Idle")
     @Published var errorText = ""
     /// nil = auto-detect from the VIS header; otherwise force this mode.
     @Published var manualMode: SSTVMode?
@@ -266,10 +266,10 @@ final class SSTVDecoder: ObservableObject {
         guard !isListening else { return }
         // Only one input capture at a time (FT4/SSTV/recording each open their own engine).
         guard AudioActivity.claimCapture("SSTV") else {
-            errorText = "Audio is in use by \(AudioActivity.captureHolder ?? "another feature"). Stop it first."
+            errorText = String(localized: "Audio is in use by \(AudioActivity.captureHolder ?? String(localized: "another feature")). Stop it first.")
             return
         }
-        errorText = ""; image = nil; modeName = ""; status = "Listening…"
+        errorText = ""; image = nil; modeName = ""; status = String(localized: "Listening…")
         self.source = source; self.satName = satellite
         combinedEntries = [:]
         let forced = manualMode
@@ -358,7 +358,7 @@ final class SSTVDecoder: ObservableObject {
             self?.recFile = nil
             if !decoded, let recorded { try? FileManager.default.removeItem(at: recorded) }
         }
-        status = decoded ? "Idle — decoded \(modeName)" : "Idle"
+        status = decoded ? String(localized: "Idle — decoded \(modeName)") : String(localized: "Idle")
     }
 
     // MARK: Auto start/stop by elevation
@@ -390,7 +390,9 @@ final class SSTVDecoder: ObservableObject {
         let t = DispatchSource.makeTimerSource(queue: autoQueue)
         t.schedule(deadline: .now() + 5, repeating: 5)
         t.setEventHandler { [weak self] in
-            Task { @MainActor in self?.autoTick() }
+            DispatchQueue.main.async { [weak self] in
+                self?.autoTick()
+            }
         }
         t.resume()
         autoTimer = t
@@ -406,7 +408,7 @@ final class SSTVDecoder: ObservableObject {
         if isListening, autoStarted, let running = autoRunningSatellite {
             if let rel = try? OrbitPredictor.look(running, observer: observer).elevation, rel < 0 {
                 stop()
-                status = "Auto-stopped — \(running.name) set"
+                status = String(localized: "Auto-stopped — \(running.name) set")
             }
             return
         }
@@ -418,14 +420,14 @@ final class SSTVDecoder: ObservableObject {
         guard !isListening, !autoAttempted, el >= autoMinElevation else { return }
         autoAttempted = true
         guard let src = autoSourceFactory?() else {
-            errorText = "Auto start: no audio interface available."
+            errorText = String(localized: "Auto start: no audio interface available.")
             return
         }
         start(source: src, satellite: sat.name, noradID: sat.id)
         if isListening {
             autoStarted = true
             autoRunningSatellite = sat
-            status = "Auto-started — \(sat.name) above \(Int(autoMinElevation))°"
+            status = String(localized: "Auto-started — \(sat.name) above \(Int(autoMinElevation))°")
         }
     }
 
@@ -579,7 +581,8 @@ final class SSTVDecoder: ObservableObject {
         resetImage(for: m)
         needsRedecode = false
         phase = .decoding
-        let label = (p != nil) ? "Checking mode…" : "Decoding \(m.name)\(byVIS ? "" : " (no VIS)")…"
+        let label = (p != nil) ? String(localized: "Checking mode…")
+            : String(localized: "Decoding \(m.name)\(byVIS ? "" : String(localized: " (no VIS)"))…")
         Task { @MainActor in self.modeName = m.name; self.status = label }
     }
 
@@ -612,12 +615,12 @@ final class SSTVDecoder: ObservableObject {
                 lock.unlock(); return
             case .aborted:
                 lock.unlock()
-                Task { @MainActor in self.modeName = ""; self.status = "Listening…" }
+                Task { @MainActor in self.modeName = ""; self.status = String(localized: "Listening…") }
                 return
             case .changed:
                 if let m = mode {
-                    let note = m == m0 ? "" : " (corrected from sync timing)"
-                    Task { @MainActor in self.modeName = m.name; self.status = "Decoding \(m.name)\(note)…" }
+                    let note = m == m0 ? "" : String(localized: " (corrected from sync timing)")
+                    Task { @MainActor in self.modeName = m.name; self.status = String(localized: "Decoding \(m.name)\(note)…") }
                 }
             case .settled:
                 break
@@ -848,7 +851,7 @@ final class SSTVDecoder: ObservableObject {
         let w = m.width, h = m.height
         lock.unlock()
         guard let final else {
-            if !stopping { Task { @MainActor in self.modeName = ""; self.status = "Listening…" } }
+            if !stopping { Task { @MainActor in self.modeName = ""; self.status = String(localized: "Listening…") } }
             return
         }
         let label = m.name + (partial ? " (partial)" : "")
@@ -856,7 +859,7 @@ final class SSTVDecoder: ObservableObject {
         Task { @MainActor in
             guard let img = Self.image(from: final, width: w, height: h) else { return }
             self.image = img
-            self.status = self.isListening ? "Decoded \(label)" : "Idle — saved \(label)"
+            self.status = self.isListening ? String(localized: "Decoded \(label)") : String(localized: "Idle — saved \(label)")
             self.save(img, mode: label, startSec: startSec)
             if let combined, let cimg = Self.image(from: combined.rgba, width: w, height: h) {
                 self.saveCombined(cimg, mode: m.name, copies: combined.count, group: combined.group)
@@ -874,7 +877,7 @@ final class SSTVDecoder: ObservableObject {
             qso?.addSSTVImage(SSTVImageEntry(sat: satName, date: Date(), mode: mode, filename: name,
                                              audioFile: recFilename.isEmpty ? nil : recFilename,
                                              audioRate: recRate, audioStartSec: startSec))
-        } catch { errorText = "Could not save image: \(error.localizedDescription)" }
+        } catch { errorText = String(localized: "Could not save image: \(error.localizedDescription)") }
     }
 
     /// Save a combination of repeated copies alongside the originals. A newer
@@ -889,7 +892,7 @@ final class SSTVDecoder: ObservableObject {
             let entry = SSTVImageEntry(sat: satName, date: Date(), mode: "\(mode) (combined ×\(copies))", filename: name)
             qso?.addSSTVImage(entry)
             combinedEntries[group] = entry
-        } catch { errorText = "Could not save image: \(error.localizedDescription)" }
+        } catch { errorText = String(localized: "Could not save image: \(error.localizedDescription)") }
     }
 
     // MARK: Line decode
@@ -2415,8 +2418,8 @@ struct SSDVPicture: Identifiable {
     var missingCount: Int { missing.reduce(0) { $0 + $1.count } }
 
     var progressText: String {
-        if let expected { return "\(received) of \(expected) packets" }
-        return "\(received) packet\(received == 1 ? "" : "s") — end not heard yet"
+        if let expected { return String(localized: "\(received) of \(expected) packets") }
+        return received == 1 ? String(localized: "1 packet — end not heard yet") : String(localized: "\(received) packets — end not heard yet")
     }
 }
 
@@ -2582,7 +2585,7 @@ final class SSDVReceiver: ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 if let failure {
-                    self.errorText = "Could not save SSDV picture: \(failure)"
+                    self.errorText = String(localized: "Could not save SSDV picture: \(failure)")
                     self.unsaved.insert(id)            // try again with the next packet
                 } else if let entry, self.galleryEntries[id] == nil {
                     self.qso?.addSSTVImage(entry)

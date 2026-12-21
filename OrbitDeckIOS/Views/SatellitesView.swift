@@ -99,7 +99,7 @@ struct SatellitesView: View {
                 // One line when it fits; otherwise the catalog stats and the status
                 // message each get their own line, so the strip wraps between items
                 // rather than inside "0.53 days old" or the status text.
-                let stats = Text(verbatim: "\(store.satellites.count) objects · \(String(format: "freshest elements %.2f days old", age))")
+                let stats = Text(String(format: NSLocalizedString("%lld objects · freshest elements %.2f days old", comment: "Satellite catalog age"), Int64(store.satellites.count), age))
                 ViewThatFits(in: .horizontal) {
                     HStack {
                         stats.lineLimit(1)
@@ -121,7 +121,7 @@ struct SatellitesView: View {
             }
 
             Picker("Mode", selection: $mode) {
-                ForEach(SatMode.allCases) { Text($0.rawValue).tag($0) }
+                ForEach(SatMode.allCases) { Text(LocalizedStringKey($0.rawValue)).tag($0) }
             }
             .pickerStyle(.segmented)
             .padding(.horizontal)
@@ -173,7 +173,7 @@ struct SatellitesView: View {
                     let text = try String(contentsOf: url, encoding: .utf8)
                     store.importTLEText(text)
                 } catch {
-                    store.lastError = "Could not read the elements file: \(error.localizedDescription)"
+                    store.lastError = String(localized: "Could not read the elements file: \(error.localizedDescription)")
                 }
             case .failure(let error):
                 store.lastError = error.localizedDescription
@@ -198,7 +198,9 @@ struct SatellitesView: View {
                     if visibleScanning {
                         Label("Scanning \(store.satellites.count) objects…", systemImage: "clock")
                     } else {
-                        Text("\(visibleNow.count) above horizon\(visibleScannedAt.map { " · \(ODFormat.utcShort.string(from: $0))" } ?? "")")
+                        Text(String(format: NSLocalizedString("%lld above horizon%@", comment: "Visible satellite count"),
+                                    Int64(visibleNow.count),
+                                    visibleScannedAt.map { " · \(ODFormat.utcShort.string(from: $0))" } ?? ""))
                     }
                 }
             }
@@ -302,7 +304,7 @@ struct SatellitesView: View {
     private func catalogMetadata(_ satellite: SatelliteRecord) -> some View {
         let norad = Text(verbatim: "NORAD \(satellite.id)").lineLimit(1).fixedSize()
         let designator = Text(verbatim: satellite.internationalDesignator).lineLimit(1).fixedSize()
-        let period = Text(String(format: "%.1f min", satellite.periodMinutes)).lineLimit(1).fixedSize()
+        let period = Text(String(format: String(localized: "%.1f min"), satellite.periodMinutes)).lineLimit(1).fixedSize()
         let hasDesignator = !satellite.internationalDesignator.isEmpty
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) {
@@ -521,7 +523,7 @@ struct CelesTrakSearchSheet: View {
         do {
             let found = try await ActivationService.searchCelesTrak(trimmed)
             results = found
-            if found.isEmpty { message = "No matching objects found in CelesTrak." }
+            if found.isEmpty { message = String(localized: "No matching objects found in CelesTrak.") }
         } catch {
             message = error.localizedDescription
         }
@@ -552,7 +554,7 @@ private struct ImportedElementsSheet: View {
                     ForEach(store.importedElements) { entry in
                         VStack(alignment: .leading, spacing: 2) {
                             Text(entry.name)
-                            Text(verbatim: "Imported · NORAD \(entry.norad) · epoch \(ODFormat.utcStamp(entry.epoch))")
+                            Text("Imported · NORAD \(entry.norad) · epoch \(ODFormat.utcStamp(entry.epoch))")
                                 .font(.caption.monospacedDigit())
                                 .foregroundStyle(ODTheme.muted)
                         }

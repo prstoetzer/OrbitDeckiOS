@@ -217,7 +217,7 @@ struct IsoDopplerTests {
     }
 
     @Test func isoLabels() {
-        #expect(CATTuneMode.isoRX.label == "RX isofrequency")
+        #expect(CATTuneMode.isoRX.label == String(localized: "RX isofrequency"))
         #expect(CATTuneMode.isoRX.shortLabel == "ISO")
         #expect(!CATTuneMode.isoRX.drivesDownlink && CATTuneMode.isoRX.drivesUplink)
         #expect(!CATTuning().isoDoppler)

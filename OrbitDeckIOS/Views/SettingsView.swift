@@ -59,8 +59,8 @@ struct SettingsView: View {
             .font(.caption.monospaced())
             if !override.isEmpty {
                 Text(URL(string: override)?.scheme?.lowercased() == "https"
-                     ? "Using your URL instead of the built-in one. It must return OMM/GP JSON."
-                     : "The URL must start with https://.")
+                     ? LocalizedStringKey("Using your URL instead of the built-in one. It must return OMM/GP JSON.")
+                     : LocalizedStringKey("The URL must start with https://."))
                     .font(.caption2)
                     .foregroundStyle(URL(string: override)?.scheme?.lowercased() == "https" ? ODTheme.muted : ODTheme.warning)
             }
@@ -92,8 +92,8 @@ struct SettingsView: View {
 
                 let following = store.locationMode == .currentLocation
 
-                TextField("Name", text: Binding(
-                    get: { store.preferences.observer.name },
+                TextField("Station name", text: Binding(
+                    get: { following ? String(localized: "Current location") : store.preferences.observer.name },
                     set: { store.preferences.observer.name = $0 }
                 ))
                 .textFieldStyle(.odField)
@@ -253,33 +253,33 @@ struct SettingsView: View {
                 } label: {
                     Label("Antenna rotator", systemImage: "arrow.up.and.down.and.arrow.left.and.right")
                 }
-                Text(verbatim: "Point an az/el rotator at the selected satellite over a BLE serial adapter (\(RotatorProtocolKind.serialFamilies)) or a network connection (\(RotatorProtocolKind.networkFamilies)). Control is on the Home screen once a rotator is configured.")
+                Text("Point an az/el rotator at the selected satellite over a BLE serial adapter (\(RotatorProtocolKind.serialFamilies)) or a network connection (\(RotatorProtocolKind.networkFamilies)). Control is on the Home screen once a rotator is configured.")
                     .font(.caption).foregroundStyle(ODTheme.muted)
             }
 
             Section("Audio features") {
                 Picker(selection: $featureRecorder) {
-                    ForEach(FeatureVisibility.allCases) { Text($0.label).tag($0) }
+                    ForEach(FeatureVisibility.allCases) { Text(LocalizedStringKey($0.label)).tag($0) }
                 } label: { Label("Pass recording", systemImage: "waveform.badge.mic") }
                 .pickerStyle(.menu)
                 Picker(selection: $featureSSTV) {
-                    ForEach(FeatureVisibility.allCases) { Text($0.label).tag($0) }
+                    ForEach(FeatureVisibility.allCases) { Text(LocalizedStringKey($0.label)).tag($0) }
                 } label: { Label("SSTV decode", systemImage: "photo") }
                 .pickerStyle(.menu)
                 Picker(selection: $featureFT4) {
-                    ForEach(FeatureVisibility.allCases) { Text($0.label).tag($0) }
+                    ForEach(FeatureVisibility.allCases) { Text(LocalizedStringKey($0.label)).tag($0) }
                 } label: { Label("FT4", systemImage: "dot.radiowaves.left.and.right") }
                 .pickerStyle(.menu)
                 Picker(selection: $featurePacket) {
-                    ForEach(FeatureVisibility.allCases) { Text($0.label).tag($0) }
+                    ForEach(FeatureVisibility.allCases) { Text(LocalizedStringKey($0.label)).tag($0) }
                 } label: { Label("Packet / APRS", systemImage: "envelope.badge") }
                 .pickerStyle(.menu)
                 Picker(selection: $featureCW) {
-                    ForEach(FeatureVisibility.allCases) { Text($0.label).tag($0) }
-                } label: { Label("CW decode", systemImage: "textformat.abc.dottedunderline") }
+                    ForEach(FeatureVisibility.allCases) { Text(LocalizedStringKey($0.label)).tag($0) }
+                } label: { Label("CW decode", systemImage: "waveform") }
                 .pickerStyle(.menu)
                 Picker(selection: $featureRemoteAudio) {
-                    ForEach(FeatureVisibility.allCases) { Text($0.label).tag($0) }
+                    ForEach(FeatureVisibility.allCases) { Text(LocalizedStringKey($0.label)).tag($0) }
                 } label: { Label("Remote audio (voice)", systemImage: "mic.and.signal.meter") }
                 .pickerStyle(.menu)
                 Text("These Home cards normally appear only when a USB or network audio interface is connected. Set one to \u{201C}Always\u{201D} to use it without an interface (it still prefers USB or network audio, falling back to the built-in microphone — hold the phone near your receiver), or \u{201C}Hidden\u{201D} to keep it off the Home screen even with an interface plugged in. Remote audio needs a network (RS-BA1) radio and has no microphone fallback.")
@@ -365,7 +365,7 @@ struct SettingsView: View {
                     get: { store.preferences.unitSystem ?? .system },
                     set: { store.preferences.unitSystem = $0 }
                 )) {
-                    ForEach(UnitSystem.allCases) { Text($0.label).tag($0) }
+                    ForEach(UnitSystem.allCases) { Text(LocalizedStringKey($0.label)).tag($0) }
                 }
                 Text("Distances, altitudes, speeds, lengths and temperatures throughout the app, including the Tools calculators. Automatic follows your iPhone's region (US customary in the United States). Exported files (CSV, JSON, ADIF and PDF reports) stay metric, with the units in their column names, so other software reads them consistently.")
                     .font(.caption).foregroundStyle(ODTheme.muted)
@@ -403,7 +403,7 @@ struct SettingsView: View {
                         set: { store.preferences.sourceKind = $0 }
                     )) {
                         ForEach(GPSourceKind.allCases) { source in
-                            Text(source.label).tag(source)
+                            Text(LocalizedStringKey(source.label)).tag(source)
                         }
                     }
                     .pickerStyle(.menu).labelsHidden()
@@ -421,7 +421,7 @@ struct SettingsView: View {
                             set: { store.preferences.celestrakGroup = $0 }
                         )) {
                             ForEach(GPService.celestrakGroups) { group in
-                                Text(group.name).tag(group.id)
+                                Text(LocalizedStringKey(group.name)).tag(group.id)
                             }
                         }
                         .pickerStyle(.menu).labelsHidden()
@@ -533,12 +533,12 @@ struct SettingsView: View {
     private func applyGrid() {
         let entry = gridEntry.trimmingCharacters(in: .whitespaces)
         guard let ll = FeatureEngine.gridToLatLon(entry) else {
-            gridMessage = "Enter a valid Maidenhead grid (e.g. FM18 or FM18lv)."
+            gridMessage = String(localized: "Enter a valid Maidenhead grid (e.g. FM18 or FM18lv).")
             return
         }
         store.preferences.observer.latitude = ll.latitude
         store.preferences.observer.longitude = ll.longitude
-        gridMessage = "Station set to \(FeatureEngine.latLonToGrid6(latitude: ll.latitude, longitude: ll.longitude))."
+        gridMessage = String(localized: "Station set to \(FeatureEngine.latLonToGrid6(latitude: ll.latitude, longitude: ll.longitude)).")
         gridEntry = ""
     }
 
@@ -601,7 +601,7 @@ struct BackupRestoreSection: View {
         .fileExporter(isPresented: $showingExporter, document: exportDocument, contentType: .json,
                       defaultFilename: OrbitBackupService.suggestedFilename()) { result in
             switch result {
-            case .success: message = "Backup saved."
+            case .success: message = String(localized: "Backup saved.")
             case .failure(let error): message = error.localizedDescription
             }
         }
@@ -644,17 +644,17 @@ struct BackupRestoreSection: View {
                 Section("Will replace") {
                     ForEach(p.items) { item in
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(item.title)
-                            Text("\(item.keyCount) setting\(item.keyCount == 1 ? "" : "s")").font(.caption).foregroundStyle(ODTheme.muted)
+                            Text(LocalizedStringKey(item.title))
+                            Text("Settings: \(item.keyCount)").font(.caption).foregroundStyle(ODTheme.muted)
                         }
                     }
                     if let count = p.qsoCount {
-                        Text("QSO log: \(count) QSO\(count == 1 ? "" : "s") merged into your log (existing QSOs are kept)")
+                        Text("Log entries to merge: \(count). Existing entries are kept.")
                     }
                     Text("Settings not in the backup are left as they are. Saved passwords and keys are not touched.")
                         .font(.caption).foregroundStyle(ODTheme.muted)
                     if !p.unknownKeys.isEmpty {
-                        Text("Ignored \(p.unknownKeys.count) unrecognized entr\(p.unknownKeys.count == 1 ? "y" : "ies").")
+                        Text("Ignored \(p.unknownKeys.count) unrecognized entries.")
                             .font(.caption).foregroundStyle(ODTheme.warning)
                     }
                 }
@@ -716,9 +716,13 @@ struct BackupRestoreSection: View {
             Task { await PassAlarmService.rescheduleActivationReminders(requestPermission: false) }
         }
         pending = nil
-        message = needsRelaunch
-            ? "Restored. CAT or rotator was connected — quit and relaunch OrbitDeck to apply its restored setup."
-            : "Restored \(parsed.values.count) setting(s)\(parsed.qsoLog.map { " and \($0.count) QSO(s)" } ?? ""). Quit and relaunch OrbitDeck if anything looks out of date."
+        if needsRelaunch {
+            message = String(localized: "Restored. CAT or rotator was connected — quit and relaunch OrbitDeck to apply its restored setup.")
+        } else if let log = parsed.qsoLog {
+            message = String(localized: "Restored \(parsed.values.count) settings and \(log.count) QSOs. Quit and relaunch OrbitDeck if anything looks out of date.")
+        } else {
+            message = String(localized: "Restored \(parsed.values.count) settings. Quit and relaunch OrbitDeck if anything looks out of date.")
+        }
     }
 }
 
@@ -771,7 +775,7 @@ struct AboutView: View {
 
             Section("Build info") {
                 LabeledContent("OrbitDeck iOS", value: "\(appVersion) (\(appBuild))")
-                LabeledContent("UI", value: "Native SwiftUI")
+                LabeledContent("UI", value: String(localized: "Native SwiftUI"))
                 LabeledContent("Propagation", value: "SatelliteKit SGP4/SDP4")
                 Text("Preferences and the GP cache are stored in the iOS application sandbox. Settings are saved as you change them.")
                     .font(.caption).foregroundStyle(ODTheme.muted)
@@ -848,8 +852,8 @@ struct AcknowledgmentsView: View {
             }
             ForEach(entries) { e in
                 Section(e.name) {
-                    Text(e.use)
-                    LabeledContent("License", value: e.license)
+                    Text(LocalizedStringKey(e.use))
+                    LabeledContent("License") { Text(LocalizedStringKey(e.license)) }
                     if let text = e.text {
                         ParagraphText(text: text, spacing: 8).font(.caption).foregroundStyle(ODTheme.muted)
                             .textSelection(.enabled)
@@ -940,12 +944,14 @@ struct CalibrationsView: View {
                 Text(verbatim: "#\(sat.id)").font(.caption.monospacedDigit()).foregroundStyle(ODTheme.muted)
             }
             HStack(spacing: 8) {
-                Text("DL").font(.caption).foregroundStyle(ODTheme.muted)
+                Text("Downlink").font(.caption).foregroundStyle(ODTheme.muted)
                 TextField("Hz", value: dlBinding(sat.id), format: .number)
+                    .accessibilityLabel("Downlink calibration (Hz)")
                     .keyboardType(.numbersAndPunctuation).multilineTextAlignment(.trailing)
                     .textFieldStyle(.odField).frame(width: 100)
-                Text("UL").font(.caption).foregroundStyle(ODTheme.muted)
+                Text("Uplink").font(.caption).foregroundStyle(ODTheme.muted)
                 TextField("Hz", value: ulBinding(sat.id), format: .number)
+                    .accessibilityLabel("Uplink calibration (Hz)")
                     .keyboardType(.numbersAndPunctuation).multilineTextAlignment(.trailing)
                     .textFieldStyle(.odField).frame(width: 100)
                 Text("Hz").font(.caption).foregroundStyle(ODTheme.muted)
@@ -971,10 +977,10 @@ struct CalibrationsView: View {
             let name = sat.name.replacingOccurrences(of: ",", with: " ")
             lines.append("\(sat.id),\(name),\(Int(c.downlinkHz.rounded())),\(Int(c.uplinkHz.rounded()))")
         }
-        guard lines.count > 1 else { status = "No non-zero calibrations to export."; return }
+        guard lines.count > 1 else { status = String(localized: "No non-zero calibrations to export."); return }
         do {
             shareURL = try OrbitExportService.temporaryTextFile(name: "calibrations.csv", text: lines.joined(separator: "\n"))
-            status = "Exported \(lines.count - 1) calibration(s)."
+            status = String(localized: "Exported \(lines.count - 1) calibration(s).")
         } catch { status = error.localizedDescription }
     }
 
@@ -985,7 +991,7 @@ struct CalibrationsView: View {
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             guard let text = try? String(contentsOf: url, encoding: .utf8) else {
-                status = "Could not read the file."; return
+                status = String(localized: "Could not read the file."); return
             }
             var count = 0
             for raw in text.split(whereSeparator: { $0 == "\n" || $0 == "\r" }) {
@@ -1002,7 +1008,7 @@ struct CalibrationsView: View {
                 store.setCalibration(RadioCalibration(downlinkHz: dl, uplinkHz: ul), for: norad)
                 count += 1
             }
-            status = "Imported \(count) calibration(s)."
+            status = String(localized: "Imported \(count) calibration(s).")
         case .failure(let error):
             status = error.localizedDescription
         }
@@ -1153,20 +1159,20 @@ struct AutoSwitchView: View {
     private var preemptionSummary: String {
         let s = auto.settings
         guard s.preemption == .atRise else {
-            return "If a higher-priority satellite rises during another's pass, OrbitDeck finishes the current pass first."
+            return String(localized: "If a higher-priority satellite rises during another's pass, OrbitDeck finishes the current pass first.")
         }
-        let lost = s.preemptElevation > 0 ? "" : " so none of its pass is lost"
-        return "If a higher-priority satellite rises during another's pass, it takes over \(s.takeOverPhrase)\(lost)."
+        let lost = s.preemptElevation > 0 ? "" : String(localized: " so none of its pass is lost")
+        return String(localized: "If a higher-priority satellite rises during another's pass, it takes over \(s.takeOverPhrase)\(lost).")
     }
 
     private func reasonText(_ reason: AutoSwitchReason) -> String {
         switch reason {
         case .reachedMinimum:
-            return "reaches \(ODFormat.angle(auto.threshold(for: store), decimals: 0))"
+            return String(localized: "reaches \(ODFormat.angle(auto.threshold(for: store), decimals: 0))")
         case .preempted(let other):
-            return "takes over from \(name(other)) \(auto.settings.takeOverPhrase) (higher priority)"
+            return String(localized: "takes over from \(name(other)) \(auto.settings.takeOverPhrase) (higher priority)")
         case .fellBack(let other):
-            return "\(name(other)) set; still in range"
+            return String(localized: "\(name(other)) set; still in range")
         }
     }
 
@@ -1282,11 +1288,10 @@ private struct LiveActivityBackgroundRefreshHint: View {
 
     private var message: String {
         var text = status == .restricted
-            ? "Background App Refresh isn't available on this iPhone"
-            : "Background App Refresh is off for OrbitDeck (iOS Settings → General → Background App Refresh)"
-        text += ", so the Live Activity only plans new passes while OrbitDeck is open or running."
+            ? String(localized: "Background App Refresh isn't available on this iPhone, so the Live Activity only plans new passes while OrbitDeck is open or running.")
+            : String(localized: "Background App Refresh is off for OrbitDeck (iOS Settings → General → Background App Refresh), so the Live Activity only plans new passes while OrbitDeck is open or running.")
         if LiveActivityController.supportsScheduledStart {
-            text += " Turning on \"Start next pass automatically\" below lets iOS start the next one by itself."
+            text += " " + String(localized: "Enable automatic start below to let iOS start the Live Activity for the next pass.")
         }
         return text
     }
