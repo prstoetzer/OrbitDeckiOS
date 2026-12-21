@@ -15,8 +15,8 @@ private enum GlobeViewMode: String, CaseIterable, Identifiable {
         switch self {
         case .satellite: "Follow"
         case .station: "Station"
-        case .north: "North"
-        case .south: "South"
+        case .north: "North pole"
+        case .south: "South pole"
         case .free: "Free"
         }
     }
@@ -50,12 +50,11 @@ struct GlobeView: View {
     /// Human-readable scrub offset, e.g. "Showing now", "+45 min from now",
     /// "−2 h 30 min from now".
     private func offsetLabel(_ off: Double) -> String {
-        if abs(off) < 0.5 { return "Showing now" }
-        let sign = off >= 0 ? "+" : "−"
+        if abs(off) < 0.5 { return String(localized: "Showing now") }
         let total = Int(abs(off).rounded())
         let h = total / 60, m = total % 60
-        let magnitude = h > 0 ? "\(h) h \(m) min" : "\(m) min"
-        return "\(sign)\(magnitude) from now"
+        let magnitude = h > 0 ? String(localized: "\(h) h \(m) min") : String(localized: "\(m) min")
+        return off > 0 ? String(localized: "\(magnitude) from now") : String(localized: "\(magnitude) ago")
     }
 
     private func effectiveOffset(_ date: Date) -> Double {
@@ -67,7 +66,7 @@ struct GlobeView: View {
         ScrollView {
             VStack(spacing: 14) {
                 Picker("View", selection: $mode) {
-                    ForEach(GlobeViewMode.allCases) { Text($0.short).tag($0) }
+                    ForEach(GlobeViewMode.allCases) { Text(LocalizedStringKey($0.short)).tag($0) }
                 }
                 .pickerStyle(.segmented)
 
@@ -83,7 +82,7 @@ struct GlobeView: View {
                             isPlaying = true
                         }
                     } label: {
-                        Label(isPlaying ? "Stop" : "Play", systemImage: isPlaying ? "stop.fill" : "play.fill")
+                        Label(isPlaying ? String(localized: "Stop") : String(localized: "Play"), systemImage: isPlaying ? "stop.fill" : "play.fill")
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
@@ -154,9 +153,9 @@ struct GlobeView: View {
                         globeInfoRow(at: context.date.addingTimeInterval(off * 60))
                     }
                 }
-                Text(mode == .free
+                Text(LocalizedStringKey(mode == .free
                      ? "Free view: drag the globe to rotate. Play animates time; ‘Now’ resets. Coastlines, favorite satellites (labeled), the QTH marker and day/night shading are always shown."
-                     : "Orthographic ‘view from space’ globe with coastlines, the selected satellite’s ground track and footprint, labeled favorite satellites, QTH marker and day/night shading. Play animates time.")
+                     : "Orthographic ‘view from space’ globe with coastlines, the selected satellite’s ground track and footprint, labeled favorite satellites, QTH marker and day/night shading. Play animates time."))
                     .font(.caption).foregroundStyle(ODTheme.muted)
             }.padding()
         }
@@ -237,24 +236,24 @@ struct GlobeView: View {
                 HStack(spacing: 8) {
                     Text(sat.name).font(.subheadline.weight(.semibold)).lineLimit(1)
                     Spacer(minLength: 8)
-                    Label(look.sunlit ? "Sunlit" : "Eclipse", systemImage: look.sunlit ? "sun.max.fill" : "moon.fill")
+                    Label(look.sunlit ? String(localized: "Sunlit") : String(localized: "Eclipsed"), systemImage: look.sunlit ? "sun.max.fill" : "moon.fill")
                         .font(.caption).foregroundStyle(look.sunlit ? ODTheme.warning : ODTheme.muted)
                 }
                 LazyVGrid(columns: [GridItem(.flexible(), alignment: .leading),
                                     GridItem(.flexible(), alignment: .leading)],
                           alignment: .leading, spacing: 4) {
-                    globeStat("Sub-point", String(format: "%.2f°, %.2f°", look.subLatitude, look.subLongitude))
+                    globeStat(String(localized: "Sub-point"), String(format: "%.2f°, %.2f°", look.subLatitude, look.subLongitude))
                     globeStat("Altitude", ODFormat.units(String(format: "%.0f km", look.altitudeKm)))
                     globeStat("Azimuth", String(format: "%.0f°", look.azimuth))
                     globeStat("Elevation", String(format: "%+.1f°", look.elevation))
-                    globeStat("Range", ODFormat.units(String(format: "%.0f km", look.rangeKm)))
+                    globeStat("Slant range", ODFormat.units(String(format: "%.0f km", look.rangeKm)))
                     globeStat("Range rate", ODFormat.units(String(format: "%+.2f km/s", look.rangeRateKmS)))
-                    globeStat("Footprint", ODFormat.units(String(format: "%.0f km", look.footprintRadiusKm * 2)))
+                    globeStat("Footprint diameter", ODFormat.units(String(format: "%.0f km", look.footprintRadiusKm * 2)))
                     globeStat("Beta angle", String(format: "%+.1f°", look.betaAngleDeg))
                     if let dx = dxLocation,
                        let dxLook = try? OrbitPredictor.look(sat, observer: ObserverSite(name: "DX", latitude: dx.latitude, longitude: dx.longitude, altitudeMeters: 0), at: date) {
                         globeStat("DX elevation", String(format: "%+.1f°", dxLook.elevation))
-                        globeStat("Mutual", look.elevation > 0 && dxLook.elevation > 0 ? "Yes" : "No")
+                        globeStat("Mutual", look.elevation > 0 && dxLook.elevation > 0 ? String(localized: "Yes") : String(localized: "No"))
                     }
                 }
             }
@@ -265,7 +264,7 @@ struct GlobeView: View {
 
     @ViewBuilder private func globeStat(_ label: String, _ value: String) -> some View {
         HStack(spacing: 4) {
-            Text(label).font(.caption2).foregroundStyle(ODTheme.muted)
+            Text(LocalizedStringKey(label)).font(.caption2).foregroundStyle(ODTheme.muted)
             Spacer(minLength: 4)
             Text(value).font(.caption.monospacedDigit())
         }
@@ -595,12 +594,19 @@ struct GraphCalcView: View {
         let roots = cache.roots, area = cache.area
         VStack(alignment: .leading, spacing: 8) {
             // Stacked: a list of zeros beside the area squeezes both into narrow columns.
-            Text(roots.isEmpty ? "No zeros of y₁ in view" : "Zeros of y₁: " + roots.prefix(6).map { String(format: "%.6g", $0) }.joined(separator: ", ") + (roots.count > 6 ? "…" : ""))
-            Text(String(format: "∫y₁ dx (view) ≈ %.4g", area))
+            if roots.isEmpty {
+                Text("No zeros of y₁ in view")
+            } else {
+                Text(String(format: String(localized: "Zeros of y₁: %@"),
+                            roots.prefix(6).map { String(format: "%.6g", $0) }.joined(separator: ", ") + (roots.count > 6 ? "…" : "")))
+            }
+            Text(String(format: String(localized: "∫y₁ dx (view) ≈ %.4g"), area))
             if hasF2 {
                 let xs = cache.intersections
-                Text(xs.isEmpty ? "No intersections of y₁ and y₂ in view"
-                     : "y₁ = y₂ at " + xs.prefix(6).map { String(format: "(%.6g, %.6g)", $0, yAt(f1, $0) ?? .nan) }.joined(separator: ", ") + (xs.count > 6 ? "…" : ""))
+                let coordinates = xs.prefix(6).map { String(format: "(%.6g, %.6g)", $0, yAt(f1, $0) ?? .nan) }
+                    .joined(separator: ", ") + (xs.count > 6 ? "…" : "")
+                Text(xs.isEmpty ? String(localized: "No intersections of y₁ and y₂ in view")
+                     : String(localized: "y₁ = y₂ at \(coordinates)"))
             }
             HStack {
                 Text("∫ from")
@@ -701,7 +707,7 @@ struct GraphCalcView: View {
                 points.append((x, y))
             } else { skipped += 1 }
         }
-        guard !points.isEmpty else { importStatus = "No x,y number pairs found."; return }
+        guard !points.isEmpty else { importStatus = String(localized: "No x,y number pairs found."); return }
         importedPoints = Array(points.prefix(5000))
         importStatus = "Imported \(importedPoints.count) point\(importedPoints.count == 1 ? "" : "s")\(skipped > 0 ? ", skipped \(skipped) line\(skipped == 1 ? "" : "s")" : "")."
         if let minX = importedPoints.map(\.x).min(), let maxX = importedPoints.map(\.x).max(), maxX > minX {
@@ -775,14 +781,29 @@ struct ReferencesView:View{
     @State private var selected = OrbitReferences.tables[0].id
     @State private var query = ""
     private var table:ReferenceTable{OrbitReferences.tables.first{$0.id==selected} ?? OrbitReferences.tables[0]}
-    private var rows:[ReferenceRow]{guard !query.isEmpty else{return table.rows};let q=query.lowercased();return table.rows.filter{($0.a+" "+$0.b+" "+$0.c).lowercased().contains(q)}}
+    private var rows: [ReferenceRow] {
+        guard !query.isEmpty else { return table.rows }
+        let query = query.lowercased()
+        return table.rows.filter { row in
+            [row.a, row.b, row.c].flatMap { [$0, display($0)] }
+                .joined(separator: " ").lowercased().contains(query)
+        }
+    }
+
+    private func display(_ text: String) -> String {
+        if ["ascii", "phonetic", "ita2", "morse"].contains(table.id), text != "space" {
+            return text
+        }
+        return String(localized: String.LocalizationValue(text))
+    }
     /// Approximate width of one body-text character, scaled with Dynamic Type.
     @ScaledMetric(relativeTo: .body) private var charWidth: CGFloat = 10
     /// Size the first two columns to the table's longest entry (capped at the old
     /// fixed widths), so short tables like CTCSS leave the last column room
     /// instead of wrapping "Motorola PL". An all-empty column takes no space.
     private func columnWidth(_ value: (ReferenceRow) -> String, header: String, cap: CGFloat) -> CGFloat {
-        let longest = max(header.count, table.rows.map { value($0).count }.max() ?? 0)
+        let localizedHeader = String(localized: String.LocalizationValue(header))
+        let longest = max(localizedHeader.count, table.rows.map { display(value($0)).count }.max() ?? 0)
         guard longest > 0 else { return 0 }
         return min(cap, max(3, CGFloat(longest)) * charWidth + 8)
     }
@@ -794,11 +815,11 @@ struct ReferencesView:View{
             VStack(alignment: .leading, spacing: 10) {
                 Menu {
                     ForEach(OrbitReferences.tables) { t in
-                        Button(t.name) { selected = t.id; query = "" }
+                        Button(LocalizedStringKey(t.name)) { selected = t.id; query = "" }
                     }
                 } label: {
                     HStack {
-                        Text(table.name).font(.headline)
+                Text(LocalizedStringKey(table.name)).font(.headline)
                         Spacer()
                         Image(systemName: "chevron.up.chevron.down").foregroundStyle(ODTheme.muted)
                     }
@@ -807,21 +828,21 @@ struct ReferencesView:View{
                 }
                 .tint(.primary)
 
-                Text(table.description).foregroundStyle(ODTheme.muted)
+                Text(LocalizedStringKey(table.description)).foregroundStyle(ODTheme.muted)
                 TextField("Filter rows", text: $query).textFieldStyle(.odField)
 
                 HStack {
-                    Text(table.headers[safe: 0] ?? "").frame(width: widthA, alignment: .leading)
-                    Text(table.headers[safe: 1] ?? "").frame(width: widthB, alignment: .leading)
-                    Text(table.headers[safe: 2] ?? "").frame(maxWidth: .infinity, alignment: .leading)
+                    Text(LocalizedStringKey(table.headers[safe: 0] ?? "")).frame(width: widthA, alignment: .leading)
+                    Text(LocalizedStringKey(table.headers[safe: 1] ?? "")).frame(width: widthB, alignment: .leading)
+                    Text(LocalizedStringKey(table.headers[safe: 2] ?? "")).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .font(.caption.bold()).foregroundStyle(ODTheme.muted)
 
                 ForEach(rows) { r in
                     HStack(alignment: .top) {
-                        Text(r.a).font(.body.monospaced()).frame(width: widthA, alignment: .leading)
-                        Text(r.b).frame(width: widthB, alignment: .leading)
-                        Text(r.c).frame(maxWidth: .infinity, alignment: .leading)
+                        Text(display(r.a)).font(.body.monospaced()).frame(width: widthA, alignment: .leading)
+                        Text(display(r.b)).frame(width: widthB, alignment: .leading)
+                        Text(display(r.c)).frame(maxWidth: .infinity, alignment: .leading)
                     }
                     Divider()
                 }
@@ -844,13 +865,13 @@ struct LearnView:View{
     @State private var eirp = 27.0
     @State private var rxGain = 6.0
     @State private var sensitivity = -120.0
-    var body:some View{ScrollView{VStack(alignment:.leading,spacing:14){Picker("Lesson",selection:$topic){ForEach(LearnTopic.allCases){Text($0.rawValue).tag($0)}}.pickerStyle(.segmented);lesson.odPanel();Text("These interactive lessons reuse the same physical constants and basic geometry as the operating tools. More lessons — Kepler equal-area demonstrations, transfers, element-age/decay, coverage accumulation, eclipse timelines, transponder/duplex practice, antenna patterns, constellation lessons and printable handouts — are planned.").font(.caption).foregroundStyle(ODTheme.muted)}.padding()}}
-    @ViewBuilder private var lesson:some View{VStack(alignment:.leading,spacing:12){switch topic{case .speed:Text("Why low satellites move faster").font(.title2.bold());slider("Circular altitude",$altitude,100...40000,"km");let speed=LearnMath.circularSpeed(altitudeKm:altitude),period=LearnMath.circularPeriodMinutes(altitudeKm:altitude);metric("Orbital speed",ODFormat.units(String(format:"%.3f km/s",speed)));metric("Period",String(format:"%.1f min",period));Chart(Array(stride(from: 100, through: 40000, by: 500).enumerated()).map { GraphPoint(id: $0.offset, x: Double($0.element), y: LearnMath.circularSpeed(altitudeKm: Double($0.element))) }) { p in if let y = p.y { LineMark(x: .value("Altitude", p.x), y: .value("Speed", y)) } }.frame(height:260)
-        case .horizon:Text("How altitude expands the footprint").font(.title2.bold());slider("Altitude",$altitude,100...40000,"km");metric("Horizon radius",ODFormat.units(String(format:"%.0f km",LearnMath.horizonRadiusKm(altitudeKm:altitude))));metric("Angular radius",String(format:"%.1f°",LearnMath.horizonRadiusKm(altitudeKm:altitude)/LearnMath.earthRadiusKm*180/Double.pi));Chart(Array(stride(from: 100, through: 40000, by: 500).enumerated()).map { GraphPoint(id: $0.offset, x: Double($0.element), y: LearnMath.horizonRadiusKm(altitudeKm: Double($0.element))) }) { p in if let y = p.y { LineMark(x: .value("Altitude", p.x), y: .value("Footprint", y)) } }.frame(height:260)
-        case .slant:Text("Why range changes strongly near the horizon").font(.title2.bold());slider("Altitude",$altitude,100...2000,"km");slider("Elevation",$elevation,0...90,"°");metric("Slant range",ODFormat.units(String(format:"%.0f km",LearnMath.slantRangeKm(altitudeKm:altitude,elevationDeg:elevation))));Chart((0...90).enumerated().map { GraphPoint(id: $0.offset, x: Double($0.element), y: LearnMath.slantRangeKm(altitudeKm: altitude, elevationDeg: Double($0.element))) }) { p in if let y = p.y { LineMark(x: .value("Elevation", p.x), y: .value("Range", y)) } }.frame(height:260)
-        case .drift:Text("Earth turns beneath each orbit").font(.title2.bold());slider("Altitude",$altitude,100...40000,"km");let p=LearnMath.circularPeriodMinutes(altitudeKm:altitude),drift=LearnMath.trackDriftDegrees(altitudeKm:altitude);metric("Orbital period",String(format:"%.1f min",p));metric("Westward ground-track shift",String(format:"%.1f° per orbit",drift));Text("The spacecraft returns to its orbital plane after one period, but Earth has rotated east underneath it. On a ground map the next trace therefore appears displaced westward by roughly this amount.").foregroundStyle(ODTheme.muted)
-        case .doppler:Text("Range rate becomes frequency shift").font(.title2.bold());slider("Frequency",$frequency,29...2400,"MHz");slider("Range rate",$rangeRate,-8...8,"km/s");metric("One-way Doppler",String(format:"%+.0f Hz",LearnMath.dopplerHz(freqMHz:frequency,rangeRateKmS:rangeRate)));Chart((-80...80).enumerated().map { GraphPoint(id: $0.offset, x: Double($0.element) / 10.0, y: LearnMath.dopplerHz(freqMHz: frequency, rangeRateKmS: Double($0.element) / 10.0)) }) { p in if let y = p.y { LineMark(x: .value("Range rate", p.x), y: .value("Shift", y)) } }.frame(height:260)
-        case .link:Text("Free-space link budget sandbox").font(.title2.bold());slider("Frequency",$frequency,29...2400,"MHz");slider("Range",$altitude,100...5000,"km");slider("TX EIRP",$eirp,-10...50,"dBm");slider("RX gain",$rxGain,-5...25,"dBi");slider("Sensitivity",$sensitivity,-145 ... -80,"dBm");let loss=LearnMath.fsplDb(rangeKm:altitude,freqMHz:frequency),rx=eirp-loss+rxGain,margin=rx-sensitivity;metric("Path loss",String(format:"%.1f dB",loss));metric("RX power",String(format:"%.1f dBm",rx));metric("Margin",String(format:"%+.1f dB",margin))}}
+    var body:some View{ScrollView{VStack(alignment:.leading,spacing:14){Picker("Lesson",selection:$topic){ForEach(LearnTopic.allCases){Text(LocalizedStringKey($0.rawValue)).tag($0)}}.pickerStyle(.segmented);lesson.odPanel();Text("These interactive lessons reuse the same physical constants and basic geometry as the operating tools. More lessons — Kepler equal-area demonstrations, transfers, element-age/decay, coverage accumulation, eclipse timelines, transponder/duplex practice, antenna patterns, constellation lessons and printable handouts — are planned.").font(.caption).foregroundStyle(ODTheme.muted)}.padding()}}
+    @ViewBuilder private var lesson:some View{VStack(alignment:.leading,spacing:12){switch topic{case .speed:Text("Why low satellites move faster").font(.title2.bold());slider(String(localized: "Circular altitude"),$altitude,100...40000,"km");let speed=LearnMath.circularSpeed(altitudeKm:altitude),period=LearnMath.circularPeriodMinutes(altitudeKm:altitude);metric(String(localized: "Orbital speed"),ODFormat.units(String(format:"%.3f km/s",speed)));metric(String(localized: "Period"),String(format:"%.1f min",period));Chart(Array(stride(from: 100, through: 40000, by: 500).enumerated()).map { GraphPoint(id: $0.offset, x: Double($0.element), y: LearnMath.circularSpeed(altitudeKm: Double($0.element))) }) { p in if let y = p.y { LineMark(x: .value("Altitude", p.x), y: .value("Speed", y)) } }.frame(height:260)
+        case .horizon:Text("How altitude expands the footprint").font(.title2.bold());slider(String(localized: "Altitude"),$altitude,100...40000,"km");metric(String(localized: "Horizon radius"),ODFormat.units(String(format:"%.0f km",LearnMath.horizonRadiusKm(altitudeKm:altitude))));metric(String(localized: "Angular radius"),String(format:"%.1f°",LearnMath.horizonRadiusKm(altitudeKm:altitude)/LearnMath.earthRadiusKm*180/Double.pi));Chart(Array(stride(from: 100, through: 40000, by: 500).enumerated()).map { GraphPoint(id: $0.offset, x: Double($0.element), y: LearnMath.horizonRadiusKm(altitudeKm: Double($0.element))) }) { p in if let y = p.y { LineMark(x: .value("Altitude", p.x), y: .value("Footprint", y)) } }.frame(height:260)
+        case .slant:Text("Why range changes strongly near the horizon").font(.title2.bold());slider(String(localized: "Altitude"),$altitude,100...2000,"km");slider(String(localized: "Elevation"),$elevation,0...90,"°");metric(String(localized: "Slant range"),ODFormat.units(String(format:"%.0f km",LearnMath.slantRangeKm(altitudeKm:altitude,elevationDeg:elevation))));Chart((0...90).enumerated().map { GraphPoint(id: $0.offset, x: Double($0.element), y: LearnMath.slantRangeKm(altitudeKm: altitude, elevationDeg: Double($0.element))) }) { p in if let y = p.y { LineMark(x: .value("Elevation", p.x), y: .value("Range", y)) } }.frame(height:260)
+        case .drift:Text("Earth turns beneath each orbit").font(.title2.bold());slider(String(localized: "Altitude"),$altitude,100...40000,"km");let p=LearnMath.circularPeriodMinutes(altitudeKm:altitude),drift=LearnMath.trackDriftDegrees(altitudeKm:altitude);metric(String(localized: "Orbital period"),String(format:"%.1f min",p));metric(String(localized: "Westward ground-track shift"),String(format:String(localized: "%.1f° per orbit"),drift));Text("The spacecraft returns to its orbital plane after one period, but Earth has rotated east underneath it. On a ground map the next trace therefore appears displaced westward by roughly this amount.").foregroundStyle(ODTheme.muted)
+        case .doppler:Text("Range rate becomes frequency shift").font(.title2.bold());slider(String(localized: "Frequency"),$frequency,29...2400,"MHz");slider(String(localized: "Range rate"),$rangeRate,-8...8,"km/s");metric(String(localized: "One-way Doppler"),String(format:"%+.0f Hz",LearnMath.dopplerHz(freqMHz:frequency,rangeRateKmS:rangeRate)));Chart((-80...80).enumerated().map { GraphPoint(id: $0.offset, x: Double($0.element) / 10.0, y: LearnMath.dopplerHz(freqMHz: frequency, rangeRateKmS: Double($0.element) / 10.0)) }) { p in if let y = p.y { LineMark(x: .value("Range rate", p.x), y: .value("Shift", y)) } }.frame(height:260)
+        case .link:Text("Free-space link budget sandbox").font(.title2.bold());slider(String(localized: "Frequency"),$frequency,29...2400,"MHz");slider(String(localized: "Range"),$altitude,100...5000,"km");slider(String(localized: "TX EIRP"),$eirp,-10...50,"dBm");slider(String(localized: "RX gain"),$rxGain,-5...25,"dBi");slider(String(localized: "Sensitivity"),$sensitivity,-145 ... -80,"dBm");let loss=LearnMath.fsplDb(rangeKm:altitude,freqMHz:frequency),rx=eirp-loss+rxGain,margin=rx-sensitivity;metric(String(localized: "Path loss"),String(format:"%.1f dB",loss));metric(String(localized: "RX power"),String(format:"%.1f dBm",rx));metric(String(localized: "Margin"),String(format:"%+.1f dB",margin))}}
         .padding()}
     @ViewBuilder private func slider(_ label:String,_ value:Binding<Double>,_ range:ClosedRange<Double>,_ unit:String)->some View{VStack(alignment:.leading){Text(ODFormat.units("\(label): \(String(format: "%.1f", value.wrappedValue)) \(unit)")).font(.caption.monospacedDigit());Slider(value:value,in:range)}}
     private func metric(_ l:String,_ v:String)->some View{HStack{Text(l).foregroundStyle(ODTheme.muted);Spacer();Text(v).font(.body.monospacedDigit())}}
@@ -871,7 +892,7 @@ private struct CopyableRow: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(label).foregroundStyle(ODTheme.muted).frame(width: 110, alignment: .leading)
+            Text(LocalizedStringKey(label)).foregroundStyle(ODTheme.muted).frame(width: 110, alignment: .leading)
             Text(value).font(.body.monospaced()).textSelection(.enabled)
                 .lineLimit(1).minimumScaleFactor(0.6)
             Spacer(minLength: 6)
@@ -883,7 +904,7 @@ private struct CopyableRow: View {
                 Image(systemName: copied ? "checkmark" : "doc.on.doc")
             }
             .buttonStyle(.borderless)
-            .accessibilityLabel("Copy \(label)")
+            .accessibilityLabel("Copy \(String(localized: String.LocalizationValue(label)))")
         }
     }
 }
@@ -942,7 +963,7 @@ struct LocationConverterView: View {
             }
             Divider()
             if let parsed = GeoFormats.parseAny(input, reference: station) {
-                Text("Read as \(parsed.format)").font(.caption).foregroundStyle(ODTheme.muted)
+                Text("Read as \(String(localized: String.LocalizationValue(parsed.format)))").font(.caption).foregroundStyle(ODTheme.muted)
                 ForEach(geoFormatRows(parsed.location), id: \.0) { row in
                     CopyableRow(label: row.0, value: row.1)
                 }
@@ -998,7 +1019,9 @@ struct GridDistanceView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("From").foregroundStyle(ODTheme.muted)
-                Text(gpsOrigin == nil ? store.preferences.observer.name : "GPS fix").lineLimit(1)
+                Text(gpsOrigin == nil
+                     ? (store.preferences.observer.name == OrbitStore.currentLocationName ? String(localized: "Current location") : store.preferences.observer.name)
+                     : String(localized: "GPS fix")).lineLimit(1)
                 Text(GeoFormats.maidenhead(latitude: origin.latitude, longitude: origin.longitude, length: 6))
                     .font(.body.monospaced()).fixedSize()
                 Spacer()
@@ -1074,7 +1097,7 @@ struct GridDistanceView: View {
         }
         guard !username.isEmpty, !password.isEmpty else { dxccFallback(""); return }
         looking = true
-        lookupMessage = "Looking up \(call) on QRZ…"
+        lookupMessage = String(localized: "Looking up \(call) on QRZ…")
         Task { @MainActor in
             defer { looking = false }
             do {
@@ -1100,7 +1123,7 @@ struct GridDistanceView: View {
 struct CometPositionView: View {
     @EnvironmentObject private var store: OrbitStore
     @State private var presetIndex = 0          // −1 = custom elements
-    @State private var custom = CometElements(name: "Custom comet", perihelionAU: 1.0, eccentricity: 0.9, inclinationDeg: 10,
+    @State private var custom = CometElements(name: String(localized: "Custom comet"), perihelionAU: 1.0, eccentricity: 0.9, inclinationDeg: 10,
                                               nodeDeg: 0, argPerihelionDeg: 0, perihelionTime: .now)
     private var elements: CometElements {
         presetIndex >= 0 && presetIndex < FeatureEngine.cometPresets.count ? FeatureEngine.cometPresets[presetIndex] : custom
@@ -1117,11 +1140,11 @@ struct CometPositionView: View {
             .pickerStyle(.menu)
             if presetIndex < 0 {
                 VStack(alignment: .leading, spacing: 6) {
-                    elementField("Perihelion q (AU)", $custom.perihelionAU)
-                    elementField("Eccentricity e", $custom.eccentricity)
-                    elementField("Inclination i (°)", $custom.inclinationDeg)
-                    elementField("Node Ω (°)", $custom.nodeDeg)
-                    elementField("Arg. perihelion ω (°)", $custom.argPerihelionDeg)
+                    elementField(String(localized: "Perihelion q (AU)"), $custom.perihelionAU)
+                    elementField(String(localized: "Eccentricity e"), $custom.eccentricity)
+                    elementField(String(localized: "Inclination i (°)"), $custom.inclinationDeg)
+                    elementField(String(localized: "Node Ω (°)"), $custom.nodeDeg)
+                    elementField(String(localized: "Arg. perihelion ω (°)"), $custom.argPerihelionDeg)
                     DatePicker("Perihelion Tp", selection: $custom.perihelionTime, displayedComponents: [.date, .hourAndMinute])
                         .environment(\.timeZone, TimeZone(secondsFromGMT: 0)!)
                     Text("J2000 ecliptic elements, as published by JPL's Small-Body Database or the Minor Planet Center. Tp is in UTC.")
@@ -1144,18 +1167,18 @@ struct CometPositionView: View {
                                   valueColor: p.elongationDeg < 20 ? ODTheme.warning : .primary)
                         MetricRow("Perihelion", ODFormat.utcDayString(c.perihelionTime))
                         MetricRow(p.daysFromPerihelion >= 0 ? "Since perihelion" : "Until perihelion",
-                                  String(format: "%.1f days", abs(p.daysFromPerihelion)))
+                                  String(format: String(localized: "%.1f days"), abs(p.daysFromPerihelion)))
                         if p.alwaysUp {
-                            MetricRow("Rise / set", "Up all day")
+                            MetricRow("Rise / set", String(localized: "Up all day"))
                         } else if p.neverUp {
-                            MetricRow("Rise / set", "Below the horizon all day")
+                            MetricRow("Rise / set", String(localized: "Below the horizon all day"))
                         } else {
                             MetricRow("Next rise", p.rise.map { ODFormat.utcShort.string(from: $0) } ?? "—")
                             MetricRow("Next set", p.set.map { ODFormat.utcShort.string(from: $0) } ?? "—")
                         }
                     }
                     if abs(p.daysFromPerihelion) > 730 {
-                        Label(String(format: "These elements describe the %@ perihelion, %.0f years ago. Planetary perturbations (mostly Jupiter) accumulate, so the position can be off by degrees — enter current elements from JPL or the MPC for anything precise.",
+                        Label(String(format: String(localized: "These elements describe the %@ perihelion, %.0f years ago. Planetary perturbations (mostly Jupiter) accumulate, so the position can be off by degrees — enter current elements from JPL or the MPC for anything precise."),
                                      ODFormat.utcDayString(c.perihelionTime), abs(p.daysFromPerihelion) / 365.25),
                               systemImage: "exclamationmark.triangle")
                             .font(.caption).foregroundStyle(ODTheme.warning)
@@ -1255,7 +1278,7 @@ struct DebrisScreenView: View {
             }
             if !status.isEmpty { Text(status).font(.caption).foregroundStyle(ODTheme.muted) }
             if let result {
-                SectionCard("Closest approaches (\(result.hits.count))") {
+                SectionCard(String(localized: "Closest approaches (\(result.hits.count))")) {
                     if result.hits.isEmpty {
                         Text("No object in this group comes within \(ODFormat.units(String(format: "%.0f km", thresholdKm))) in the next \(Int(hours)) h.")
                             .font(.caption).foregroundStyle(ODTheme.muted)
@@ -1294,10 +1317,10 @@ struct DebrisScreenView: View {
             if let cached = DebrisGroupCache.groups[id] {
                 records = cached.records
             } else if !store.celestrakAllowed("debris-\(id)") {
-                status = "CelesTrak asks clients to fetch each dataset at most once every two hours; try again in \(store.celestrakCooldownMinutes("debris-\(id)")) min."
+                status = String(localized: "CelesTrak asks clients to fetch each dataset at most once every two hours; try again in \(store.celestrakCooldownMinutes("debris-\(id)")) min.")
                 return
             } else {
-                status = "Downloading the debris group…"
+                status = String(localized: "Downloading the debris group…")
                 do {
                     guard let url = URL(string: GPService.celestrakBase + id) else { return }
                     var request = URLRequest(url: url)
@@ -1315,7 +1338,7 @@ struct DebrisScreenView: View {
                     return
                 }
             }
-            status = "Screening \(records.count) objects…"
+            status = String(localized: "Screening \(records.count) objects…")
             let start = Date()
             do {
                 // The detached task doesn't inherit cancellation, so forward it: leaving the
@@ -1328,9 +1351,9 @@ struct DebrisScreenView: View {
                 } onCancel: {
                     worker.cancel()
                 }
-                if Task.isCancelled { status = "Canceled."; return }
+                if Task.isCancelled { status = String(localized: "Canceled."); return }
                 result = screened
-                status = "\(screened.groupCount) objects in the group, \(screened.bandCount) in an overlapping altitude band, screened from \(ODFormat.utcShort.string(from: start))."
+                status = String(localized: "\(screened.groupCount) objects in the group, \(screened.bandCount) in an overlapping altitude band, screened from \(ODFormat.utcShort.string(from: start)).")
                 var csv = "norad,name,tca_utc,miss_km,relative_velocity_km_s\n"
                 for hit in screened.hits {
                     csv += "\(hit.id),\"\(hit.name)\",\(ISO8601DateFormatter().string(from: hit.date)),\(String(format: "%.3f", hit.missDistanceKm)),\(String(format: "%.4f", hit.relativeVelocityKmS))\n"
@@ -1491,7 +1514,7 @@ struct NoteEditorView: View {
 
     private func save() {
         guard loaded, readError == nil, text != savedText else { return }
-        do { try NotesStore.write(text, to: url); savedText = text; status = "Saved \(Date().formatted(date: .omitted, time: .shortened))" }
+        do { try NotesStore.write(text, to: url); savedText = text; status = String(localized: "Saved \(Date().formatted(date: .omitted, time: .shortened))") }
         catch { status = error.localizedDescription }
     }
 }
@@ -1556,20 +1579,20 @@ struct HelpView: View {
             let hits = HelpLibrary.search(query)
             let areas = hits.map(\.area).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
             ForEach(areas, id: \.self) { area in
-                Section(area) {
+                Section(String(localized: String.LocalizationValue(area))) {
                     ForEach(hits.filter { $0.area == area }) { article in
                         NavigationLink {
                             ScrollView {
                                 VStack(alignment: .leading, spacing: 12) {
-                                    Text(article.title).font(.title3.bold())
-                                    ParagraphText(text: article.body).textSelection(.enabled)
+                                    Text(String(localized: String.LocalizationValue(article.title))).font(.title3.bold())
+                                    ParagraphText(text: String(localized: String.LocalizationValue(article.body))).textSelection(.enabled)
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding()
                             }
-                            .navigationTitle(article.area)
+                            .navigationTitle(String(localized: String.LocalizationValue(article.area)))
                         } label: {
-                            Text(article.title)
+                            Text(String(localized: String.LocalizationValue(article.title)))
                         }
                     }
                 }
@@ -1655,64 +1678,64 @@ enum StationReadiness {
         if store.locationMode == .currentLocation {
             switch auth {
             case .authorizedAlways, .authorizedWhenInUse:
-                items.append(.init(id: "loc", title: "Location", detail: String(format: "Following this device · %@ (%.3f°, %.3f°)", store.operatorGrid6, site.latitude, site.longitude), state: .ok, fix: nil))
+                items.append(.init(id: "loc", title: String(localized: "Location"), detail: String(format: String(localized: "Following this device · %@ (%.3f°, %.3f°)"), store.operatorGrid6, site.latitude, site.longitude), state: .ok, fix: nil))
             case .denied, .restricted:
-                items.append(.init(id: "loc", title: "Location", detail: "Always use current location is on, but Location access is denied. Allow it in the Settings app, or switch to a fixed site.", state: .missing, fix: .systemSettings))
+                items.append(.init(id: "loc", title: String(localized: "Location"), detail: String(localized: "Always use current location is on, but Location access is denied. Allow it in the Settings app, or switch to a fixed site."), state: .missing, fix: .systemSettings))
             default:
-                items.append(.init(id: "loc", title: "Location", detail: "Waiting for Location permission and a first fix.", state: .warn, fix: .settings))
+                items.append(.init(id: "loc", title: String(localized: "Location"), detail: String(localized: "Waiting for Location permission and a first fix."), state: .warn, fix: .settings))
             }
         } else {
             let isDefault = site.latitude == ObserverSite().latitude && site.longitude == ObserverSite().longitude
-            items.append(.init(id: "loc", title: "Location", detail: isDefault
-                               ? "Your station is still the built-in default. Set it in Settings → Observer station (coordinates, grid, or current location)."
-                               : "Fixed site \(site.name) · \(store.operatorGrid6)", state: isDefault ? .missing : .ok, fix: isDefault ? .settings : nil))
+            items.append(.init(id: "loc", title: String(localized: "Location"), detail: isDefault
+                               ? String(localized: "Your station is still the built-in default. Set it in Settings → Observer station (coordinates, grid, or current location).")
+                               : String(localized: "Fixed site \(site.name) · \(store.operatorGrid6)"), state: isDefault ? .missing : .ok, fix: isDefault ? .settings : nil))
         }
 
         // Elements and favorites
         if let age = store.catalogAgeDays {
             let state: ReadinessState = age <= 2 ? .ok : (age <= 7 ? .warn : .missing)
-            items.append(.init(id: "gp", title: "GP element data", detail: String(format: "%d objects · newest set %.1f days old", store.satellites.count, age), state: state, fix: state == .ok ? nil : .refreshGP))
+            items.append(.init(id: "gp", title: String(localized: "GP element data"), detail: String(format: String(localized: "%lld objects · newest set %.1f days old"), store.satellites.count, age), state: state, fix: state == .ok ? nil : .refreshGP))
         } else {
-            items.append(.init(id: "gp", title: "GP element data", detail: "No catalog loaded yet. Update elements now (needs a connection).", state: .missing, fix: .refreshGP))
+            items.append(.init(id: "gp", title: String(localized: "GP element data"), detail: String(localized: "No catalog loaded yet. Update elements now (needs a connection)."), state: .missing, fix: .refreshGP))
         }
-        items.append(.init(id: "fav", title: "Favorites", detail: prefs.favorites.isEmpty ? "No favorite satellites — star a few in Satellites; Home and the schedules follow them." : "\(prefs.favorites.count) favorite satellite\(prefs.favorites.count == 1 ? "" : "s")",
+        items.append(.init(id: "fav", title: String(localized: "Favorites"), detail: prefs.favorites.isEmpty ? String(localized: "No favorite satellites — star a few in Satellites; Home and the schedules follow them.") : String(localized: "\(prefs.favorites.count) favorite satellites"),
                            state: prefs.favorites.isEmpty ? .warn : .ok, fix: prefs.favorites.isEmpty ? .satellites : nil))
 
         // Identity and services
         let call = (prefs.callsign ?? "").trimmingCharacters(in: .whitespaces)
-        items.append(.init(id: "call", title: "Callsign", detail: call.isEmpty ? "Not set (Settings → Operator identity)." : call.uppercased(), state: call.isEmpty ? .missing : .ok, fix: call.isEmpty ? .settings : nil))
+        items.append(.init(id: "call", title: String(localized: "Callsign"), detail: call.isEmpty ? String(localized: "Not set (Settings → Operator identity).") : call.uppercased(), state: call.isEmpty ? .missing : .ok, fix: call.isEmpty ? .settings : nil))
         let qrz = !(prefs.qrzUsername ?? "").isEmpty && !OrbitSecretStore.get(.qrzPassword).isEmpty
-        items.append(.init(id: "qrz", title: "QRZ lookup", detail: qrz ? "Username and password saved" : "Not configured — needed for callsign lookups and name fill.", state: qrz ? .ok : .optional, fix: qrz ? nil : .settings))
+        items.append(.init(id: "qrz", title: String(localized: "QRZ lookup"), detail: qrz ? String(localized: "Username and password saved") : String(localized: "Not configured — needed for callsign lookups and name fill."), state: qrz ? .ok : .optional, fix: qrz ? nil : .settings))
         let lotw = (qso.config.hasLoTWCredential || LoTW.hasCredential()) && !qso.config.station.call.isEmpty
-        items.append(.init(id: "lotw", title: "LoTW upload", detail: lotw ? "Certificate imported · station \(qso.config.station.call)" : "No callsign certificate or station location yet (Log → Log settings).", state: lotw ? .ok : .optional, fix: lotw ? nil : .logSettings))
+        items.append(.init(id: "lotw", title: String(localized: "LoTW upload"), detail: lotw ? String(localized: "Certificate imported · station \(qso.config.station.call)") : String(localized: "No callsign certificate or station location yet (Log → Log settings)."), state: lotw ? .ok : .optional, fix: lotw ? nil : .logSettings))
         let cloudlog = !qso.config.cloudlog.url.isEmpty && !OrbitSecretStore.get(.cloudlogKey).isEmpty
-        items.append(.init(id: "cloudlog", title: "Cloudlog / Wavelog", detail: cloudlog ? qso.config.cloudlog.url : "Not configured (Log → Log settings).", state: cloudlog ? .ok : .optional, fix: cloudlog ? nil : .logSettings))
+        items.append(.init(id: "cloudlog", title: String(localized: "Cloudlog / Wavelog"), detail: cloudlog ? qso.config.cloudlog.url : String(localized: "Not configured (Log → Log settings)."), state: cloudlog ? .ok : .optional, fix: cloudlog ? nil : .logSettings))
 
         // Notifications
         let notify = await UNUserNotificationCenter.current().notificationSettings()
         switch notify.authorizationStatus {
         case .authorized, .provisional, .ephemeral:
-            items.append(.init(id: "notify", title: "Notifications", detail: "Allowed — pass alarms and activation reminders can alert you.", state: .ok, fix: nil))
+            items.append(.init(id: "notify", title: String(localized: "Notifications"), detail: String(localized: "Allowed — pass alarms and activation reminders can alert you."), state: .ok, fix: nil))
         case .denied:
-            items.append(.init(id: "notify", title: "Notifications", detail: "Denied — pass alarms can't alert you. Allow them in the Settings app.", state: .warn, fix: .systemSettings))
+            items.append(.init(id: "notify", title: String(localized: "Notifications"), detail: String(localized: "Denied — pass alarms can't alert you. Allow them in the Settings app."), state: .warn, fix: .systemSettings))
         default:
-            items.append(.init(id: "notify", title: "Notifications", detail: "Not asked yet — needed only for pass alarms and reminders.", state: .optional, fix: .requestNotifications))
+            items.append(.init(id: "notify", title: String(localized: "Notifications"), detail: String(localized: "Not asked yet — needed only for pass alarms and reminders."), state: .optional, fix: .requestNotifications))
         }
 
         // Hardware
         if rig.config.isConfigured {
-            items.append(.init(id: "cat", title: "Rig control (CAT)", detail: rig.connected ? "Configured and connected" : "Configured, not connected — connect from Home before the pass.", state: rig.connected ? .ok : .warn, fix: rig.connected ? nil : .rig))
+            items.append(.init(id: "cat", title: String(localized: "Rig control (CAT)"), detail: rig.connected ? String(localized: "Configured and connected") : String(localized: "Configured, not connected — connect from Home before the pass."), state: rig.connected ? .ok : .warn, fix: rig.connected ? nil : .rig))
         } else {
-            items.append(.init(id: "cat", title: "Rig control (CAT)", detail: "Not configured (optional Doppler tuning of your radio).", state: .optional, fix: .rig))
+            items.append(.init(id: "cat", title: String(localized: "Rig control (CAT)"), detail: String(localized: "Not configured (optional Doppler tuning of your radio)."), state: .optional, fix: .rig))
         }
         if rotator.config.isConfigured {
-            items.append(.init(id: "rot", title: "Rotator", detail: rotator.connected ? "Configured and connected" : "Configured, not connected — connect from Home before the pass.", state: rotator.connected ? .ok : .warn, fix: rotator.connected ? nil : .rotator))
+            items.append(.init(id: "rot", title: String(localized: "Rotator"), detail: rotator.connected ? String(localized: "Configured and connected") : String(localized: "Configured, not connected — connect from Home before the pass."), state: rotator.connected ? .ok : .warn, fix: rotator.connected ? nil : .rotator))
         } else {
-            items.append(.init(id: "rot", title: "Rotator", detail: "Not configured (optional az/el antenna steering).", state: .optional, fix: .rotator))
+            items.append(.init(id: "rot", title: String(localized: "Rotator"), detail: String(localized: "Not configured (optional az/el antenna steering)."), state: .optional, fix: .rotator))
         }
-        items.append(.init(id: "audio", title: "Audio interface", detail: audio.audioAvailable
-                           ? (audio.usbConnected ? "USB audio interface connected" : "Icom network audio ready")
-                           : "None connected, so the recording, SSTV, FT4, packet and remote-voice cards are hidden on Home. To use them with the built-in mic, set them to Always in Settings → Audio features.",
+        items.append(.init(id: "audio", title: String(localized: "Audio interface"), detail: audio.audioAvailable
+                           ? (audio.usbConnected ? String(localized: "USB audio interface connected") : String(localized: "Icom network audio ready"))
+                           : String(localized: "None connected, so the recording, SSTV, FT4, packet and remote-voice cards are hidden on Home. To use them with the built-in mic, set them to Always in Settings → Audio features."),
                            state: audio.audioAvailable ? .ok : .optional, fix: audio.audioAvailable ? nil : .settings))
         return items
     }
@@ -1720,11 +1743,12 @@ enum StationReadiness {
     /// The checklist as a PDF report.
     static func reportPDF(_ items: [ReadinessItem], station: String) -> Data {
         let ready = items.filter { $0.state == .missing }.isEmpty
+        let status = ready ? String(localized: "No blocking items") : String(localized: "Items need attention")
         return StationReportService.textPDF(
-            title: "Station readiness",
-            subtitle: "\(station) · \(ODFormat.utc.string(from: Date())) · \(ready ? "No blocking items" : "Items need attention")",
-            sections: items.map { ReportSection(heading: "[\($0.state.label)]  \($0.title)", lines: [$0.detail]) },
-            footer: "OrbitDeck iOS · readiness report")
+            title: String(localized: "Station readiness"),
+            subtitle: "\(station) · \(ODFormat.utc.string(from: Date())) · \(status)",
+            sections: items.map { ReportSection(heading: "[\(String(localized: String.LocalizationValue($0.state.label)))]  \($0.title)", lines: [$0.detail]) },
+            footer: String(localized: "OrbitDeck iOS · readiness report"))
     }
 }
 
@@ -1767,7 +1791,7 @@ struct StationReadinessView: View {
                         }
                     }
                     .disabled(item.fix == nil)
-                    .accessibilityLabel("\(item.title), \(item.state.spokenLabel)")
+                    .accessibilityLabel("\(item.title), \(String(localized: String.LocalizationValue(item.state.spokenLabel)))")
                     .accessibilityHint(item.detail)
                 }
             } footer: {
@@ -1879,7 +1903,7 @@ struct StationReportsCard: View {
     }
 
     private func prepareTLE() {
-        guard !favorites.isEmpty else { status = "No favorite satellites to export."; return }
+        guard !favorites.isEmpty else { status = String(localized: "No favorite satellites to export."); return }
         // TLE text has no comment syntax, so objects it can't carry are reported here.
         let skipped = TLEFormatter.unrepresentableCount(favorites)
         guard skipped < favorites.count else { status = TLEFormatter.skippedNote(skipped) ?? ""; return }
@@ -1894,7 +1918,7 @@ struct StationReportsCard: View {
     }
 
     private func share(_ name: String, _ data: Data) {
-        if name.hasPrefix("OrbitDeck-keps"), favorites.isEmpty { status = "No favorite satellites to export."; return }
+        if name.hasPrefix("OrbitDeck-keps"), favorites.isEmpty { status = String(localized: "No favorite satellites to export."); return }
         do { shareURL = try OrbitExportService.temporaryFile(name: name, data: data) } catch { status = error.localizedDescription }
     }
 }
@@ -2006,10 +2030,10 @@ struct FactoryResetSection: View {
     }
 
     private var summary: String {
-        var parts = ["All settings and caches will be erased."]
-        parts.append(options.keepLogAndMedia ? "Your QSO log, recordings and SSTV images are kept." : "Your QSO log, recordings and SSTV images will be DELETED.")
-        parts.append(options.keepNotes ? "Notes and BASIC programs are kept." : "Notes and BASIC programs will be DELETED.")
-        parts.append(options.removeSecrets ? "Saved passwords, API keys and the LoTW certificate will be removed from the Keychain." : "Saved passwords and API keys in the Keychain are left alone.")
+        var parts = [String(localized: "All settings and caches will be erased.")]
+        parts.append(options.keepLogAndMedia ? String(localized: "Your QSO log, recordings and SSTV images are kept.") : String(localized: "Your QSO log, recordings and SSTV images will be DELETED."))
+        parts.append(options.keepNotes ? String(localized: "Notes and BASIC programs are kept.") : String(localized: "Notes and BASIC programs will be DELETED."))
+        parts.append(options.removeSecrets ? String(localized: "Saved passwords and API keys will be removed from the Keychain, and the LoTW certificate will be deleted.") : String(localized: "Saved passwords, API keys and the LoTW certificate will be kept."))
         return parts.joined(separator: " ")
     }
 

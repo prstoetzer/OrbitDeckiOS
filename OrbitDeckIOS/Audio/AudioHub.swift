@@ -41,9 +41,9 @@ enum AudioInputHealth: Equatable {
     var message: String? {
         switch self {
         case .ok: nil
-        case .stalled: "Audio input stalled — restarting capture…"
-        case .deviceMissing: "Audio interface disconnected — reconnect it to resume."
-        case .silent: "Silent input — check the selected audio device/cable."
+        case .stalled: String(localized: "Audio input stalled — restarting capture…")
+        case .deviceMissing: String(localized: "Audio interface disconnected — reconnect it to resume.")
+        case .silent: String(localized: "Silent input — check the selected audio device/cable.")
         }
     }
 }
@@ -63,7 +63,7 @@ enum AudioActivity {
     // monitor are NOT exclusive — they share the hub's capture. The holder's display
     // name is surfaced so a blocked mode can explain why it won't start.
     private nonisolated(unsafe) static var modeOwner: String?
-    static var modeHolder: String? { modeOwner }
+    static var modeHolder: String? { modeOwner.map { String(localized: String.LocalizationValue($0)) } }
     static func claimMode(_ who: String) -> Bool {
         if let o = modeOwner, o != who { return false }
         modeOwner = who; return true
@@ -74,7 +74,7 @@ enum AudioActivity {
     // Back-compat aliases (older call sites used "capture").
     static func claimCapture(_ who: String) -> Bool { claimMode(who) }
     static func releaseCapture(_ who: String) { releaseMode(who) }
-    static var captureHolder: String? { modeOwner }
+    static var captureHolder: String? { modeHolder }
 }
 
 /// Per-feature visibility for the audio-driven Home cards. `auto` shows the card only
@@ -115,9 +115,9 @@ final class AudioHub: ObservableObject {
     /// `makeRawSource` picks: the USB interface, else the network radio, else (when the
     /// card is set to Always) the built-in microphone.
     func inputDescription(allowMicFallback: Bool) -> String {
-        if usbConnected { return usbInputName.map { "your USB audio interface (\($0))" } ?? "your USB audio interface" }
-        if icomAudioReady { return "your network radio's audio" }
-        return allowMicFallback ? "the built-in microphone (hold the phone near the receiver)" : "your USB or network audio interface"
+        if usbConnected { return usbInputName.map { String(localized: "your USB audio interface (\($0))") } ?? String(localized: "your USB audio interface") }
+        if icomAudioReady { return String(localized: "your network radio's audio") }
+        return allowMicFallback ? String(localized: "the built-in microphone (hold the phone near the receiver)") : String(localized: "your USB or network audio interface")
     }
 
     private weak var rig: RigController?
@@ -710,7 +710,7 @@ final class RemoteVoiceController: ObservableObject {
             guard let self, self.lease == lease else { return }
             self.lease = nil
             self.stopTX()
-            self.errorText = "Transmit stopped: \(reason)."
+            self.errorText = String(localized: "Transmit stopped: \(reason).")
         }
         // Leaving the foreground (Control Center, a call, the lock button, the app switcher)
         // takes the finger off the talk control without the gesture ending: unkey.
@@ -733,10 +733,10 @@ final class RemoteVoiceController: ObservableObject {
     func startListen() {
         guard !isListening, let hub, available else { return }
         guard AudioActivity.claimMode("Remote voice") else {
-            errorText = "Audio is in use by \(AudioActivity.modeHolder ?? "another feature"). Stop it first."; return
+            errorText = String(localized: "Audio is in use by \(AudioActivity.modeHolder ?? String(localized: "another feature")). Stop it first."); return
         }
         guard let s = hub.makeSource() else {
-            errorText = "No network audio available."; AudioActivity.releaseMode("Remote voice"); return
+            errorText = String(localized: "No network audio available."); AudioActivity.releaseMode("Remote voice"); return
         }
         sub = s
         errorText = ""
@@ -806,7 +806,7 @@ final class RemoteVoiceController: ObservableObject {
             MainActor.assumeIsolated {
                 guard let self, self.isTransmitting, self.txGeneration == generation else { return }
                 self.stopTX()
-                self.errorText = "Transmit stopped after \(Int(Self.maxTransmitSeconds / 60)) minutes (safety limit). Release and press again to keep talking."
+                self.errorText = String(localized: "Transmit stopped after \(Int(Self.maxTransmitSeconds / 60)) minutes (safety limit). Release and press again to keep talking.")
                 ODLog.shared.log("remote voice: TX time limit reached — unkeyed", category: "cat")
             }
         }

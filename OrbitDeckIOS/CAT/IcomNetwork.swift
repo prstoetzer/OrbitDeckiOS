@@ -34,15 +34,15 @@ enum IcomConnectStage: Int, Comparable {
     var timeoutDiagnostic: String {
         switch self {
         case .socket:
-            return "No reply from the radio. Check it's reachable on this network (the IC-9700 uses its wired Ethernet jack — put it on the same subnet as your Wi-Fi), Network Control is ON, and the IP/port are correct."
+            return String(localized: "No reply from the radio. Check it's reachable on this network (the IC-9700 uses its wired Ethernet jack — put it on the same subnet as your Wi-Fi), Network Control is ON, and the IP/port are correct.")
         case .controlUp:
-            return "The radio answered but did not accept the login. Check the network username/password (a User1 login with Network Control enabled)."
+            return String(localized: "The radio answered but did not accept the login. Check the network username/password (a User1 login with Network Control enabled).")
         case .loginAccepted, .authAccepted:
-            return "The radio accepted the login but not the connection — it may already have an active network session. Close RS-BA1 Remote Utility / wfview or power-cycle the radio, then retry."
+            return String(localized: "The radio accepted the login but not the connection — it may already have an active network session. Close RS-BA1 Remote Utility / wfview or power-cycle the radio, then retry.")
         case .connInfoSent, .connInfoAccepted:
-            return "The connection was set up but the CI-V serial stream did not open. Power-cycle the radio and retry."
+            return String(localized: "The connection was set up but the CI-V serial stream did not open. Power-cycle the radio and retry.")
         case .serialUp:
-            return "Connected."
+            return String(localized: "Connected.")
         }
     }
 }
@@ -394,7 +394,7 @@ final class IcomNetworkTransport: NSObject, CATTransport, @unchecked Sendable {
         if r.count >= 96, r[0] == 0x60, r[4] == 0x00 {
             if r.count >= 52, r[48] == 0xFF, r[49] == 0xFF, r[50] == 0xFF, r[51] == 0xFE {
                 ODLog.shared.log("icom-net login REJECTED (bad network username/password)", category: "cat")
-                finishConnect(.failure(CATError.network("The radio rejected the network username/password. Check the User1 login and that Network Control is enabled.")))
+                finishConnect(.failure(CATError.network(String(localized: "The radio rejected the network username/password. Check the User1 login and that Network Control is enabled."))))
                 return
             }
             advance(to: .loginAccepted)

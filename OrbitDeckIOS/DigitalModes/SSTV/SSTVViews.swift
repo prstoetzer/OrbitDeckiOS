@@ -115,8 +115,8 @@ struct HomeSSTVCard: View {
     private var expectedModes: [SSTVMode] { SSTVModes.expected(norad: satellite.id, name: satellite.name) }
 
     private var headline: String {
-        if decoder.isListening { return decoder.modeName.isEmpty ? "Listening…" : decoder.modeName }
-        return decoder.isArmed ? "Armed" : decoder.status
+        if decoder.isListening { return decoder.modeName.isEmpty ? String(localized: "Listening…") : decoder.modeName }
+        return decoder.isArmed ? String(localized: "Armed") : decoder.status
     }
 
     /// Point the elevation trigger at this card's satellite and audio route.
@@ -197,7 +197,7 @@ struct HomeSSTVCard: View {
         } else if let source = audio.makeSource(allowMicFallback: visibility == .always) {
             decoder.start(source: source, satellite: satellite.name, noradID: satellite.id)
         } else {
-            decoder.errorText = "No audio interface available."
+            decoder.errorText = String(localized: "No audio interface available.")
         }
     }
 }
@@ -252,7 +252,7 @@ struct SSTVGalleryScreen: View {
             }
         }
         .sheet(item: $viewing) { SSTVViewer(entry: $0) }
-        .confirmationDialog("Delete \(selected.count) image\(selected.count == 1 ? "" : "s")?",
+        .confirmationDialog(selected.count == 1 ? "Delete 1 image?" : "Delete \(selected.count) images?",
                             isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
                 for s in qso.sstvImages where selected.contains(s.id) { qso.deleteSSTVImage(s) }
@@ -657,7 +657,7 @@ struct SSDVPictureView: View {
                     .font(.caption2.monospacedDigit()).foregroundStyle(ODTheme.warning)
             }
             if picture.repaired > 0 {
-                Text("\(picture.repaired) packet\(picture.repaired == 1 ? "" : "s") repaired by FEC")
+                Text(picture.repaired == 1 ? String(localized: "1 packet repaired by FEC") : String(localized: "\(picture.repaired) packets repaired by FEC"))
                     .font(.caption2).foregroundStyle(ODTheme.muted)
             }
         }

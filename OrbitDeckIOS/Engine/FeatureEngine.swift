@@ -22,7 +22,7 @@ struct SunMoonSnapshot: Sendable {
     let moonIllumination: Double
     let moonDistanceKm: Double
 
-    var moonPhaseName: String { Self.phaseName(elongation: moonPhaseAngle) }
+    var moonPhaseName: String { String(localized: String.LocalizationValue(Self.phaseName(elongation: moonPhaseAngle))) }
 
     /// Phase name from the Sun–Moon elongation (0° new, 90° first quarter, 180° full,
     /// 270° last quarter). The four principal phases are instants, so they only name
@@ -309,9 +309,10 @@ struct SpaceWeatherSnapshot: Codable, Sendable {
     let aIndexSource: String?
     let sunspotNumber: Double?
     let flux90Day: Double?
+    let fluxMonthly: Double?
 
     init(fetchedAt: Date, flux: Double?, kp: Double?, aIndex: Double?, aIndexSource: String? = nil,
-         sunspotNumber: Double?, flux90Day: Double?) {
+         sunspotNumber: Double?, flux90Day: Double?, fluxMonthly: Double? = nil) {
         self.fetchedAt = fetchedAt
         self.flux = flux
         self.kp = kp
@@ -319,40 +320,41 @@ struct SpaceWeatherSnapshot: Codable, Sendable {
         self.aIndexSource = aIndexSource
         self.sunspotNumber = sunspotNumber
         self.flux90Day = flux90Day
+        self.fluxMonthly = fluxMonthly
     }
 
     var fluxLabel: String {
         guard let flux else { return "—" }
-        if flux < 90 { return "low" }
-        if flux < 120 { return "moderate" }
-        if flux < 160 { return "good" }
-        return "very high"
+        if flux < 90 { return String(localized: "low") }
+        if flux < 120 { return String(localized: "moderate") }
+        if flux < 160 { return String(localized: "good") }
+        return String(localized: "very high")
     }
     var kpLabel: String {
         guard let kp else { return "—" }
-        if kp < 3 { return "quiet" }
-        if kp < 4 { return "unsettled" }
-        if kp < 5 { return "active" }
-        if kp < 6 { return "minor storm" }
-        if kp < 7 { return "moderate storm" }
-        return "major storm"
+        if kp < 3 { return String(localized: "quiet") }
+        if kp < 4 { return String(localized: "unsettled") }
+        if kp < 5 { return String(localized: "active") }
+        if kp < 6 { return String(localized: "minor storm") }
+        if kp < 7 { return String(localized: "moderate storm") }
+        return String(localized: "major storm")
     }
     var outlook: String {
         if let kp, kp >= 5 {
-            return "Geomagnetic storm: expect auroral flutter on VHF, degraded high-latitude HF, and possible aurora-mode openings."
+            return String(localized: "Geomagnetic storm: expect auroral flutter on VHF, degraded high-latitude HF, and possible aurora-mode openings.")
         }
         var parts: [String] = []
         if let flux {
-            if flux >= 120 { parts.append("good HF ionization and higher MUF") }
-            else if flux < 90 { parts.append("weak HF ionization and lower MUF") }
-            else { parts.append("moderate HF conditions") }
+            if flux >= 120 { parts.append(String(localized: "good HF ionization and higher MUF")) }
+            else if flux < 90 { parts.append(String(localized: "weak HF ionization and lower MUF")) }
+            else { parts.append(String(localized: "moderate HF conditions")) }
         }
-        if let kp, kp < 3 { parts.append("quiet geomagnetic field and stable paths") }
-        guard !parts.isEmpty else { return "Indices unavailable." }
+        if let kp, kp < 3 { parts.append(String(localized: "quiet geomagnetic field and stable paths")) }
+        guard !parts.isEmpty else { return String(localized: "Indices unavailable.") }
         // Sentence case only — `.capitalized` would title-case every word and turn
         // acronyms like MUF/HF into "Muf"/"Hf".
-        let joined = parts.joined(separator: "; ")
-        return joined.prefix(1).uppercased() + joined.dropFirst() + "."
+        let joined = parts.joined(separator: String(localized: "outlook.listSeparator"))
+        return joined.prefix(1).uppercased() + joined.dropFirst() + String(localized: "outlook.sentenceEnd")
     }
 }
 
@@ -405,9 +407,9 @@ enum FeatureEngineError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invalidLocation:
-            return "Enter a valid Maidenhead grid or latitude,longitude pair."
+            return String(localized: "Enter a valid Maidenhead grid or latitude,longitude pair.")
         case .propagation(let message):
-            return "Propagation failed: \(message)"
+            return String(localized: "Propagation failed: \(message)")
         }
     }
 }
@@ -902,17 +904,17 @@ enum FeatureEngine {
     static func elementTrust(_ record: SatelliteRecord, now: Date = .now) -> ElementTrustSnapshot {
         let age = max(0, now.timeIntervalSince(record.epoch) / 86400.0)
         if age <= 3 {
-            return ElementTrustSnapshot(ageDays: age, level: "Fresh",
-                                        note: "Suitable for normal pass and Doppler planning.")
+            return ElementTrustSnapshot(ageDays: age, level: String(localized: "Fresh"),
+                                        note: String(localized: "Suitable for normal pass and Doppler planning."))
         } else if age <= 7 {
-            return ElementTrustSnapshot(ageDays: age, level: "Usable",
-                                        note: "Good for general planning; refresh before precision work.")
+            return ElementTrustSnapshot(ageDays: age, level: String(localized: "Usable"),
+                                        note: String(localized: "Good for general planning; refresh before precision work."))
         } else if age <= 14 {
-            return ElementTrustSnapshot(ageDays: age, level: "Aging",
-                                        note: "Timing and pointing error may be noticeable. Refresh GP data.")
+            return ElementTrustSnapshot(ageDays: age, level: String(localized: "Aging"),
+                                        note: String(localized: "Timing and pointing error may be noticeable. Refresh GP data."))
         } else {
-            return ElementTrustSnapshot(ageDays: age, level: "Stale",
-                                        note: "Treat predictions as approximate until elements are refreshed.")
+            return ElementTrustSnapshot(ageDays: age, level: String(localized: "Stale"),
+                                        note: String(localized: "Treat predictions as approximate until elements are refreshed."))
         }
     }
 
@@ -1201,14 +1203,16 @@ enum FeatureEngine {
             let radiant = raDecToAzEl(raDegrees: ra, decDegrees: dec, site: site, date: peak)
             let moon = sunMoon(site: site, at: peak)
             let verdict = meteorScatterVerdict(zhr: zhr, radiantElevation: radiant.elevation)
+            let lunarNote = moon.moonIllumination > 0.7 && moon.moonElevation > 0
+                ? String(format: String(localized: "%@; bright Moon up (visual only, radio unaffected)"), verdict)
+                : verdict
             return MeteorShowerRecord(id: code, name: name, peak: peak,
                 daysUntilPeak: peak.timeIntervalSince(now) / 86400,
                 zhr: zhr, radiantAzimuth: radiant.azimuth,
                 radiantElevation: radiant.elevation,
                 moonIllumination: moon.moonIllumination,
                 moonElevation: moon.moonElevation,
-                verdict: verdict + (moon.moonIllumination > 0.7 && moon.moonElevation > 0
-                    ? "; bright Moon up (visual only, radio unaffected)" : ""))
+                verdict: lunarNote)
         }.sorted { $0.peak < $1.peak }
     }
 
@@ -1216,11 +1220,15 @@ enum FeatureEngine {
     /// 02:00 UTC on the peak date. Shared by Astronomy and the Propagation outlook so
     /// the two screens never disagree.
     static func meteorScatterVerdict(zhr: Int, radiantElevation: Double) -> String {
-        if radiantElevation < 0 { return "Radiant below horizon at 02:00 UTC — little scatter here" }
-        if radiantElevation > 15 && zhr >= 50 { return "Strong — high rate with the radiant well up" }
-        if radiantElevation > 15 { return "Workable — radiant up, modest rate" }
-        if zhr >= 50 { return "Marginal — high rate but the radiant is low" }
-        return "Weak — low rate and a low radiant"
+        if radiantElevation < 0 { return String(localized: "Radiant below horizon at 02:00 UTC — little scatter here") }
+        if radiantElevation > 15 && zhr >= 50 { return String(localized: "Strong — high rate with the radiant well up") }
+        if radiantElevation > 15 { return String(localized: "Workable — radiant up, modest rate") }
+        if zhr >= 50 { return String(localized: "Marginal — high rate but the radiant is low") }
+        return String(localized: "Weak — low rate and a low radiant")
+    }
+
+    static func localizedMeteorShowerName(_ name: String) -> String {
+        String(localized: String.LocalizationValue(name))
     }
 
     static func jupiterRadioStatus(site: ObserverSite, at date: Date = .now) -> JupiterRadioStatus {
@@ -1245,11 +1253,11 @@ enum FeatureEngine {
         for s in sources where inBox(cml, s.cLow, s.cHigh) && inBox(io, s.iLow, s.iHigh) {
             active.append(s.name)
         }
-        let verdict = active.isEmpty ? "No Io source active" : "\(active.joined(separator: ", ")) active"
+        let verdict = active.isEmpty ? String(localized: "No Io source active") : String(format: String(localized: "%@ active"), active.joined(separator: ", "))
         return JupiterRadioStatus(cmlDegrees: cml, ioPhaseDegrees: io,
                                   azimuth: jupiter.azimuth, elevation: jupiter.elevation,
                                   activeSources: active,
-                                  verdict: verdict + (jupiter.elevation > 0 ? "" : "; Jupiter is down"))
+                                  verdict: jupiter.elevation > 0 ? verdict : String(format: String(localized: "%@; Jupiter is down"), verdict))
     }
 
     /// Upcoming Io-controlled decametric storm windows over the next `days`,
@@ -1447,13 +1455,13 @@ enum FeatureEngine {
         let reversed = !earlyZero && !lateZero && ((earlyMean < 0) != (lateMean < 0))
         let ratio = earlyZero ? 0 : abs(lateMean) / abs(earlyMean)
         let verdict: String
-        if earlyZero && !lateZero { verdict = "NEW trend developed lately" }
-        else if lateZero && !earlyZero { verdict = "trend has largely ceased" }
-        else if earlyZero && lateZero { verdict = "little change in either era" }
-        else if reversed { verdict = "direction REVERSED between eras" }
-        else if ratio >= 1.5 { verdict = String(format: "change is %.1fx FASTER lately", ratio) }
-        else if ratio > 0 && ratio <= 0.67 { verdict = String(format: "change is %.1fx slower lately", 1 / ratio) }
-        else { verdict = String(format: "rate roughly steady (%.2fx)", ratio) }
+        if earlyZero && !lateZero { verdict = String(localized: "NEW trend developed lately") }
+        else if lateZero && !earlyZero { verdict = String(localized: "trend has largely ceased") }
+        else if earlyZero && lateZero { verdict = String(localized: "little change in either era") }
+        else if reversed { verdict = String(localized: "direction REVERSED between eras") }
+        else if ratio >= 1.5 { verdict = String(format: String(localized: "change is %.1fx FASTER lately"), ratio) }
+        else if ratio > 0 && ratio <= 0.67 { verdict = String(format: String(localized: "change is %.1fx slower lately"), 1 / ratio) }
+        else { verdict = String(format: String(localized: "rate roughly steady (%.2fx)"), ratio) }
 
         return .init(intervalCount: rates.count, earlyMean: earlyMean, lateMean: lateMean,
                      ratio: ratio, reversed: reversed, accelerationPerYear: acceleration,
@@ -1846,9 +1854,9 @@ actor SpaceTrackHistoryService {
 
         var errorDescription: String? {
             switch self {
-            case .missingCredentials: "Enter your Space-Track identity and password."
-            case .rejected: "Space-Track login was rejected."
-            case .invalidResponse: "Space-Track returned an invalid response."
+            case .missingCredentials: String(localized: "Enter your Space-Track identity and password.")
+            case .rejected: String(localized: "Space-Track login was rejected.")
+            case .invalidResponse: String(localized: "Space-Track returned an invalid response.")
             case .server(let message): message
             }
         }
@@ -1978,7 +1986,8 @@ struct SpaceWeatherTrend: Codable, Sendable {
         guard lastFetchedAt != snapshot.fetchedAt else { return false }
         lastFetchedAt = snapshot.fetchedAt
         let values: [(String, Double?)] = [("flux", snapshot.flux), ("kp", snapshot.kp), ("a", snapshot.aIndex),
-                                           ("ssn", snapshot.sunspotNumber), ("flux90", snapshot.flux90Day)]
+                                           ("ssn", snapshot.sunspotNumber), ("flux90", snapshot.flux90Day),
+                                           ("fluxMonthly", snapshot.fluxMonthly)]
         for (name, value) in values {
             guard let value else { continue }
             if var m = metrics[name] {
@@ -2018,23 +2027,24 @@ struct SpaceWeatherService {
         let (fData, kData, cData, gData, dData, hData) = try await (fluxData, kpData, cycleData, geomagneticData, dailyData, hamData)
         var flux: Double?
         var flux90: Double?
+        var fluxMonthly: Double?
         if let rows = try JSONSerialization.jsonObject(with: fData) as? [[String: Any]] {
             let valid = rows.filter { $0["time_tag"] != nil && numeric($0["flux"]) != nil }
             if let newest = valid.max(by: { String(describing: $0["time_tag"] ?? "") < String(describing: $1["time_tag"] ?? "") }) {
                 flux = numeric(newest["flux"])
-                flux90 = numeric(newest["ninety_day_mean"])
+                if let mean = numeric(newest["ninety_day_mean"]), mean > 0 { flux90 = mean }
             }
         }
         // Prefer the N0NBH/hamqsl sunspot number (matches the ham solar widget most
         // operators reference); fall back to NOAA's daily SESC number, then the
-        // monthly observed value (and use the monthly f10.7 for the 90-day mean if
-        // the flux feed didn't carry one).
+        // monthly observed value (and show the monthly F10.7 separately if
+        // the flux feed didn't carry a 90-day mean).
         var ssn: Double? = hData.flatMap { parseHamqslSunspots($0) } ?? dData.flatMap { parseDailySunspot($0) }
         if let rows = try JSONSerialization.jsonObject(with: cData) as? [[String: Any]] {
             let valid = rows.filter { $0["time-tag"] != nil && numeric($0["ssn"]) != nil }
             if let newest = valid.max(by: { String(describing: $0["time-tag"] ?? "") < String(describing: $1["time-tag"] ?? "") }) {
                 if ssn == nil, let n = numeric(newest["ssn"]), n >= 0 { ssn = n }
-                if flux90 == nil { flux90 = numeric(newest["f10.7"]) }
+                if flux90 == nil, let mean = numeric(newest["f10.7"]), mean > 0 { fluxMonthly = mean }
             }
         }
         let (kp, aRunning) = parsePlanetaryKp(kData)
@@ -2048,7 +2058,7 @@ struct SpaceWeatherService {
         else { aSource = kp == nil ? nil : "Kp→ap equivalent" }
         return SpaceWeatherSnapshot(fetchedAt: .now, flux: flux, kp: kp,
                                     aIndex: aIndex, aIndexSource: aSource,
-                                    sunspotNumber: ssn, flux90Day: flux90)
+                                    sunspotNumber: ssn, flux90Day: flux90, fluxMonthly: fluxMonthly)
     }
 
     /// Parse NOAA's 3-hour planetary Kp product for the newest fractional Kp and
@@ -2939,21 +2949,43 @@ enum PropagationEngine {
                                   dayState: bandState(muf: dayMUF, bandMHz: mhz),
                                   nightState: bandState(muf: nightMUF, bandMHz: mhz))
         }
-        let geomagnetic = geomagneticState(kp)
-        let aurora = auroraVHF(kp)
-        let absorption = absorptionState(kp)
-        let meteor = meteorScatter(date, site: site)
-        let es = sporadicE(date)
+        let geomagnetic = localizedCondition(geomagneticState(kp))
+        let aurora = localizedCondition(auroraVHF(kp))
+        let absorption = localizedCondition(absorptionState(kp))
+        let meteor = localizedCondition(meteorScatter(date, site: site))
+        let es = localizedCondition(sporadicE(date))
         var parts: [String] = []
-        if let dayMUF, let nightMUF { parts.append(String(format: "MUF about %.0f MHz by day, %.0f at night", dayMUF, nightMUF)) }
-        parts.append("field \(geomagnetic)")
-        let open = rows.filter { $0.dayState == "open" }.map(\.band)
-        parts.append(open.isEmpty ? "no band comfortably open by day" : "open by day: \(open.joined(separator: ", "))")
-        let summary = weather == nil ? "No space-weather data yet — update Space Wx first." : parts.joined(separator: "; ") + "."
+        if let dayMUF, let nightMUF {
+            parts.append(String(format: String(localized: "MUF about %.0f MHz by day, %.0f at night"), dayMUF, nightMUF))
+        }
+        parts.append(String(format: String(localized: "field %@"), geomagnetic))
+        if dayMUF != nil {
+            let open = rows.filter { $0.dayState == "open" }.map(\.band)
+            parts.append(open.isEmpty ? String(localized: "no band comfortably open by day") :
+                String(format: String(localized: "open by day: %@"), open.joined(separator: ", ")))
+        } else {
+            parts.append(String(localized: "solar flux unavailable, band outlook unknown"))
+        }
+        let summary = weather == nil ? String(localized: "No space-weather data yet — update Space Wx first.") :
+            parts.joined(separator: String(localized: "outlook.listSeparator")) + String(localized: "outlook.sentenceEnd")
         return PropagationOutlookSnapshot(flux: flux, kp: kp, dayMUF: dayMUF, nightMUF: nightMUF,
                                           geomagnetic: geomagnetic, aurora: aurora,
                                           absorption: absorption, meteor: meteor, sporadicE: es,
                                           bands: rows, summary: summary)
+    }
+
+    static func localizedCondition(_ value: String) -> String {
+        switch value {
+        case "quiet", "unsettled", "active", "minor storm", "moderate storm", "major storm",
+             "unlikely", "possible at high latitudes", "likely at high latitudes", "likely into mid latitudes",
+             "low — 80/40 normal", "moderate — low bands noisy", "high — 80/40 degraded", "severe — low bands absorbed",
+             "sporadic background (best near dawn)", "minor winter Es season", "outside the main Es season",
+             "Es season — 6 m and 10 m openings likely", "Unlikely at this latitude", "Low", "Moderate", "High",
+             "open", "fair", "weak", "shut", "unknown", "low", "good", "very high":
+            return String(localized: String.LocalizationValue(value))
+        default:
+            return value
+        }
     }
 
     private static func simpleMUF(flux: Double?, kp: Double?, day: Bool) -> Double? {
@@ -3007,9 +3039,10 @@ enum PropagationEngine {
             let record = site.flatMap { site in
                 FeatureEngine.meteorShowers(site: site, now: date).first { $0.name == shower.2 }
             }
-            guard let record else { return "\(shower.2) active" }
+            let showerName = FeatureEngine.localizedMeteorShowerName(shower.2)
+            guard let record else { return String(format: String(localized: "%@ active"), showerName) }
             let verdict = FeatureEngine.meteorScatterVerdict(zhr: record.zhr, radiantElevation: record.radiantElevation)
-            return "\(shower.2) active (ZHR \(record.zhr)): " + verdict.prefix(1).lowercased() + verdict.dropFirst()
+            return String(format: String(localized: "%@ active (ZHR %lld): %@"), showerName, Int64(record.zhr), verdict)
         }
         return "sporadic background (best near dawn)"
     }
@@ -3173,9 +3206,9 @@ enum ActivationServiceError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .invalidFeed: "hams.at returned a response that was not an activation feed."
-        case .server(let code): "The activation service returned HTTP \(code)."
-        case .celestrakRateLimit: "CelesTrak appears to be rate-limiting searches. Try again later."
+        case .invalidFeed: String(localized: "hams.at returned a response that was not an activation feed.")
+        case .server(let code): String(localized: "The activation service returned HTTP \(code).")
+        case .celestrakRateLimit: String(localized: "CelesTrak appears to be rate-limiting searches. Try again later.")
         }
     }
 }
@@ -3220,19 +3253,19 @@ enum HamsatAlertError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .missingAPIKey:
-            return "Enter your hams.at API key (from the hams.at Settings page) before posting."
+            return String(localized: "Enter your hams.at API key (from the hams.at Settings page) before posting.")
         case .field(let message):
             return message
         case .unauthorized(let messages):
             let joined = messages.joined(separator: " ")
-            return joined.isEmpty ? "hams.at rejected the API key (401 Unauthorized)." : "hams.at rejected the API key: \(joined)"
+            return joined.isEmpty ? String(localized: "hams.at rejected the API key (401 Unauthorized).") : String(localized: "hams.at rejected the API key: \(joined)")
         case .validation(let messages):
             let joined = messages.joined(separator: " ")
-            return joined.isEmpty ? "hams.at rejected the activation (422)." : "hams.at rejected the activation: \(joined)"
+            return joined.isEmpty ? String(localized: "hams.at rejected the activation (422).") : String(localized: "hams.at rejected the activation: \(joined)")
         case .server(let code, let body):
-            return "hams.at returned HTTP \(code). \(body.prefix(160))"
+            return String(localized: "hams.at returned HTTP \(code). \(body.prefix(160))")
         case .invalidResponse:
-            return "hams.at returned a response OrbitDeck could not read."
+            return String(localized: "hams.at returned a response OrbitDeck could not read.")
         }
     }
 }
@@ -3265,19 +3298,19 @@ enum HamsatAlertService {
     /// Local pre-flight validation mirroring the server's required-field rules, so
     /// obvious problems surface without a round-trip.
     static func validate(_ alert: HamsatAlertRequest) throws {
-        guard alert.satelliteNumber > 0 else { throw HamsatAlertError.field("Choose a satellite.") }
+        guard alert.satelliteNumber > 0 else { throw HamsatAlertError.field(String(localized: "Choose a satellite.")) }
         let call = alert.callsign.trimmingCharacters(in: .whitespaces)
-        guard call.count >= 3 else { throw HamsatAlertError.field("Enter a callsign of at least three characters.") }
+        guard call.count >= 3 else { throw HamsatAlertError.field(String(localized: "Enter a callsign of at least three characters.")) }
         let grids = normalizedGrids(alert.grids)
-        guard (1...4).contains(grids.count) else { throw HamsatAlertError.field("Enter 1 to 4 Maidenhead grid squares.") }
+        guard (1...4).contains(grids.count) else { throw HamsatAlertError.field(String(localized: "Enter 1 to 4 Maidenhead grid squares.")) }
         for grid in grids where grid.count != 4 && grid.count != 6 {
-            throw HamsatAlertError.field("Grid \(grid) must be 4 or 6 characters.")
+            throw HamsatAlertError.field(String(localized: "Grid \(grid) must be 4 or 6 characters."))
         }
-        guard (-90.0...90.0).contains(alert.observerLatitude) else { throw HamsatAlertError.field("Observer latitude is out of range.") }
-        guard (-180.0...180.0).contains(alert.observerLongitude) else { throw HamsatAlertError.field("Observer longitude is out of range.") }
-        if let comment = alert.comment, comment.count > 50 { throw HamsatAlertError.field("Comment must be 50 characters or fewer.") }
-        if let mode = alert.mode, !HamsatAlertRequest.allowedModes.contains(mode) { throw HamsatAlertError.field("Mode must be SSB, CW, Data or FM.") }
-        if let dir = alert.mhzDirection, !HamsatAlertRequest.allowedDirections.contains(dir) { throw HamsatAlertError.field("Direction must be up or down.") }
+        guard (-90.0...90.0).contains(alert.observerLatitude) else { throw HamsatAlertError.field(String(localized: "Observer latitude is out of range.")) }
+        guard (-180.0...180.0).contains(alert.observerLongitude) else { throw HamsatAlertError.field(String(localized: "Observer longitude is out of range.")) }
+        if let comment = alert.comment, comment.count > 50 { throw HamsatAlertError.field(String(localized: "Comment must be 50 characters or fewer.")) }
+        if let mode = alert.mode, !HamsatAlertRequest.allowedModes.contains(mode) { throw HamsatAlertError.field(String(localized: "Mode must be SSB, CW, Data or FM.")) }
+        if let dir = alert.mhzDirection, !HamsatAlertRequest.allowedDirections.contains(dir) { throw HamsatAlertError.field(String(localized: "Direction must be up or down.")) }
     }
 
     /// Build the signed, JSON-bodied request. Pure and synchronous so it can be
@@ -3374,7 +3407,7 @@ struct ActivationService {
                     // Surface what actually came back so a blocked/changed feed is diagnosable.
                     let snippet = text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(100)
                     throw NSError(domain: "Activation", code: 20, userInfo: [NSLocalizedDescriptionKey:
-                        "hams.at returned no parseable activations. First bytes: \(snippet)"])
+                        String(format: String(localized: "hams.at returned no parseable activations. First bytes: %@"), String(snippet))])
                 }
                 // Keep the raw feed so the list still shows (with its age) when offline.
                 try? FileManager.default.createDirectory(at: cacheURL.deletingLastPathComponent(),
@@ -3426,13 +3459,13 @@ struct ActivationService {
                        home: ObserverSite, minimumElevation: Double = 0) throws -> ActivationDetailResult {
         let firstGrid = activation.grid.split(whereSeparator: { "/,; ".contains($0) }).first.map(String.init) ?? ""
         guard let dxLocation = FeatureEngine.gridToLatLon(firstGrid) else {
-            throw NSError(domain: "Activation", code: 10, userInfo: [NSLocalizedDescriptionKey: "Activator grid is not usable."])
+            throw NSError(domain: "Activation", code: 10, userInfo: [NSLocalizedDescriptionKey: String(localized: "Activator grid is not usable.")])
         }
         guard let satellite = matchSatellite(activation.satellite, in: satellites) else {
-            throw NSError(domain: "Activation", code: 11, userInfo: [NSLocalizedDescriptionKey: "Satellite is not in the loaded catalog."])
+            throw NSError(domain: "Activation", code: 11, userInfo: [NSLocalizedDescriptionKey: String(localized: "Satellite is not in the loaded catalog.")])
         }
         guard let listed = listedDate(activation) else {
-            throw NSError(domain: "Activation", code: 12, userInfo: [NSLocalizedDescriptionKey: "The feed date/start time could not be parsed."])
+            throw NSError(domain: "Activation", code: 12, userInfo: [NSLocalizedDescriptionKey: String(localized: "The feed date/start time could not be parsed.")])
         }
         let dx = ObserverSite(name: activation.callsign.isEmpty ? firstGrid : activation.callsign,
                               latitude: dxLocation.latitude, longitude: dxLocation.longitude, altitudeMeters: 0)
@@ -3449,15 +3482,15 @@ struct ActivationService {
                       home: ObserverSite, minimumElevation: Double = 0) throws -> ActivationCheckResult {
         let firstGrid = activation.grid.split(whereSeparator: { "/,; ".contains($0) }).first.map(String.init) ?? ""
         guard let dxLocation = FeatureEngine.gridToLatLon(firstGrid) else {
-            return ActivationCheckResult(workable: false, message: "Activator grid is not usable.", satellite: nil,
+            return ActivationCheckResult(workable: false, message: String(localized: "Activator grid is not usable."), satellite: nil,
                                          listedDate: nil, mutualWindow: nil, myMaximumElevation: nil)
         }
         guard let satellite = matchSatellite(activation.satellite, in: satellites) else {
-            return ActivationCheckResult(workable: false, message: "Satellite is not in the loaded catalog.", satellite: nil,
+            return ActivationCheckResult(workable: false, message: String(localized: "Satellite is not in the loaded catalog."), satellite: nil,
                                          listedDate: nil, mutualWindow: nil, myMaximumElevation: nil)
         }
         guard let listed = listedDate(activation) else {
-            return ActivationCheckResult(workable: false, message: "The feed date/start time could not be parsed.", satellite: satellite,
+            return ActivationCheckResult(workable: false, message: String(localized: "The feed date/start time could not be parsed."), satellite: satellite,
                                          listedDate: nil, mutualWindow: nil, myMaximumElevation: nil)
         }
         let dx = ObserverSite(name: activation.callsign, latitude: dxLocation.latitude,
@@ -3474,12 +3507,12 @@ struct ActivationService {
         let homePass = passes.min { abs($0.aos.timeIntervalSince(listed)) < abs($1.aos.timeIntervalSince(listed)) }
         if let best {
             return ActivationCheckResult(workable: true,
-                                         message: "Mutual visibility found near the advertised activation time.",
+                                         message: String(localized: "Mutual visibility found near the advertised activation time."),
                                          satellite: satellite, listedDate: listed, mutualWindow: best,
                                          myMaximumElevation: homePass?.maxElevation)
         }
         return ActivationCheckResult(workable: false,
-                                     message: "No mutual visibility window within ±60 minutes of the advertised start.",
+                                     message: String(localized: "No mutual window was found within ±60 minutes of the advertised start."),
                                      satellite: satellite, listedDate: listed, mutualWindow: nil,
                                      myMaximumElevation: homePass?.maxElevation)
     }
@@ -3851,6 +3884,17 @@ private actor AmsatHeardStore {
 extension AmsatStatusService {
     static let reportStatuses = ["Heard", "Telemetry Only", "Not Heard", "Crew Active"]
 
+    // Preserve the API values when submitting a report.
+    static func statusLabel(_ status: String) -> String {
+        switch status {
+        case "Heard": String(localized: "Heard")
+        case "Telemetry Only": String(localized: "Telemetry Only")
+        case "Not Heard": String(localized: "Not Heard")
+        case "Crew Active": String(localized: "Crew Active")
+        default: status
+        }
+    }
+
     static func catalogNames() async throws -> [String] {
         if let cached = await AmsatCatalogCache.shared.get(), !cached.isEmpty { return cached }
         let url = URL(string: "\(apiBase)/catalog.php")!
@@ -3900,9 +3944,9 @@ extension AmsatStatusService {
     }
 
     static func submitReport(apiName: String, status: String, callsign: String, grid: String, date: Date = .now) async throws -> String {
-        guard reportStatuses.contains(status) else { throw NSError(domain: "AMSAT", code: 3, userInfo: [NSLocalizedDescriptionKey: "Unknown AMSAT report status."]) }
+        guard reportStatuses.contains(status) else { throw NSError(domain: "AMSAT", code: 3, userInfo: [NSLocalizedDescriptionKey: String(localized: "Unknown AMSAT report status.")]) }
         let call = callsign.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        guard !call.isEmpty else { throw NSError(domain: "AMSAT", code: 3, userInfo: [NSLocalizedDescriptionKey: "Set your callsign in Settings before reporting."]) }
+        guard !call.isEmpty else { throw NSError(domain: "AMSAT", code: 3, userInfo: [NSLocalizedDescriptionKey: String(localized: "Set your callsign in Settings before reporting.")]) }
         let iso = ISO8601DateFormatter(); iso.formatOptions = [.withInternetDateTime]
         var body: [String: Any] = ["name": apiName, "report": status, "callsign": call, "reported_at": iso.string(from: date)]
         if !grid.isEmpty { body["grid_square"] = grid.uppercased() }
@@ -3914,13 +3958,13 @@ extension AmsatStatusService {
         let (responseData, response) = try await URLSession.shared.data(for: request)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             let text = String(decoding: responseData, as: UTF8.self)
-            throw NSError(domain: "AMSAT", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "AMSAT rejected the report (HTTP \(http.statusCode)): \(text.prefix(120))"])
+            throw NSError(domain: "AMSAT", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: String(localized: "AMSAT rejected the report (HTTP \(http.statusCode)): \(text.prefix(120))")])
         }
         let text = String(decoding: responseData, as: UTF8.self)
         if text.lowercased().contains("error") || text.lowercased().contains("invalid") || text.lowercased().contains("fail") {
-            throw NSError(domain: "AMSAT", code: 4, userInfo: [NSLocalizedDescriptionKey: "AMSAT rejected the report: \(text.prefix(120))"])
+            throw NSError(domain: "AMSAT", code: 4, userInfo: [NSLocalizedDescriptionKey: String(localized: "AMSAT rejected the report: \(text.prefix(120))")])
         }
-        return "\(status) reported for \(apiName)."
+        return String(localized: "\(statusLabel(status)) reported for \(apiName).")
     }
 
     /// Distinct 4-character reporter grids per AMSAT API name over the window. The
@@ -3948,9 +3992,9 @@ extension AmsatStatusService {
     /// "4 min ago" / "3 h ago" / "2 d ago" for a heard mark.
     static func ageText(_ date: Date, now: Date = .now) -> String {
         let s = max(0, now.timeIntervalSince(date))
-        if s < 3600 { return "\(max(1, Int(s / 60))) min ago" }
-        if s < 86400 { return "\(Int(s / 3600)) h ago" }
-        return "\(Int(s / 86400)) d ago"
+        if s < 3600 { return String(format: String(localized: "%lld min ago"), Int64(max(1, Int(s / 60)))) }
+        if s < 86400 { return String(format: String(localized: "%lld h ago"), Int64(s / 3600)) }
+        return String(format: String(localized: "%lld d ago"), Int64(s / 86400))
     }
 
     /// AMSAT API name → newest "Heard" report over the last 24 h, from the cached

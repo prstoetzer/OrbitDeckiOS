@@ -125,7 +125,7 @@ struct ScheduleView: View {
                                 .id(day)
                             let dayEntries = entries(on: day)
                             if dayEntries.isEmpty {
-                                Text(loading ? "Computing…" : "No favorite passes.")
+                                Text(LocalizedStringKey(loading ? "Computing…" : "No favorite passes."))
                                     .font(.caption).foregroundStyle(ODTheme.muted)
                             } else {
                                 ForEach(dayEntries) { entry in scheduleRow(entry) }
@@ -191,15 +191,23 @@ struct ScheduleView: View {
                                 .lineLimit(1)
                             SatelliteNoticeBadge(notices: store.notices(for: entry.satelliteID))
                         }
-                        Text("\(ODFormat.compass(entry.pass.aosAzimuth)) → \(ODFormat.compass(entry.pass.losAzimuth)) · \(ODFormat.duration(entry.pass.duration))")
-                            .font(.caption).foregroundStyle(ODTheme.muted)
-                            .lineLimit(1).minimumScaleFactor(0.8)
+                        let direction = "\(ODFormat.compass(entry.pass.aosAzimuth)) → \(ODFormat.compass(entry.pass.losAzimuth))"
+                        let duration = ODFormat.duration(entry.pass.duration)
+                        ViewThatFits(in: .horizontal) {
+                            Text("\(direction) · \(duration)").fixedSize()
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(direction)
+                                Text(duration)
+                            }
+                        }
+                        .font(.caption).foregroundStyle(ODTheme.muted)
+
                     }
                     Spacer(minLength: 8)
                     VStack(alignment: .trailing, spacing: 2) {
                         Text(ODFormat.primaryClock(entry.pass.aos)).font(.body.monospacedDigit())
                             .lineLimit(1).minimumScaleFactor(0.7)
-                        Text([ODFormat.secondaryClock(entry.pass.aos), "max \(ODFormat.angle(entry.pass.maxElevation))"].filter { !$0.isEmpty }.joined(separator: " · "))
+                        Text([ODFormat.secondaryClock(entry.pass.aos), String(format: String(localized: "max %@"), ODFormat.angle(entry.pass.maxElevation))].filter { !$0.isEmpty }.joined(separator: " · "))
                             .font(.caption2.monospacedDigit()).foregroundStyle(ODTheme.muted)
                             .lineLimit(1).minimumScaleFactor(0.7)
                     }
@@ -222,10 +230,10 @@ struct ScheduleView: View {
 
     private func dayLabel(_ day: Date) -> String {
         let now = utcCalendar.startOfDay(for: Date())
-        let dateText = Self.dayFormatter.string(from: day)
-        if utcCalendar.isDate(day, inSameDayAs: now) { return "Today · \(dateText) UTC" }
-        if let tomorrow = utcCalendar.date(byAdding: .day, value: 1, to: now), utcCalendar.isDate(day, inSameDayAs: tomorrow) { return "Tomorrow · \(dateText)" }
-        if let yesterday = utcCalendar.date(byAdding: .day, value: -1, to: now), utcCalendar.isDate(day, inSameDayAs: yesterday) { return "Yesterday · \(dateText)" }
+        let dateText = Self.dayFormatter.string(from: day) + " UTC"
+        if utcCalendar.isDate(day, inSameDayAs: now) { return "\(String(localized: "Today")) · \(dateText)" }
+        if let tomorrow = utcCalendar.date(byAdding: .day, value: 1, to: now), utcCalendar.isDate(day, inSameDayAs: tomorrow) { return "\(String(localized: "Tomorrow")) · \(dateText)" }
+        if let yesterday = utcCalendar.date(byAdding: .day, value: -1, to: now), utcCalendar.isDate(day, inSameDayAs: yesterday) { return "\(String(localized: "Yesterday")) · \(dateText)" }
         return dateText
     }
 
@@ -276,13 +284,15 @@ struct ScheduleView: View {
 
     private static let dayFormatter: DateFormatter = {
         let f = DateFormatter()
-        f.dateFormat = "EEE, MMM d"
+        f.locale = Locale(identifier: Bundle.main.preferredLocalizations.first ?? Locale.current.identifier)
+        f.setLocalizedDateFormatFromTemplate("MMMEd")
         f.timeZone = TimeZone(identifier: "UTC")
         return f
     }()
 
     private static let nowClock: DateFormatter = {
         let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "HH:mm"
         f.timeZone = TimeZone(identifier: "UTC")
         return f
@@ -336,7 +346,7 @@ struct PassesView: View {
             get: { alarmMessage != nil },
             set: { if !$0 { alarmMessage = nil } }
         )) {
-            Button("OK") { alarmMessage = nil }
+            Button("Dismiss") { alarmMessage = nil }
         } message: {
             Text(alarmMessage ?? "")
         }
@@ -456,7 +466,7 @@ struct PassesView: View {
                             .font(.caption2.monospacedDigit())
                             .lineLimit(1).minimumScaleFactor(0.8)
                         Spacer(minLength: 4)
-                        Text(verbatim: "Q\(score)")
+                        Text("Q\(score)")
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(qualityColor(score))
                             .fixedSize()
@@ -532,7 +542,7 @@ struct PassesView: View {
                                 .lineLimit(1).minimumScaleFactor(0.8)
                                 .layoutPriority(1)
                             Spacer(minLength: 4)
-                            Text(upNow ? "up now" : relativeAOS(window.rise))
+                            Text(upNow ? String(localized: "up now") : relativeAOS(window.rise))
                                 .font(.caption.monospacedDigit())
                                 .foregroundStyle(upNow ? ODTheme.good : ODTheme.muted)
                                 .lineLimit(1)
@@ -599,7 +609,7 @@ struct PassesView: View {
     /// "5h 12m": Moon windows run for hours, so seconds would be noise.
     static func hoursMinutes(_ seconds: TimeInterval) -> String {
         let m = max(0, Int((seconds / 60).rounded()))
-        return m >= 60 ? "\(m / 60)h \(String(format: "%02d", m % 60))m" : "\(m)m"
+        return m >= 60 ? String(localized: "\(m / 60) h \(m % 60) min") : String(localized: "\(m) min")
     }
 
     private var bestPassIndex: Int? {
@@ -622,11 +632,15 @@ struct PassesView: View {
     /// and the full "in 12m 34s" only for the imminent passes.
     private func relativeAOS(_ date: Date) -> String {
         let seconds = date.timeIntervalSinceNow
-        guard seconds > 0 else { return "in progress" }
+        guard seconds > 0 else { return String(localized: "in progress") }
         let minutes = Int(seconds) / 60
-        if minutes >= 24 * 60 { return "in \(minutes / 1440)d \(minutes % 1440 / 60)h" }
-        if minutes >= 60 { return "in \(minutes / 60)h \(minutes % 60)m" }
-        return "in \(ODFormat.duration(seconds))"
+        if minutes >= 24 * 60 {
+            return String(format: String(localized: "in %lldd %lldh"), Int64(minutes / 1440), Int64(minutes % 1440 / 60))
+        }
+        if minutes >= 60 {
+            return String(format: String(localized: "in %lldh %lldm"), Int64(minutes / 60), Int64(minutes % 60))
+        }
+        return String(format: String(localized: "in %@"), ODFormat.duration(seconds))
     }
 
     /// "Nov 16 22:38 UTC" (or the local equivalent): the day in the display zone
@@ -637,6 +651,7 @@ struct PassesView: View {
 
     private func listDay(_ date: Date) -> String {
         var style = Date.FormatStyle().month(.abbreviated).day()
+        style.locale = Locale(identifier: Bundle.main.preferredLocalizations.first ?? Locale.current.identifier)
         style.timeZone = ODFormat.displayTimeZone
         return date.formatted(style)
     }
@@ -645,12 +660,13 @@ struct PassesView: View {
     /// before the 10-day search horizon, so say what span is actually covered.
     private var listHeader: String {
         guard let last = passes.last else {
-            return visibleMoonWindows.isEmpty ? "" : "Moon · next 10 days"
+            return visibleMoonWindows.isEmpty ? "" : String(localized: "Moon · next 10 days")
         }
         if passes.count >= Self.maxPasses {
-            return "Next \(passes.count) passes · through \(listDay(last.aos))"
+            return String(format: String(localized: "Next %lld passes · through %@"), Int64(passes.count), listDay(last.aos))
         }
-        return "\(passes.count) pass\(passes.count == 1 ? "" : "es") · next 10 days"
+        if passes.count == 1 { return String(localized: "1 pass · next 10 days") }
+        return String(format: String(localized: "%lld passes · next 10 days"), Int64(passes.count))
     }
 
     private var taskKey: String {
@@ -666,7 +682,7 @@ struct PassesView: View {
             try await PassAlarmService.schedule(pass: pass, satellite: satellite,
                                                 observer: store.preferences.observer,
                                                 leadMinutes: lead)
-            alarmMessage = "Scheduled \(lead) minute(s) before \(ODFormat.utcShort.string(from: pass.aos))."
+            alarmMessage = String(localized: "Alarm scheduled \(lead) min before \(ODFormat.utcShort.string(from: pass.aos)).")
         } catch {
             alarmMessage = error.localizedDescription
         }
@@ -784,7 +800,7 @@ private struct MoonWindowDetailSheet: View {
                             SectionCard("Moon now") {
                                 MetricRow("Azimuth", "\(ODFormat.compass(look.az)) \(ODFormat.angle(look.az, decimals: 0))")
                                 MetricRow("Elevation", String(format: "%+.1f°", look.el))
-                                MetricRow("Phase", "\(sky.moonPhaseName) · \(Int((sky.moonIllumination * 100).rounded()))% lit")
+                                MetricRow("Phase", String(localized: "\(sky.moonPhaseName) · \(Int((sky.moonIllumination * 100).rounded()))% lit"))
                                 MetricRow("Distance", ODFormat.distance(sky.moonDistanceKm))
                             }
                             .padding(.horizontal)
@@ -792,16 +808,16 @@ private struct MoonWindowDetailSheet: View {
                     }
 
                     SectionCard("Moon window") {
-                        PassTimeRow(window.inProgressAtSearchStart ? "Rose" : "Rise", window.rise, valueColor: ODTheme.good)
-                        PassTimeRow("Peak", window.peak)
-                        PassTimeRow("Set", window.set, valueColor: ODTheme.warning)
-                        MetricRow("Above \(ODFormat.angle(window.minElevation, decimals: 0))", PassesView.hoursMinutes(window.duration))
+                        PassTimeRow(window.inProgressAtSearchStart ? String(localized: "Moon already up") : String(localized: "Moonrise"), window.rise, valueColor: ODTheme.good)
+                        PassTimeRow(String(localized: "Peak"), window.peak)
+                        PassTimeRow(String(localized: "Moonset"), window.set, valueColor: ODTheme.warning)
+                        MetricRow(String(localized: "Above \(ODFormat.angle(window.minElevation, decimals: 0))"), PassesView.hoursMinutes(window.duration))
                         MetricRow("Maximum elevation", ODFormat.angle(window.maxElevation))
                         MetricRow("Rise azimuth", "\(ODFormat.compass(window.riseAzimuth)) \(ODFormat.angle(window.riseAzimuth, decimals: 0))")
                         MetricRow("Set azimuth", "\(ODFormat.compass(window.setAzimuth)) \(ODFormat.angle(window.setAzimuth, decimals: 0))")
                         if let following {
-                            PassTimeRow("Next rise", following.rise)
-                            PassTimeRow("Next set", following.set)
+                            PassTimeRow(String(localized: "Next moonrise"), following.rise)
+                            PassTimeRow(String(localized: "Next moonset"), following.set)
                         }
                     }
                     .padding(.horizontal)
@@ -850,9 +866,9 @@ private struct PassDetailSheet: View {
 
                     SectionCard("Pass") {
                         MetricRow("Satellite", satellite.name)
-                        PassTimeRow("AOS", pass.aos, valueColor: ODTheme.good)
-                        PassTimeRow("TCA", pass.tca)
-                        PassTimeRow("LOS", pass.los, valueColor: ODTheme.warning)
+                        PassTimeRow(String(localized: "AOS"), pass.aos, valueColor: ODTheme.good)
+                        PassTimeRow(String(localized: "TCA"), pass.tca)
+                        PassTimeRow(String(localized: "LOS"), pass.los, valueColor: ODTheme.warning)
                         MetricRow("Duration", ODFormat.duration(pass.duration))
                         MetricRow("Maximum elevation", ODFormat.angle(pass.maxElevation))
                         MetricRow("AOS azimuth", "\(ODFormat.compass(pass.aosAzimuth)) \(ODFormat.angle(pass.aosAzimuth, decimals: 0))")

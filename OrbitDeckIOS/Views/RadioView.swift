@@ -63,25 +63,15 @@ struct RadioView: View {
                             if let error { Text(error).foregroundStyle(ODTheme.warning) }
 
                             AdaptiveMenuRow("Transponder") {
-                                SingleLineMenuPicker(
-                                    title: "Transponder", selection: $selectedTransponderID,
-                                    current: satellite.transponders.first { $0.id == selectedTransponderID }
-                                        .map(transponderLabel) ?? "No transponder loaded"
-                                ) {
-                                    if satellite.transponders.isEmpty {
-                                        Text("No transponder loaded").tag(String?.none)
-                                    }
-                                    ForEach(satellite.transponders) { tx in
-                                        Text(transponderLabel(tx)).tag(String?.some(tx.id))
-                                    }
-                                }
+                                TransponderPicker(transponders: satellite.transponders, selection: $selectedTransponderID, showFrequency: true)
+                                    .equatable()
                             }
 
                             AdaptiveMenuRow("Plan for pass") {
                                 SingleLineMenuPicker(
                                     title: "Plan for pass", selection: $selectedPassID,
                                     current: passes.first { $0.id == selectedPassID }
-                                        .map(passLabel) ?? "No upcoming pass"
+                                        .map(passLabel) ?? String(localized: "No upcoming pass")
                                 ) {
                                     if passes.isEmpty { Text("No upcoming pass").tag(Date?.none) }
                                     ForEach(passes) { pass in
@@ -92,7 +82,7 @@ struct RadioView: View {
 
                             Picker("View", selection: $tab) {
                                 ForEach(RadioTab.allCases) { item in
-                                    Text(item.title).accessibilityLabel(item.rawValue).tag(item)
+                                    Text(LocalizedStringKey(item.title)).accessibilityLabel(LocalizedStringKey(item.rawValue)).tag(item)
                                 }
                             }
                             .pickerStyle(.segmented)
@@ -176,9 +166,10 @@ struct RadioView: View {
                 downlinkCalibrationHz: cal, uplinkCalibrationHz: 0)
 
             SectionCard("Pass") {
-                MetricRow("AOS", ODFormat.utc.string(from: pass.aos))
-                MetricRow("TCA", "\(ODFormat.utc.string(from: pass.tca)) · max \(ODFormat.angle(pass.maxElevation))")
-                MetricRow("LOS", ODFormat.utc.string(from: pass.los))
+                MetricRow(String(localized: "AOS"), ODFormat.utc.string(from: pass.aos))
+                MetricRow(String(localized: "TCA"), ODFormat.utc.string(from: pass.tca))
+                MetricRow(String(localized: "LOS"), ODFormat.utc.string(from: pass.los))
+                MetricRow("Max elevation", ODFormat.angle(pass.maxElevation))
                 MetricRow("Duration", ODFormat.duration(pass.duration))
             }
 
@@ -186,16 +177,16 @@ struct RadioView: View {
                 HStack {
                     Text("Time")
                     Spacer()
-                    Text("\(ODFormat.utcShort.string(from: passTime(pass))) · el \(ODFormat.angle(look.elevation))")
+                    Text(String(format: String(localized: "%@ · el %@"), ODFormat.utcShort.string(from: passTime(pass)), ODFormat.angle(look.elevation)))
                         .font(.caption.monospaced()).foregroundStyle(ODTheme.muted)
                 }
                 Slider(value: $passTimePercent, in: 0...100, step: 0.5)
                 HStack {
-                    Text("AOS").font(.caption).foregroundStyle(ODTheme.muted)
+                    Text(String(localized: "AOS")).font(.caption).foregroundStyle(ODTheme.muted)
                     Spacer()
-                    Button("TCA") { snapToTCA() }.buttonStyle(.bordered)
+                    Button(String(localized: "TCA")) { snapToTCA() }.buttonStyle(.bordered)
                     Spacer()
-                    Text("LOS").font(.caption).foregroundStyle(ODTheme.muted)
+                    Text(String(localized: "LOS")).font(.caption).foregroundStyle(ODTheme.muted)
                 }
                 if transponder.isLinear { passbandSlider(transponder) }
                 MetricRow("Slant range", ODFormat.distance(look.rangeKm))
@@ -211,7 +202,7 @@ struct RadioView: View {
                 HStack { numericField("RX sensitivity", value: $rxSensitivityDbm, unit: "dBm"); Spacer() }
             }
 
-            SectionCard("Downlink \(ODFormat.frequency(nominal.downlink))") {
+            SectionCard(String(format: String(localized: "Downlink %@"), ODFormat.frequency(nominal.downlink))) {
                 MetricRow("Satellite EIRP", String(format: "%.1f dBm", downlink.eirpDbm))
                 MetricRow("Free-space path loss", String(format: "%.1f dB", downlink.freeSpacePathLossDb))
                 MetricRow("Estimated received power", String(format: "%.1f dBm", downlink.receivedPowerDbm))
@@ -244,7 +235,7 @@ struct RadioView: View {
                     .font(.caption).foregroundStyle(ODTheme.muted)
             }
             if let uplink {
-                SectionCard("Uplink \(ODFormat.frequency(nominal.uplink))") {
+                SectionCard(String(format: String(localized: "Uplink %@"), ODFormat.frequency(nominal.uplink))) {
                     MetricRow("Your EIRP", String(format: "%.1f dBm", uplink.eirpDbm))
                     MetricRow("Free-space path loss", String(format: "%.1f dB", uplink.freeSpacePathLossDb))
                     MetricRow("Doppler-corrected TX", ODFormat.frequency(corrected.tx), valueColor: ODTheme.warning)
@@ -371,8 +362,8 @@ struct RadioView: View {
         let rows = FeatureCompletionEngine.passbandPlan(transponder)
         SectionCard("Passband plan") {
             Text(transponder.isLinear
-                 ? "\(satellite.name) · \(transponder.kind) · \(String(format: "%.0f", Double(transponder.bandwidth)/1000)) kHz. The table maps matching uplink/downlink points across the full passband."
-                 : "\(satellite.name) · \(transponder.kind) · single-channel transmitter.")
+                 ? String(localized: "\(satellite.name) · \(transponder.kind) · \(String(format: "%.0f", Double(transponder.bandwidth)/1000)) kHz. The table maps matching uplink/downlink points across the full passband.")
+                 : String(localized: "\(satellite.name) · \(transponder.kind) · single-channel transmitter."))
                 .font(.caption).foregroundStyle(ODTheme.muted)
             ForEach(rows) { row in
                 HStack {
@@ -392,12 +383,12 @@ struct RadioView: View {
     private func passbandSlider(_ transponder: TransponderRecord) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             let pair = nominalPair(transponder)
-            PreciseAdjuster(title: "Passband position", value: $passbandPercent, range: 0...100,
+            PreciseAdjuster(title: String(localized: "Passband position"), value: $passbandPercent, range: 0...100,
                             steps: [0.1, 1, 5, 10],
                             stepLabel: { String(format: "%g%%", $0) },
                             valueLabel: { String(format: "%.1f%%", $0) },
                             entryUnit: "%", neutral: 50, sliderStep: 1)
-            Text(String(format: "DL %.4f MHz", Double(pair.downlink) / 1e6))
+            Text(String(format: String(localized: "DL %.4f MHz"), Double(pair.downlink) / 1e6))
                 .font(.caption.monospaced()).foregroundStyle(ODTheme.muted)
         }
     }
@@ -405,9 +396,9 @@ struct RadioView: View {
     @ViewBuilder
     private func numericField(_ label: String, value: Binding<Double>, unit: String) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(label).font(.caption).foregroundStyle(ODTheme.muted)
+            Text(LocalizedStringKey(label)).font(.caption).foregroundStyle(ODTheme.muted)
             HStack(spacing: 4) {
-                TextField(label, value: value, format: .number.precision(.fractionLength(0...2)))
+                TextField(LocalizedStringKey(label), value: value, format: .number.precision(.fractionLength(0...2)))
                     .textFieldStyle(.odField)
                     .keyboardType(.decimalPad)
                 Text(unit).font(.caption).foregroundStyle(ODTheme.muted)
@@ -437,12 +428,8 @@ struct RadioView: View {
         return satellite.transponders.first
     }
 
-    private func transponderLabel(_ tx: TransponderRecord) -> String {
-        "\(tx.description.isEmpty ? tx.kind : tx.description) — \(ODFormat.frequency(tx.downlinkCenter))"
-    }
-
     private func passLabel(_ pass: PredictedPass) -> String {
-        "\(ODFormat.shortMinute.string(from: pass.aos)) · max \(String(format: "%.0f°", pass.maxElevation)) · \(String(format: "%.0f min", pass.duration/60))"
+        String(format: String(localized: "%@ · max %@ · %@"), ODFormat.shortMinute.string(from: pass.aos), ODFormat.angle(pass.maxElevation), ODFormat.duration(pass.duration))
     }
 
     @MainActor

@@ -7,6 +7,14 @@ struct ObserverSite: Codable, Equatable, Sendable {
     var longitude: Double = -74.89
     var altitudeMeters: Double = 20
 
+    var displayName: String {
+        switch name {
+        case "Current location": String(localized: "Current location")
+        case "Home": String(localized: "Home station")
+        default: name
+        }
+    }
+
     var satelliteKitLocation: LatLonAlt {
         LatLonAlt(latitude, longitude, altitudeMeters / 1000.0)
     }
@@ -75,19 +83,30 @@ struct TransponderRecord: Identifiable, Codable, Equatable, Sendable {
         uplinkHigh > uplinkLow ? (uplinkLow + uplinkHigh) / 2 : uplinkLow
     }
 
-    var kind: String {
-        if isLinear { return invert ? "Linear (inverting)" : "Linear" }
+    // CAT mode detection and exports rely on the original, unlocalized type.
+    var kind: String { kindLabel(localized: false) }
+    var localizedKind: String { kindLabel(localized: true) }
+
+    private func kindLabel(localized: Bool) -> String {
+        if isLinear {
+            if localized { return invert ? String(localized: "Linear (inverting)") : String(localized: "Linear") }
+            return invert ? "Linear (inverting)" : "Linear"
+        }
         let haystack = "\(mode) \(description)".uppercased()
         // SSTV and DUV are received in FM but deserve their own label.
         if haystack.contains("SSTV") { return "SSTV (FM)" }
         if haystack.contains("DUV") { return "FM (DUV)" }
         if haystack.contains("FM") { return "FM" }
-        if haystack.contains("CW") || haystack.contains("BEACON") { return "CW / Beacon" }
+        if haystack.contains("CW") || haystack.contains("BEACON") { return localized ? String(localized: "CW / Beacon") : "CW / Beacon" }
         for tag in ["BPSK", "GMSK", "FSK", "AFSK", "GFSK", "QPSK", "MSK", "LORA", "APRS", "AX.25"] {
-            if haystack.contains(tag) { return "Data (\(tag))" }
+            if haystack.contains(tag) { return localized ? String(localized: "Data (\(tag))") : "Data (\(tag))" }
         }
-        return type.isEmpty ? (mode.isEmpty ? "Transmitter" : mode) : type
+        if !type.isEmpty { return localized ? String(localized: String.LocalizationValue(type)) : type }
+        if !mode.isEmpty { return mode }
+        return localized ? String(localized: "Transmitter") : "Transmitter"
     }
+
+    var displayName: String { description.isEmpty ? kind : description }
 }
 
 struct SatelliteRecord: Identifiable, Sendable {
@@ -273,9 +292,9 @@ enum SatelliteNoticeSeverity: Int, Codable, CaseIterable, Comparable, Identifiab
 
     var label: String {
         switch self {
-        case .info: "Info"
-        case .warning: "Warning"
-        case .inactive: "Inactive"
+        case .info: String(localized: "Info")
+        case .warning: String(localized: "Warning")
+        case .inactive: String(localized: "Inactive")
         }
     }
 
@@ -297,8 +316,8 @@ enum SatelliteNoticeSource: String, Codable, CaseIterable, Sendable {
     var label: String {
         switch self {
         case .database: "SatNOGS"
-        case .amsatStatus: "AMSAT status"
-        case .user: "My note"
+        case .amsatStatus: String(localized: "AMSAT status")
+        case .user: String(localized: "My note")
         }
     }
 }
@@ -369,9 +388,9 @@ enum SatelliteNotices {
                                        severity: severity, source: .database))
         }
         switch satelliteStatus?.lowercased().trimmingCharacters(in: .whitespaces) {
-        case "dead": add("status", "Listed as dead in SatNOGS; not expected to be heard.", .inactive)
-        case "re-entered", "decayed": add("status", "Re-entered the atmosphere (SatNOGS).", .inactive)
-        case "future": add("status", "Not launched yet (SatNOGS lists it as future).", .info)
+        case "dead": add("status", String(localized: "Listed as dead in SatNOGS; not expected to be heard."), .inactive)
+        case "re-entered", "decayed": add("status", String(localized: "Re-entered the atmosphere (SatNOGS)."), .inactive)
+        case "future": add("status", String(localized: "Not launched yet (SatNOGS lists it as future)."), .info)
         default: break
         }
         let satelliteIsOff = out.contains { $0.severity == .inactive }
@@ -381,18 +400,18 @@ enum SatelliteNotices {
         if !satelliteIsOff {
             if !listed.isEmpty, inactive.count == listed.count {
                 add("tx-all", listed.count == 1
-                    ? "Its only transmitter is marked inactive in SatNOGS."
-                    : "All \(listed.count) transmitters are marked inactive in SatNOGS.", .warning)
+                    ? String(localized: "Its only transmitter is marked inactive in SatNOGS.")
+                    : String(localized: "All \(listed.count) transmitters are marked inactive in SatNOGS."), .warning)
             } else {
                 // Only two-way (workable) transponders are worth a notice; a dead
                 // telemetry beacon on a bird with a live repeater isn't news.
                 let deadTwoWay = inactive.filter(\.isTwoWay)
                 if !deadTwoWay.isEmpty {
-                    add("tx-some", "Marked inactive in SatNOGS: \(names(deadTwoWay)).", .info)
+                    add("tx-some", String(localized: "Marked inactive in SatNOGS: \(names(deadTwoWay))."), .info)
                 }
             }
             if !invalid.isEmpty {
-                add("tx-invalid", "Flagged invalid in SatNOGS (frequencies may be wrong): \(names(invalid)).", .info)
+                add("tx-invalid", String(localized: "Flagged invalid in SatNOGS (frequencies may be wrong): \(names(invalid))."), .info)
             }
         }
         return out
@@ -409,9 +428,9 @@ enum SatelliteNotices {
     /// heard it. Nil when it was heard, or nobody reported at all (no signal).
     nonisolated static func amsatNotice(norad: UInt, reports: Int, heard: Int, windowHours: Int) -> SatelliteNotice? {
         guard reports > 0, heard == 0 else { return nil }
-        let noun = reports == 1 ? "report" : "reports"
+        let noun = reports == 1 ? String(localized: "report") : String(localized: "reports")
         return SatelliteNotice(id: "\(norad)-amsat", norad: norad,
-                               text: "No \"Heard\" reports on the AMSAT status board in the last \(windowHours) h (\(reports) \(noun), none heard).",
+                               text: String(localized: "No \"Heard\" reports on the AMSAT status board in the last \(windowHours) h (\(reports) \(noun), none heard)."),
                                severity: .info, source: .amsatStatus)
     }
 
@@ -587,8 +606,8 @@ extension AutoSwitchSettings {
     /// "at AOS (0°)", "at −5°, before AOS" or "at 5°".
     var takeOverPhrase: String {
         let el = ODFormat.angle(preemptElevation, decimals: 0)
-        if preemptElevation == 0 { return "at AOS (0°)" }
-        return preemptElevation < 0 ? "at \(el), before AOS" : "at \(el)"
+        if preemptElevation == 0 { return String(localized: "at AOS (0°)") }
+        return preemptElevation < 0 ? String(localized: "at \(el), before AOS") : String(localized: "at \(el)")
     }
 }
 

@@ -25,7 +25,7 @@ final class RotatorController: ObservableObject {
     }
     @Published var connected = false
     @Published var connecting = false
-    @Published var statusText = "Not connected"
+    @Published var statusText = String(localized: "Not connected")
     @Published var errorText = ""
     @Published var commandedAz: Double = 0      // last commanded TRUE azimuth (pre-mag), in the rotator's range
     @Published var commandedEl: Double = 0
@@ -188,8 +188,11 @@ final class RotatorController: ObservableObject {
 
     func connect() {
         guard !connecting, !connected else { return }
-        guard config.isConfigured else { errorText = "Configure a rotator first."; return }
-        connecting = true; wantConnection = true; errorText = ""; statusText = "Connecting…"; persist()
+        guard config.isConfigured else {
+            errorText = String(localized: "Configure the antenna rotator first.")
+            return
+        }
+        connecting = true; wantConnection = true; errorText = ""; statusText = String(localized: "Connecting…"); persist()
         let t = makeTransport(); transport = t
         // Reconnect if the link drops unexpectedly (server hiccup, Wi-Fi blip); never on a
         // caller-initiated disconnect.
@@ -197,7 +200,7 @@ final class RotatorController: ObservableObject {
         Task {
             do {
                 try await t.connect()
-                connected = true; connecting = false; statusText = "Connected"
+                connected = true; connecting = false; statusText = String(localized: "Connected")
                 sendGate.reset(); pointRetrying = false; parked = false; az450PreCommit = false
                 plan = nil; noPlanKey = nil; noPlanUntil = nil; spidSetEchoes = nil
                 pacer.reset(); grblHeld = false; grblLastRejection = nil
@@ -208,7 +211,15 @@ final class RotatorController: ObservableObject {
                 startLoop()
             } catch {
                 connecting = false; connected = false
-                errorText = error.localizedDescription; statusText = "Connection failed."
+                switch error {
+                case CATError.connectTimeout:
+                    errorText = String(localized: "Timed out connecting to the antenna rotator.")
+                case CATError.notConnected:
+                    errorText = String(localized: "The antenna rotator is not connected.")
+                default:
+                    errorText = error.localizedDescription
+                }
+                statusText = String(localized: "Connection failed.")
                 transport = nil
             }
         }
@@ -218,7 +229,7 @@ final class RotatorController: ObservableObject {
         timer?.cancel(); timer = nil
         wantConnection = false
         let t = transport; transport = nil
-        connected = false; statusText = "Not connected"; flipActive = false
+        connected = false; statusText = String(localized: "Not connected"); flipActive = false
         actualAz = nil; actualEl = nil; stalled = false; pendingSwitch = nil; pointRetrying = false
         // Park on the antenna's current side of the azimuth seam (no full turn for a park
         // that's just across North).
@@ -249,7 +260,7 @@ final class RotatorController: ObservableObject {
         connected = false
         timer?.cancel(); timer = nil
         actualAz = nil; actualEl = nil; stalled = false
-        statusText = "Connection lost — reconnecting…"
+        statusText = String(localized: "Connection lost — reconnecting…")
         ODLog.shared.log("rotator link dropped — reconnecting", category: "rotator")
         let old = transport; transport = nil
         Task {
@@ -366,7 +377,7 @@ final class RotatorController: ObservableObject {
             flipActive = flipPass
             mode = .tracking
             await sendTarget(az: normalizeAz(az), el: min(elMax, max(0, el)))
-            statusText = "Tracking \(sat.name)"
+            statusText = String(localized: "Tracking \(sat.name)")
         } else if config.leadSec > 0, let plan, plan.aos > now,
                   plan.aos.timeIntervalSince(now) <= Double(config.leadSec) {
             // --- Pre-position to the AOS bearing at the horizon (flip held from here) ---
@@ -375,7 +386,7 @@ final class RotatorController: ObservableObject {
             flipActive = flipPass
             mode = .prepositioning
             await sendTarget(az: normalizeAz(az), el: min(elMax, max(0, el)))
-            statusText = "Pre-positioning · AOS in \(ODFormat.duration(plan.aos.timeIntervalSince(now)))"
+            statusText = String(localized: "Pre-positioning · AOS in \(ODFormat.duration(plan.aos.timeIntervalSince(now)))")
         } else {
             // --- Park --- (resent on the keepalive cadence like any other target)
             az450PreCommit = false
@@ -383,7 +394,7 @@ final class RotatorController: ObservableObject {
             flipActive = false
             mode = .parked
             await sendTarget(az: Double(config.parkAz), el: parkElevation)
-            statusText = "Parked"
+            statusText = String(localized: "Parked")
         }
     }
 
@@ -396,13 +407,13 @@ final class RotatorController: ObservableObject {
             parked = false
             let (az, el) = mechanical(az: look.az, el: look.el, flip: false)
             await sendTarget(az: normalizeAz(az), el: min(90, max(0, el)))
-            statusText = String(format: "Tracking %@ · el %.0f°", name, look.el)
+            statusText = String(format: String(localized: "Tracking %@ · el %.0f°"), name, look.el)
         } else if config.belowHorizon == .park {
             parked = true
             await sendTarget(az: Double(config.parkAz), el: parkElevation)
-            statusText = "\(name) below horizon · parked"
+            statusText = String(localized: "\(name) below horizon · parked")
         } else {
-            statusText = "\(name) below horizon · holding"
+            statusText = String(localized: "\(name) below horizon · holding")
         }
     }
 
@@ -413,8 +424,8 @@ final class RotatorController: ObservableObject {
         let (a, e) = mechanical(az: az, el: el, flip: false)
         // An explicit bearing: no seam hysteresis (it would hold a jog just across North).
         await sendTarget(az: normalizeAz(a), el: min(elMax, max(config.minCommandEl, e)), seamHold: false)
-        statusText = config.azimuthOnly ? String(format: "Manual · az %.0f°", az)
-                                        : String(format: "Manual · az %.0f° el %.0f°", az, el)
+        statusText = config.azimuthOnly ? String(format: String(localized: "Manual · az %.0f°"), az)
+                                        : String(format: String(localized: "Manual · az %.0f° el %.0f°"), az, el)
     }
 
     /// Topocentric Sun/Moon az/el. The Moon is corrected for parallax (up to ~1°, which
@@ -519,7 +530,7 @@ final class RotatorController: ObservableObject {
         motionGeneration += 1
         let bytes = RotatorCodec.stop(config.proto)
         guard connected else { return }
-        statusText = bytes.isEmpty ? "Holding · \(config.proto.label) has no stop command" : "Stopped · holding"
+        statusText = bytes.isEmpty ? String(localized: "Holding · \(config.proto.label) has no stop command") : String(localized: "Stopped · holding")
         guard !bytes.isEmpty else { return }
         Task {
             let err = await withLink { () async -> String? in
@@ -605,7 +616,7 @@ final class RotatorController: ObservableObject {
             // actually went out, so the loop retries this target after the backoff.
             sendGate.recordFailure(now: now)
             let wait = Int(RotatorSendGate.backoff(failures: sendGate.failures))
-            lastTx = "TX #\(txSeq): \(err) · retrying in \(wait) s"
+            lastTx = String(localized: "TX #\(txSeq): \(err) · retrying in \(wait) s")
             if !pointRetrying {
                 ODLog.shared.log(String(format: "rotator: point az %.0f el %.0f failed (%@) — retrying", az, el, err),
                                  category: "rotator")
@@ -616,11 +627,11 @@ final class RotatorController: ObservableObject {
             // line would only be refused again, so it becomes the reference like a
             // delivered point and is not retried; the next real move is sent as usual.
             sendGate.recordSuccess(az: az, el: el, now: now)
-            lastTx = "TX #\(txSeq): rejected (\(why))"
+            lastTx = String(localized: "TX #\(txSeq): rejected (\(why))")
             if pointRetrying { pointRetrying = false }
         case .sent, .dropped:
             sendGate.recordSuccess(az: az, el: el, now: now)
-            lastTx = "TX #\(txSeq): ok"
+            lastTx = String(localized: "TX #\(txSeq): ok")
             sentAz = mechAz; sentEl = max(config.minCommandEl, el)
             if pointRetrying { pointRetrying = false }
         }
@@ -758,7 +769,7 @@ final class RotatorController: ObservableObject {
         guard let t = transport else { return CATError.notConnected.localizedDescription }
         let set = pointFrame(az: az, el: el)              // the same Rot2Prog frame on serial or TCP
         let retries = 3
-        var lastError = "no valid SPID reply"
+        var lastError = String(localized: "no valid SPID reply")
         for attempt in 0...retries {
             if attempt > 0 { await Self.gcdDelay(0.15) }
             _ = await rx(t, maxWait: 0)                      // drop stale bytes
@@ -777,11 +788,11 @@ final class RotatorController: ObservableObject {
                 if spidSetEchoes == nil { spidSetEchoes = false }
                 return nil
             }
-            lastError = got ? "garbled SPID reply" : "no SPID reply"
+            lastError = got ? String(localized: "garbled SPID reply") : String(localized: "no SPID reply")
         }
         ODLog.shared.log("SPID: \(lastError) after \(retries) retries (az \(Int(az.rounded())) el \(Int(el.rounded())))",
                          category: "rotator")
-        return "\(lastError) after \(retries) retries"
+        return String(localized: "\(lastError) after \(retries) retries")
     }
 
     /// Accumulate reply bytes (BLE can split a frame across notifications) until a valid
@@ -840,7 +851,7 @@ final class RotatorController: ObservableObject {
             pollFailures += 1
             if pollFailures == 3 {
                 actualAz = nil; actualEl = nil; stalled = false
-                readBackError = "No position reply"
+                readBackError = String(localized: "No position reply")
                 ODLog.shared.log("rotator: no position reply to \(config.proto.label) query", category: "rotator")
             }
         }
@@ -956,69 +967,70 @@ final class RotatorController: ObservableObject {
 
     private func performSelfTest() async {
         let proto = config.proto
-        var s = beginStep("Link ready")
+        let protocolName = String(localized: String.LocalizationValue(proto.label))
+        var s = beginStep(String(localized: "Link ready"))
         guard connected, transport != nil else {
-            endStep(s, .fail, "Not connected (\(proto.label)).",
-                    hint: "Connect from the Home rotator card, then run the test again.")
+            endStep(s, .fail, String(localized: "Not connected (\(protocolName))."),
+                    hint: String(localized: "Connect from the Home rotator card, then run the test again."))
             return
         }
         let link = proto.isNetwork ? "\(proto.usesTCP ? "TCP" : "UDP") \(config.host):\(config.port)"
-                                   : "BLE serial · \(config.bleName)"
-        endStep(s, .pass, "\(proto.label) · \(link)")
+                                   : String(localized: "BLE serial · \(config.bleName)")
+        endStep(s, .pass, "\(protocolName) · \(link)")
 
-        s = beginStep("Read position")
+        s = beginStep(String(localized: "Read position"))
         guard proto.supportsReadBack, canReadReplies else {
-            endStep(s, .info, "\(proto.label) has no position query OrbitDeck can use, so movement can't be verified.",
-                    hint: proto == .pstRotator ? "PstRotator reports its position on another UDP port; watch PstRotator's own display."
-                                               : "Watch the antenna while it's pointed from the Home card or Manual control.")
-            s = beginStep("Command path")
+            endStep(s, .info, String(localized: "\(protocolName) has no position query OrbitDeck can use, so movement can't be verified."),
+                    hint: proto == .pstRotator ? String(localized: "PstRotator reports its position on another UDP port; watch PstRotator's own display.")
+                                               : String(localized: "Watch the antenna while it's pointed from the Home card or Manual control."))
+            s = beginStep(String(localized: "Command path"))
             let az = sentAz ?? Double(config.parkAz), el = sentEl ?? Double(config.parkEl)
             if let err = await sendPoint(az: az, el: el) {
-                endStep(s, .fail, "Send failed: \(err)", hint: "Check the host/port or BLE adapter.")
+                endStep(s, .fail, String(localized: "Send failed: \(err)"), hint: String(localized: "Check the host/port or BLE adapter."))
             } else {
-                endStep(s, .info, String(format: "Re-sent the current position (az %.0f° el %.0f°); delivery can't be confirmed without a reply.", az, el))
+                endStep(s, .info, String(format: String(localized: "Re-sent the current position (az %.0f° el %.0f°); delivery can't be confirmed without a reply."), az, el))
             }
             return
         }
         guard let start = await readPosition(timeout: 1.0) else {
-            endStep(s, .fail, "No valid position reply.",
-                    hint: proto.isSerial ? "Check the protocol, the controller's baud rate (set on the BLE adapter), TX/RX wiring, and that the controller is in computer/remote mode."
-                                         : "Check that the server is running, the host/port are right, and (rotctld) the rotator model it was started with.")
+            endStep(s, .fail, String(localized: "No valid position reply."),
+                    hint: proto.isSerial ? String(localized: "Check the protocol, the controller's baud rate (set on the BLE adapter), TX/RX wiring, and that the controller is in computer/remote mode.")
+                                         : String(localized: "Check that the server is running, the host/port are right, and (rotctld) the rotator model it was started with."))
             return
         }
         let azOnly = config.azimuthOnly
         func fmt(_ p: (az: Double, el: Double)) -> String {
-            azOnly ? String(format: "az %.1f°", p.az) : String(format: "az %.1f° el %.1f°", p.az, p.el)
+            azOnly ? String(format: String(localized: "az %.1f°"), p.az) : String(format: String(localized: "az %.1f° el %.1f°"), p.az, p.el)
         }
         endStep(s, .pass, fmt(start))
 
-        s = beginStep("Null move (no motion expected)")
+        s = beginStep(String(localized: "Null move (no motion expected)"))
         if let err = await sendPoint(az: start.az, el: start.el) {
-            endStep(s, .fail, "Command failed: \(err)", hint: "The controller rejected or didn't acknowledge the move command.")
+            endStep(s, .fail, String(localized: "Command failed: \(err)"), hint: String(localized: "The controller rejected or didn't acknowledge the move command."))
             return
         }
         await Self.gcdDelay(1.5)
         if let p = await readPosition(timeout: 1.0) {
             let d = max(angularDiff(p.az, start.az), azOnly ? 0 : abs(p.el - start.el))
             if d <= 2 {
-                endStep(s, .pass, String(format: "Command accepted; position held (Δ %.1f°).", d))
+                endStep(s, .pass, String(format: String(localized: "Command accepted; position held (Δ %.1f°)."), d))
             } else {
-                endStep(s, .fail, String(format: "Moved %.1f° on a null move (now %@).", d, fmt(p)),
-                        hint: "The controller may report in different units than it accepts. Check the azimuth range setting (0–360 / ±180 / 0–450) matches the controller.")
+                endStep(s, .fail, String(format: String(localized: "Moved %.1f° on a null move (now %@)."), d, fmt(p)),
+                        hint: String(localized: "The controller may report in different units than it accepts. Check the azimuth range setting (0–360 / ±180 / 0–450) matches the controller."))
                 return
             }
         } else {
-            endStep(s, .fail, "No position reply after the command.",
-                    hint: "The command may have upset the controller. Check the protocol choice (e.g. GS-232A vs Easycomm).")
+            endStep(s, .fail, String(localized: "No position reply after the command."),
+                    hint: String(localized: "The command may have upset the controller. Check the protocol choice (e.g. GS-232A vs Easycomm)."))
             return
         }
 
-        s = beginStep("Exercise slew +5° azimuth — the antenna moves")
+        s = beginStep(String(localized: "Exercise slew +5° azimuth — the antenna moves"))
         var to = start.az + 5
         let azMax: Double = switch config.azRange { case .az360: 360; case .az180: 180; case .az450: 450 }
         if to > azMax { to = start.az - 5 }
         if let err = await sendPoint(az: to, el: start.el) {
-            endStep(s, .fail, "Command failed: \(err)")
+            endStep(s, .fail, String(localized: "Command failed: \(err)"))
             return
         }
         var moved = 0.0, reached = false
@@ -1031,18 +1043,18 @@ final class RotatorController: ObservableObject {
             }
         }
         if reached {
-            endStep(s, .pass, String(format: "Reached az %.1f°.", to))
+            endStep(s, .pass, String(format: String(localized: "Reached az %.1f°."), to))
         } else if moved >= 1 {
-            endStep(s, .pass, String(format: "Movement detected: %.1f° in 8 s (target az %.1f°).", moved, to),
-                    hint: "A slow rotator or a controller with its own deadband may not finish a 5° step in 8 s.")
+            endStep(s, .pass, String(format: String(localized: "Movement detected: %.1f° in 8 s (target az %.1f°)."), moved, to),
+                    hint: String(localized: "A slow rotator or a controller with its own deadband may not finish a 5° step in 8 s."))
         } else {
-            endStep(s, .fail, "No azimuth movement detected in 8 s.",
-                    hint: "Check rotator power, the control cable, limit switches, and that the controller is in computer/remote mode. Some controllers ignore moves smaller than their own deadband.")
+            endStep(s, .fail, String(localized: "No azimuth movement detected in 8 s."),
+                    hint: String(localized: "Check rotator power, the control cable, limit switches, and that the controller is in computer/remote mode. Some controllers ignore moves smaller than their own deadband."))
         }
 
-        s = beginStep("Return to start")
+        s = beginStep(String(localized: "Return to start"))
         if let err = await sendPoint(az: start.az, el: start.el) {
-            endStep(s, .fail, "Command failed: \(err)")
+            endStep(s, .fail, String(localized: "Command failed: \(err)"))
             return
         }
         let back = Date().addingTimeInterval(10)
@@ -1051,8 +1063,8 @@ final class RotatorController: ObservableObject {
             await Self.gcdDelay(1)
             if let p = await readPosition(), angularDiff(p.az, start.az) <= 1.5 { home = true; break }
         }
-        if home { endStep(s, .pass, "Back at \(fmt(start)).") }
-        else { endStep(s, .info, "Commanded back to \(fmt(start)); not confirmed within 10 s.") }
+        if home { endStep(s, .pass, String(localized: "Back at \(fmt(start)).")) }
+        else { endStep(s, .info, String(localized: "Commanded back to \(fmt(start)); not confirmed within 10 s.")) }
     }
 
     // MARK: Pass plan
@@ -1211,7 +1223,7 @@ extension RotatorController {
         guard connected, timer == nil, !reconnecting else { return }
         sendGate.reset()
         startLoop()
-        statusText = "Tracking resumed"
+        statusText = String(localized: "Tracking resumed")
         ODLog.shared.log("rotctld server: external control ended — OrbitDeck tracking resumed", category: "rotator")
     }
 
@@ -1222,7 +1234,7 @@ extension RotatorController {
         var waited = 0.0
         while isTicking, waited < 3 { await Self.gcdDelay(0.02); waited += 0.02 }
         flipActive = false
-        statusText = "External control (rotctld server)"
+        statusText = String(localized: "External control (rotctld server)")
         ODLog.shared.log("rotctld server: external client is pointing — OrbitDeck tracking paused", category: "rotator")
     }
 
@@ -1232,7 +1244,7 @@ extension RotatorController {
         // Through the link lock and the monitor, like OrbitDeck's own sends.
         let errText = await sendPoint(az: az, el: el) ?? ""
         let ok = errText.isEmpty
-        lastTx = ok ? "TX #\(txSeq): ok (rotctld server)" : "TX #\(txSeq): \(errText)"
+        lastTx = ok ? String(localized: "TX #\(txSeq): ok (rotctld server)") : String(localized: "TX #\(txSeq): \(errText)")
         // The client sees a failure in its reply and resends; only a delivered point
         // becomes the reference for stall detection and the deadband.
         if ok {

@@ -23,10 +23,10 @@ enum GPServiceError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .invalidURL: "The GP source URL is invalid."
-        case .badResponse(let code): "The GP server returned HTTP \(code)."
-        case .invalidJSON: "The GP source did not contain recognizable OMM/GP JSON."
-        case .emptyCatalog: "No usable orbital elements were found in the GP data."
+        case .invalidURL: String(localized: "The GP source URL is invalid.")
+        case .badResponse(let code): String(localized: "The GP server returned HTTP \(code).")
+        case .invalidJSON: String(localized: "The GP source did not contain recognizable OMM/GP JSON.")
+        case .emptyCatalog: String(localized: "No usable orbital elements were found in the GP data.")
         }
     }
 }

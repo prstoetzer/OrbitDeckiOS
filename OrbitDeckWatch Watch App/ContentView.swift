@@ -145,7 +145,7 @@ private struct UpdatedFooter: View {
                 Text("Updated \(WatchFormat.clock(payload.generatedAt, utc: payload.utc))")
                 if isRequesting { ProgressView().controlSize(.mini) }
             }
-            Text(payload.priorities ? "Auto-switch priorities" : "Favorites")
+            Text(payload.priorities ? String(localized: "Auto-switch priorities") : String(localized: "Favorites"))
         }
         .font(.footnote)
         .foregroundStyle(.secondary)
@@ -165,7 +165,7 @@ private struct EmptyStateView: View {
                 Image(systemName: "antenna.radiowaves.left.and.right")
                     .font(.title2)
                     .foregroundStyle(.cyan)
-                Text(hasPayload ? "No more planned passes" : "No passes yet")
+                Text(hasPayload ? String(localized: "No more planned passes") : String(localized: "No passes yet"))
                     .font(.headline)
                     .multilineTextAlignment(.center)
                 Text("Open OrbitDeck on your iPhone and mark favorite satellites. Their passes appear here.")
@@ -211,9 +211,9 @@ private struct PassDetailView: View {
                         LiveSection(pass: pass, now: now)
                         Divider()
                         FactRow(title: "AOS", value: "\(WatchFormat.clock(pass.aos, utc: utc)) \(WatchFormat.compass(pass.aosAzimuth))")
-                        FactRow(title: "Max", value: "\(Int(pass.maxElevation.rounded()))° at \(WatchFormat.clock(pass.tca, utc: utc))")
+                        FactRow(title: "Max el", value: String(localized: "\(Int(pass.maxElevation.rounded()))° at \(WatchFormat.clock(pass.tca, utc: utc))"))
                         FactRow(title: "LOS", value: "\(WatchFormat.clock(pass.los, utc: utc)) \(WatchFormat.compass(pass.losAzimuth))")
-                        FactRow(title: "Length", value: WatchFormat.duration(pass.duration))
+                        FactRow(title: "Pass length", value: WatchFormat.duration(pass.duration))
                     }
                 }
             }
@@ -241,7 +241,7 @@ private struct InPassScreen: View {
                 Spacer(minLength: 4)
                 Fact(title: "EL", value: "\(Int(look.elevation.rounded()))°", alignment: .center)
                 Spacer(minLength: 4)
-                Fact(title: "Max", value: "\(Int(pass.maxElevation.rounded()))°", alignment: .trailing)
+                Fact(title: "Max el", value: "\(Int(pass.maxElevation.rounded()))°", alignment: .trailing)
             }
         }
         .padding(.horizontal, 4)
@@ -316,7 +316,7 @@ private struct Fact: View {
 
     var body: some View {
         VStack(alignment: alignment, spacing: 0) {
-            Text(title).font(.caption2).foregroundStyle(.secondary)
+            Text(LocalizedStringKey(title)).font(.caption2).foregroundStyle(.secondary)
             Text(value).font(.body.monospacedDigit().weight(.semibold)).lineLimit(1)
         }
         .accessibilityElement(children: .combine)
@@ -331,12 +331,12 @@ private struct FactRow: View {
     var body: some View {
         ViewThatFits(in: .horizontal) {
             HStack {
-                Text(title).foregroundStyle(.secondary)
+                Text(LocalizedStringKey(title)).foregroundStyle(.secondary)
                 Spacer(minLength: 4)
                 Text(value).monospacedDigit().lineLimit(1)
             }
             VStack(alignment: .leading, spacing: 0) {
-                Text(title).foregroundStyle(.secondary)
+                Text(LocalizedStringKey(title)).foregroundStyle(.secondary)
                 Text(value).monospacedDigit().lineLimit(1)
             }
         }
@@ -395,7 +395,7 @@ private struct SkyPlot: View {
             for (label, az) in [("N", 0.0), ("E", 90), ("S", 180), ("W", 270)] {
                 let r = radius + 5
                 let a = az * .pi / 180
-                context.draw(Text(label).font(.system(size: 8, weight: .bold))
+                context.draw(Text(Bundle.main.localizedString(forKey: "compass." + label, value: label, table: nil)).font(.system(size: 8, weight: .bold))
                                 .foregroundStyle(label == "N" ? Color.red : Color.gray),
                              at: CGPoint(x: center.x + r * CGFloat(sin(a)), y: center.y - r * CGFloat(cos(a))))
             }
@@ -488,7 +488,7 @@ enum WatchFormat {
 
     static func duration(_ seconds: TimeInterval) -> String {
         let total = Int(seconds.rounded())
-        return total >= 3600 ? "\(total / 3600)h \((total % 3600) / 60)m" : "\(total / 60)m \(total % 60)s"
+        return total >= 3600 ? String(localized: "\(total / 3600)h \((total % 3600) / 60)m") : String(localized: "\(total / 60)m \(total % 60)s")
     }
 
     private static let points = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE",
@@ -503,14 +503,14 @@ enum WatchFormat {
         return Int(deg / 22.5 + 0.5) % 16
     }
 
-    static func compass(_ azimuth: Double) -> String { points[index(azimuth)] }
-    static func spokenCompass(_ azimuth: Double) -> String { spokenPoints[index(azimuth)] }
+    static func compass(_ azimuth: Double) -> String { Bundle.main.localizedString(forKey: "compass." + points[index(azimuth)], value: points[index(azimuth)], table: nil) }
+    static func spokenCompass(_ azimuth: Double) -> String { Bundle.main.localizedString(forKey: "compass.spoken." + points[index(azimuth)], value: spokenPoints[index(azimuth)], table: nil) }
 
     static func spokenSummary(_ pass: OrbitDeckWatchPayload.Pass, utc: Bool, inPass: Bool) -> String {
         let timing = inPass
-            ? "overhead, sets at \(spokenClock(pass.los, utc: utc))"
-            : "rises at \(spokenClock(pass.aos, utc: utc)) in the \(spokenCompass(pass.aosAzimuth))"
-        return "\(pass.satellite), \(timing), maximum elevation \(Int(pass.maxElevation.rounded())) degrees"
+            ? String(localized: "overhead, sets at \(spokenClock(pass.los, utc: utc))")
+            : String(localized: "rises at \(spokenClock(pass.aos, utc: utc)) in the \(spokenCompass(pass.aosAzimuth))")
+        return String(localized: "\(pass.satellite), \(timing), maximum elevation \(Int(pass.maxElevation.rounded())) degrees")
     }
 }
 

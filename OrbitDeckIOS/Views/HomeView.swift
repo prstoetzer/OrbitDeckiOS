@@ -41,7 +41,7 @@ private struct AutoSwitchBanner: View {
                     }
                 }
                 Spacer()
-                Button("Turn off") { auto.settings.enabled = false }
+                Button(String(localized: "Turn off")) { auto.settings.enabled = false }
                     .font(.caption)
                     .buttonStyle(.bordered)
             }
@@ -58,19 +58,22 @@ private struct AutoSwitchBanner: View {
         guard let next = auto.nextSwitch, next.date > now else {
             let switchIn = ODFormat.angle(auto.threshold(for: store), decimals: 0)
             return auto.settings.priorities.isEmpty
-                ? "Add priority satellites in Auto Switching."
-                : "No switch in the next \(Int(AutoSwitchController.lookAheadHours)) h. Switches in at \(switchIn)."
+                ? String(localized: "Add priority satellites in Auto Switching.")
+                : String(localized: "No switch in the next \(Int(AutoSwitchController.lookAheadHours)) h. Switches in at \(switchIn).")
         }
         let minutes = max(1, Int((next.date.timeIntervalSince(now) / 60).rounded()))
-        let when = "\(ODFormat.primaryClock(next.date)) (in \(minutes < 90 ? "\(minutes) min" : String(format: "%.1f h", Double(minutes) / 60)))"
+        let remaining = minutes < 90
+            ? String(localized: "\(minutes) min")
+            : String(format: String(localized: "%.1f h"), Double(minutes) / 60)
+        let when = String(localized: "\(ODFormat.primaryClock(next.date)) (in \(remaining))")
         let target = name(next.norad)
         switch next.reason {
         case .reachedMinimum:
-            return "Next: \(target) at \(when), when it reaches \(ODFormat.angle(auto.threshold(for: store), decimals: 0))."
+            return String(localized: "Next: \(target) at \(when), when it reaches \(ODFormat.angle(auto.threshold(for: store), decimals: 0)).")
         case .preempted(let from):
-            return "Next: \(target) at \(when), taking over from \(name(from)) \(auto.settings.takeOverPhrase)."
+            return String(localized: "Next: \(target) at \(when), taking over from \(name(from)) \(auto.settings.takeOverPhrase).")
         case .fellBack(let from):
-            return "Next: \(target) at \(when), when \(name(from)) sets."
+            return String(localized: "Next: \(target) at \(when), when \(name(from)) sets.")
         }
     }
 }
@@ -90,7 +93,7 @@ private struct FavoritePassTimelineCard: View {
     private static let slot: TimeInterval = 1800
 
     var body: some View {
-        SectionCard("Pass timeline") {
+        SectionCard(String(localized: "Pass timeline")) {
             TimelineView(.periodic(from: .now, by: 30)) { context in
                 let now = context.date
                 PassTimelineChart(
@@ -106,7 +109,7 @@ private struct FavoritePassTimelineCard: View {
                 )
                 .overlay {
                     if passes.isEmpty {
-                        Text(loading ? "Computing…" : "No favorite passes in the next \(hours) h.")
+                        Text(loading ? String(localized: "Computing…") : String(localized: "No favorite passes in the next \(hours) h."))
                             .font(.caption).foregroundStyle(ODTheme.muted)
                     }
                 }
@@ -116,9 +119,9 @@ private struct FavoritePassTimelineCard: View {
             }
             HStack {
                 Picker("Span", selection: $hours) {
-                    Text(verbatim: "3 h").tag(3)
-                    Text(verbatim: "6 h").tag(6)
-                    Text(verbatim: "12 h").tag(12)
+                    Text(String(localized: "\(3) h")).tag(3)
+                    Text(String(localized: "\(6) h")).tag(6)
+                    Text(String(localized: "\(12) h")).tag(12)
                 }
                 .pickerStyle(.segmented)
                 .frame(maxWidth: 200)
@@ -126,7 +129,7 @@ private struct FavoritePassTimelineCard: View {
                 Button {
                     eclipseShading.toggle()
                 } label: {
-                    Label(eclipseShading ? "Eclipse" : "Colors",
+            Label(eclipseShading ? String(localized: "Eclipse") : String(localized: "Colors"),
                           systemImage: eclipseShading ? "sun.max.fill" : "paintpalette")
                         .font(.caption)
                 }
@@ -134,8 +137,8 @@ private struct FavoritePassTimelineCard: View {
                 .tint(eclipseShading ? ODTheme.warn : ODTheme.muted)
                 .accessibilityHint("Switch between per-satellite colors and sunlit/eclipse shading")
             }
-            Text(eclipseShading ? "Gold: sunlit · gray: in eclipse. Tap a pass to select it."
-                                : "Elevation of each favorite's passes over time. Tap a pass to select it.")
+            Text(LocalizedStringKey(eclipseShading ? "Gold: sunlit · gray: in eclipse. Tap a pass to select it."
+                                : "Elevation of each favorite's passes over time. Tap a pass to select it."))
                 .font(.caption2).foregroundStyle(ODTheme.muted)
         }
     }
@@ -239,8 +242,8 @@ struct HomeView: View {
 
                 if let satellite = store.selectedSatellite {
                     Group {
-                        SectionCard("Station") {
-                            MetricRow("Name", store.preferences.observer.name)
+                        SectionCard(String(localized: "Station")) {
+                            MetricRow("Name", store.preferences.observer.name == OrbitStore.currentLocationName ? String(localized: "Current location") : store.preferences.observer.name)
                             MetricRow(
                                 "Coordinates",
                                 String(
@@ -273,14 +276,14 @@ struct HomeView: View {
                             MetricRow("Minimum elevation", ODFormat.angle(store.preferences.minElevation))
                         }
 
-                        SectionCard("Next qualifying pass") {
+                        SectionCard(String(localized: "Next qualifying pass")) {
                             if let pass = nextPass {
                                 MetricRow("AOS", ODFormat.utc.string(from: pass.aos), valueColor: ODTheme.good)
                                 MetricRow("TCA", ODFormat.utc.string(from: pass.tca))
                                 MetricRow("LOS", ODFormat.utc.string(from: pass.los), valueColor: ODTheme.warning)
                                 MetricRow("Maximum elevation", ODFormat.angle(pass.maxElevation, decimals: 1))
                                 MetricRow(
-                                    "AOS → LOS",
+                                    String(localized: "AOS → LOS"),
                                     "\(ODFormat.compass(pass.aosAzimuth)) \(ODFormat.angle(pass.aosAzimuth, decimals: 0)) → \(ODFormat.compass(pass.losAzimuth)) \(ODFormat.angle(pass.losAzimuth, decimals: 0))"
                                 )
                                 if pass.aos > Date() {
@@ -299,11 +302,11 @@ struct HomeView: View {
                             }
                         }
 
-                        SectionCard("Elements") {
+                        SectionCard(String(localized: "Elements")) {
                             MetricRow("NORAD", "\(satellite.id)")
                             MetricRow("International", satellite.internationalDesignator.isEmpty ? "—" : satellite.internationalDesignator)
                             MetricRow("Epoch", ODFormat.utc.string(from: satellite.epoch))
-                            MetricRow("Period", String(format: "%.2f min", satellite.periodMinutes))
+                            MetricRow("Period", String(format: String(localized: "%.2f min"), satellite.periodMinutes))
                             MetricRow("Inclination", ODFormat.angle(satellite.inclinationDeg, decimals: 3))
                             MetricRow("Perigee", ODFormat.units(String(format: "%.0f km", satellite.perigeeKm)))
                             MetricRow("Apogee", ODFormat.units(String(format: "%.0f km", satellite.apogeeKm)))
@@ -314,7 +317,7 @@ struct HomeView: View {
                     LoadingOrError(
                         isLoading: store.isRefreshingGP,
                         error: store.lastError,
-                        emptyText: "No satellite catalog"
+                        emptyText: String(localized: "No satellite catalog")
                     )
                 }
             }
@@ -371,14 +374,14 @@ struct HomeView: View {
         let favorites = store.satellites.filter { store.preferences.favorites.contains($0.id) }
         if !favorites.isEmpty {
             if let wx = store.spaceWeather {
-                SectionCard("Space weather") {
-                    MetricRow("Solar flux (SFI)", wx.flux.map { String(format: "%.0f · \(wx.fluxLabel)", $0) } ?? "—")
-                    MetricRow("Planetary Kp", wx.kp.map { String(format: "%.1f · \(wx.kpLabel)", $0) } ?? "—")
+                        SectionCard(String(localized: "Space weather")) {
+                    MetricRow("Solar flux (SFI)", wx.flux.map { String(format: "%.0f · %@", $0, localizedWeatherLabel(wx.fluxLabel)) } ?? "—")
+                    MetricRow("Planetary Kp", wx.kp.map { String(format: "%.1f · %@", $0, localizedWeatherLabel(wx.kpLabel)) } ?? "—")
                 }
             }
             TimelineView(.periodic(from: clockAnchor, by: 5)) { context in
                 let overhead = overheadNow(favorites: favorites, at: context.date)
-                SectionCard("Overhead now (\(overhead.count))") {
+                SectionCard(String(format: String(localized: "Overhead now (%lld)"), Int64(overhead.count))) {
                     if overhead.isEmpty {
                         Text("No favorites above the horizon right now.")
                             .font(.caption).foregroundStyle(ODTheme.muted)
@@ -390,10 +393,10 @@ struct HomeView: View {
                                         .foregroundStyle(entry.0.id == store.selectedSatellite?.id ? ODTheme.accent : .primary)
                                     Spacer()
                                     VStack(alignment: .trailing, spacing: 2) {
-                                        Text("el \(ODFormat.angle(entry.1.elevation)) · \(ODFormat.compass(entry.1.azimuth))")
+                                            Text(String(format: String(localized: "el %@ · %@"), ODFormat.angle(entry.1.elevation), ODFormat.compass(entry.1.azimuth)))
                                             .font(.caption.monospacedDigit()).foregroundStyle(ODTheme.muted)
                                         if let los = entry.2 {
-                                            Text("LOS in \(ODFormat.duration(max(0, los.timeIntervalSinceNow)))")
+                                            Text(String(format: String(localized: "LOS in %@"), ODFormat.duration(max(0, los.timeIntervalSinceNow))))
                                                 .font(.caption.monospacedDigit()).foregroundStyle(ODTheme.good)
                                         }
                                     }
@@ -405,11 +408,11 @@ struct HomeView: View {
                     }
                 }
             }
-            SectionCard("Upcoming favorite passes") {
+                SectionCard(String(localized: "Upcoming favorite passes")) {
                 let upcoming = fleetPasses.filter { $0.pass.aos > Date() }
 
                 if upcoming.isEmpty {
-                    Text(fleetLoading ? "Computing…" : "No upcoming favorite passes above \(ODFormat.angle(store.preferences.minElevation)).")
+                    Text(fleetLoading ? String(localized: "Computing…") : String(localized: "No upcoming favorite passes above \(ODFormat.angle(store.preferences.minElevation))."))
                         .font(.caption).foregroundStyle(ODTheme.muted)
                 } else {
                     ForEach(upcoming.prefix(12)) { fleet in
@@ -419,15 +422,15 @@ struct HomeView: View {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(fleet.name)
                                             .foregroundStyle(fleet.id == store.selectedSatellite?.id ? ODTheme.accent : .primary)
-                                        Text(["AOS \(ODFormat.utcShort.string(from: fleet.pass.aos))", ODFormat.secondaryClock(fleet.pass.aos)].filter { !$0.isEmpty }.joined(separator: " · "))
+                                        Text([String(localized: "AOS \(ODFormat.utcShort.string(from: fleet.pass.aos))"), ODFormat.secondaryClock(fleet.pass.aos)].filter { !$0.isEmpty }.joined(separator: " · "))
                                             .font(.caption.monospacedDigit()).foregroundStyle(ODTheme.muted)
                                             .lineLimit(1).minimumScaleFactor(0.7)
                                     }
                                     Spacer()
                                     VStack(alignment: .trailing, spacing: 2) {
-                                        Text("in \(ODFormat.duration(max(0, fleet.pass.aos.timeIntervalSinceNow)))")
+                                        Text(String(format: String(localized: "in %@"), ODFormat.duration(max(0, fleet.pass.aos.timeIntervalSinceNow))))
                                             .font(.caption.monospacedDigit()).foregroundStyle(ODTheme.good)
-                                        Text("max \(ODFormat.angle(fleet.pass.maxElevation))")
+                                        Text(String(format: String(localized: "max %@"), ODFormat.angle(fleet.pass.maxElevation)))
                                             .font(.caption.monospacedDigit()).foregroundStyle(ODTheme.muted)
                                     }
                                 }
@@ -466,6 +469,18 @@ struct HomeView: View {
             return (sat, look, los)
         }
         .sorted { $0.1.elevation > $1.1.elevation }
+    }
+
+    private func localizedWeatherLabel(_ label: String) -> String {
+        switch label.lowercased() {
+        case "quiet": return String(localized: "quiet")
+        case "moderate": return String(localized: "moderate")
+        case "unsettled": return String(localized: "unsettled")
+        case "minor storm": return String(localized: "minor storm")
+        case "moderate storm": return String(localized: "moderate storm")
+        case "major storm": return String(localized: "major storm")
+        default: return label
+        }
     }
 
     private var fleetKey: String {
@@ -542,9 +557,9 @@ struct HomeView: View {
             }
             .padding(.horizontal)
 
-            HStack(spacing: 12) {
+            HStack(spacing: 8) {
                 Label(
-                    look.elevation > 0 ? "Above horizon" : "Below horizon",
+                    look.elevation > 0 ? String(localized: "Above horizon") : String(localized: "Below horizon"),
                     systemImage: look.elevation > 0 ? "eye.fill" : "eye.slash"
                 )
                 .lineLimit(1)
@@ -552,20 +567,27 @@ struct HomeView: View {
                 .foregroundStyle(look.elevation > 0 ? ODTheme.good : ODTheme.muted)
 
                 Label(
-                    look.sunlit ? "Sunlit" : "Eclipsed",
+                    look.sunlit ? String(localized: "Sunlit") : String(localized: "Eclipsed"),
                     systemImage: look.sunlit ? "sun.max.fill" : "moon.fill"
                 )
+                .lineLimit(1)
+                .minimumScaleFactor(0.72)
+                .layoutPriority(1)
                 .foregroundStyle(look.sunlit ? ODTheme.warning : ODTheme.muted)
 
                 Spacer(minLength: 4)
 
                 Text(ODFormat.utc.string(from: look.date))
                     .font(.caption.monospacedDigit())
+                    .lineLimit(2)
+                    .multilineTextAlignment(.trailing)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .layoutPriority(1)
                     .foregroundStyle(ODTheme.muted)
             }
             .padding(.horizontal)
         } else {
-            SectionCard("Live tracking") {
+            SectionCard(String(localized: "Live tracking")) {
                 Text("Propagation is unavailable for the selected element set.")
                     .foregroundStyle(ODTheme.warning)
             }
@@ -575,7 +597,7 @@ struct HomeView: View {
 
     private func compactCard(_ label: String, _ value: String, template: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(label)
+            Text(LocalizedStringKey(label))
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(ODTheme.accent)
                 .lineLimit(1)
@@ -613,7 +635,7 @@ struct HomeView: View {
                         compassUp.toggle()
                         if compassUp { location.startHeading() } else { location.stopHeading() }
                     } label: {
-                        Label(compassUp ? "Compass up" : "North up", systemImage: "location.north.line")
+                        Label(compassUp ? String(localized: "Compass up") : String(localized: "North up"), systemImage: "location.north.line")
                             .font(.caption2.weight(.semibold))
                             .labelStyle(.titleAndIcon)
                             .padding(.horizontal, 9)
@@ -646,27 +668,24 @@ struct HomeView: View {
 
     @ViewBuilder
     private func transponderCard(_ satellite: SatelliteRecord) -> some View {
-        SectionCard("Transponder") {
+        SectionCard(String(localized: "Transponder")) {
             if let transponder = selectedTransponder(satellite) {
                 if satellite.transponders.count > 1 {
-                    // Labeled like the MetricRows below so the menu lines up with
-                    // the value column instead of floating under the card title.
                     AdaptiveMenuRow {
                         Text("Transponder").foregroundStyle(ODTheme.muted)
                     } control: {
                         TransponderPicker(transponders: satellite.transponders, selection: $selectedTransponderID)
                             .equatable()
-                            .labelsHidden()
                     }
                 }
-                MetricRow("Type", transponder.kind)
+                MetricRow("Type", transponder.localizedKind)
                 if !transponder.mode.isEmpty { MetricRow("Mode", transponder.mode) }
                 MetricRow("Downlink", passband(transponder.downlinkLow, transponder.downlinkHigh))
                 if transponder.uplinkLow > 0 {
                     MetricRow("Uplink", passband(transponder.uplinkLow, transponder.uplinkHigh))
                 }
                 if transponder.isLinear {
-                    MetricRow("Passband", "\(String(format: "%.0f", Double(transponder.bandwidth) / 1000)) kHz\(transponder.invert ? " · inverting" : "")")
+                    MetricRow("Passband", "\(String(format: "%.0f", Double(transponder.bandwidth) / 1000)) kHz\(transponder.invert ? " · \(String(localized: "Inverting"))" : "")")
                 }
             } else {
                 Text("No transmitter data for \(satellite.name). Cache the SatNOGS database to populate transponders for the whole catalog.")
@@ -708,15 +727,15 @@ struct HomeView: View {
     private func nextEventBanner(now: Date, pass: PredictedPass?) -> some View {
         if let pass {
             if OrbitPredictor.isContinuousWindow(pass), now >= pass.aos, now <= pass.los {
-                Label("Continuously visible · max \(ODFormat.angle(pass.maxElevation))", systemImage: "dot.radiowaves.up.forward")
+                Label(String(format: String(localized: "Continuously visible · max %@"), ODFormat.angle(pass.maxElevation)), systemImage: "dot.radiowaves.up.forward")
                     .font(.subheadline.monospacedDigit())
                     .foregroundStyle(ODTheme.good)
             } else if now < pass.aos {
-                Label("AOS in \(ODFormat.duration(pass.aos.timeIntervalSince(now))) · max \(ODFormat.angle(pass.maxElevation))", systemImage: "arrow.up.right")
+                Label(String(format: String(localized: "AOS in %@ · max %@"), ODFormat.duration(pass.aos.timeIntervalSince(now)), ODFormat.angle(pass.maxElevation)), systemImage: "arrow.up.right")
                     .font(.subheadline.monospacedDigit())
                     .foregroundStyle(ODTheme.accent)
             } else if now <= pass.los {
-                Label("LOS in \(ODFormat.duration(pass.los.timeIntervalSince(now)))", systemImage: "dot.radiowaves.up.forward")
+                Label(String(format: String(localized: "LOS in %@"), ODFormat.duration(pass.los.timeIntervalSince(now))), systemImage: "dot.radiowaves.up.forward")
                     .font(.subheadline.monospacedDigit())
                     .foregroundStyle(ODTheme.good)
             }
@@ -753,7 +772,10 @@ struct HomeView: View {
         let corrected = OrbitPredictor.dopplerFrequencies(downlinkHz: downlink, uplinkHz: uplink, rangeRateKmS: rangeRateKmS,
                                                           downlinkCalibrationHz: cal, uplinkCalibrationHz: 0)
         let trueShift = OrbitPredictor.dopplerFrequencies(downlinkHz: downlink, uplinkHz: uplink, rangeRateKmS: rangeRateKmS)
-        let title = transponder.description.isEmpty ? "Live Doppler · \(transponder.kind)" : "Live Doppler · \(transponder.description)"
+        let transponderName = transponder.displayName
+        let title = transponder.description.isEmpty
+            ? "\(String(localized: "Live Doppler")) · \(transponder.localizedKind)"
+            : "\(String(localized: "Live Doppler")) · \(transponderName)"
         return SectionCard(title) {
             MetricRow("Downlink", ODFormat.frequency(downlink))
             MetricRow("RX (tune)", ODFormat.frequency(corrected.rx), valueColor: ODTheme.good)
@@ -797,9 +819,9 @@ struct HomeView: View {
         // momentarily leave a wider offset in place before the reset fires.
         // The value is the offset from the transponder center, so name it as such
         // and spell out the neutral state rather than a bare "center".
-        PreciseAdjuster(title: "Passband offset", value: $passbandOffsetHz, range: -half...half,
+        PreciseAdjuster(title: String(localized: "Passband offset"), value: $passbandOffsetHz, range: -half...half,
                         steps: [10, 100, 1000, 5000],
-                        valueLabel: { $0 == 0 ? "0 kHz (center)" : String(format: "%+.2f kHz", $0 / 1000) },
+                        valueLabel: { $0 == 0 ? String(localized: "0 kHz (center)") : String(format: "%+.2f kHz", $0 / 1000) },
                         sliderStep: 100)
     }
 
@@ -820,8 +842,8 @@ struct HomeView: View {
         .buttonStyle(.plain)
 
         if showCalibration {
-            calibrationSlider(title: "Downlink", value: calibrationBinding(satellite.id, uplink: false))
-            calibrationSlider(title: "Uplink", value: calibrationBinding(satellite.id, uplink: true))
+            calibrationSlider(title: String(localized: "Downlink"), value: calibrationBinding(satellite.id, uplink: false))
+            calibrationSlider(title: String(localized: "Uplink"), value: calibrationBinding(satellite.id, uplink: true))
             Text("Combined oscillator correction folded into the receive dial (uplink sign-flipped on inverting transponders). Shared with every Doppler screen and the Calibrations editor.")
                 .font(.caption2).foregroundStyle(ODTheme.muted)
         }
@@ -900,7 +922,7 @@ struct HomeView: View {
             }.value
             nextPass = passes.first
             if nextPass == nil {
-                passError = "No qualifying pass was found in the next 10 days."
+                passError = String(localized: "No qualifying pass was found in the next 10 days.")
             }
         } catch {
             passError = error.localizedDescription
@@ -956,7 +978,7 @@ struct HomeAmsatQuickReport: View {
                         Button {
                             pendingStatus = status
                         } label: {
-                            Text(status).frame(maxWidth: .infinity)
+                            Text(AmsatStatusService.statusLabel(status)).frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.bordered)
                         .disabled(isSending || apiName.isEmpty)
@@ -977,11 +999,11 @@ struct HomeAmsatQuickReport: View {
         .confirmationDialog("Post public AMSAT status report?",
                             isPresented: confirmBinding, titleVisibility: .visible) {
             if let status = pendingStatus {
-                Button("Post “\(status)”") { submit(status) }
+                Button("Post “\(AmsatStatusService.statusLabel(status))”") { submit(status) }
             }
             Button("Cancel", role: .cancel) { pendingStatus = nil }
         } message: {
-            Text("This publicly posts \(pendingStatus ?? "") for \(AmsatStatusService.displayName(forAPIName: apiName)) as \((store.preferences.callsign ?? "").uppercased()) / \(store.operatorGrid) on amsat.org.")
+            Text("This publicly posts \(AmsatStatusService.statusLabel(pendingStatus ?? "")) for \(AmsatStatusService.displayName(forAPIName: apiName)) as \((store.preferences.callsign ?? "").uppercased()) / \(store.operatorGrid) on amsat.org.")
         }
     }
 
@@ -1121,9 +1143,9 @@ struct GridFinderView: View {
         }
 
         SectionCard("Both boundary lines") {
-            MetricRow("Latitude line (\(g.latLineDirection))", metersString(g.latLineDistance))
-            MetricRow("Longitude line (\(g.lonLineDirection))", metersString(g.lonLineDistance))
-            Text(ODFormat.units(String(format: "VUCC counts a fix within %.1f m of a line as on it (ARRL 20-ft rule).",
+            MetricRow(String(localized: "Latitude line (\(g.latLineDirection))"), metersString(g.latLineDistance))
+            MetricRow(String(localized: "Longitude line (\(g.lonLineDirection))"), metersString(g.lonLineDistance))
+            Text(ODFormat.units(String(format: String(localized: "VUCC counts a fix within %.1f m of a line as on it (ARRL 20-ft rule)."),
                         FeatureEngine.vuccBoundaryToleranceMeters)))
                 .font(.caption).foregroundStyle(ODTheme.muted)
         }
@@ -1143,16 +1165,16 @@ struct GridFinderView: View {
             MetricRow("Vertical accuracy", fix.verticalAccuracy >= 0 ? ODFormat.units(String(format: "± %.1f m", fix.verticalAccuracy)) : "—")
             MetricRow("Heading", location.heading.map { String(format: "%.0f° %@", $0, cardinal($0)) } ?? "—")
             let vuccGrade = fix.horizontalAccuracy <= FeatureEngine.vuccBoundaryToleranceMeters
-            MetricRow("VUCC-grade fix", vuccGrade ? ODFormat.units("Yes (≤ 6.1 m)") : "No",
+            MetricRow("VUCC-grade fix", vuccGrade ? ODFormat.units(String(localized: "Yes (≤ 6.1 m)")) : String(localized: "No"),
                       valueColor: vuccGrade ? ODTheme.good : ODTheme.warning)
-            MetricRow("Fix age", String(format: "%.0f s", max(0, -fix.timestamp.timeIntervalSinceNow)))
+            MetricRow("Fix age", String(format: String(localized: "%.0f s"), max(0, -fix.timestamp.timeIntervalSinceNow)))
         }
     }
 
     @ViewBuilder private var walkHint: some View {
-        Text(location.heading == nil
+        Text(LocalizedStringKey(location.heading == nil
              ? "North-up: the arrow points to the true bearing. (Device compass not reporting — a magnetometer is required, e.g. this won't work in the Simulator.)"
-             : "Hold the phone flat and walk the way the arrow points.")
+             : "Hold the phone flat and walk the way the arrow points."))
             .font(.caption).foregroundStyle(ODTheme.muted)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -1164,7 +1186,7 @@ struct GridFinderView: View {
         let onLine = vucc.count >= 2
         let color: Color = onLine ? ODTheme.good : ODTheme.muted
         VStack(spacing: 4) {
-            Text(onCorner ? "ON GRID CORNER" : (onLine ? "ON GRID LINE" : "INSIDE GRID"))
+            Text(LocalizedStringKey(onCorner ? "ON GRID CORNER" : (onLine ? "ON GRID LINE" : "INSIDE GRID")))
                 .font(.title3.bold()).foregroundStyle(color)
             Text(vucc.joined(separator: " · "))
                 .font(.subheadline.monospaced()).foregroundStyle(ODTheme.muted)
@@ -1233,7 +1255,7 @@ struct GridFinderView: View {
 
             // Operator at center and the N marker.
             ctx.fill(Path(ellipseIn: CGRect(x: c.x - 4, y: c.y - 4, width: 8, height: 8)), with: .color(.white))
-            ctx.draw(Text("N").font(.system(size: 10, weight: .bold)).foregroundStyle(ODTheme.muted),
+            ctx.draw(Text(ODFormat.compassLabel("N")).font(.system(size: 10, weight: .bold)).foregroundStyle(ODTheme.muted),
                      at: CGPoint(x: c.x, y: c.y - R + 8))
         }
     }
@@ -1247,7 +1269,7 @@ struct GridFinderView: View {
     private func cardinal(_ deg: Double) -> String {
         let dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
         let i = Int((deg / 45).rounded()) % 8
-        return dirs[(i + 8) % 8]
+        return ODFormat.compassLabel(dirs[(i + 8) % 8])
     }
 
     private func accuracyColor(_ acc: Double) -> Color {
@@ -1288,9 +1310,9 @@ private struct CompassDial: View {
                     tick.addLine(to: CGPoint(x: c.x + dir.x * (r - len), y: c.y + dir.y * (r - len)))
                     ctx.stroke(tick, with: .color(major ? ODTheme.muted : ODTheme.grid), lineWidth: major ? 1.6 : 0.8)
                     if major {
-                        let label = ["N", "E", "S", "W"][(k / 6) % 4]
+                        let label = ODFormat.compassLabel(["N", "E", "S", "W"][(k / 6) % 4])
                         ctx.draw(Text(label).font(.system(size: 11, weight: .bold))
-                                    .foregroundStyle(label == "N" ? ODTheme.warning : ODTheme.muted),
+                                    .foregroundStyle(k == 0 ? ODTheme.warning : ODTheme.muted),
                                  at: CGPoint(x: c.x + dir.x * (r - 22), y: c.y + dir.y * (r - 22)))
                     }
                 }
@@ -1359,8 +1381,8 @@ private struct GridGeometry {
 
         latLineDistance = abs(dNorth)
         lonLineDistance = abs(dEast)
-        latLineDirection = dNorth >= 0 ? "north" : "south"
-        lonLineDirection = dEast >= 0 ? "east" : "west"
+        latLineDirection = dNorth >= 0 ? String(localized: "north") : String(localized: "south")
+        lonLineDirection = dEast >= 0 ? String(localized: "east") : String(localized: "west")
         dNorthCorner = dNorth
         dEastCorner = dEast
         cornerDistance = (dNorth * dNorth + dEast * dEast).squareRoot()
@@ -1384,13 +1406,13 @@ private struct GridGeometry {
         if latLineDistance <= lonLineDistance {
             nearestLineDistance = latLineDistance
             nearestLineBearing = dNorth >= 0 ? 0 : 180
-            nearestLineLabel = "Latitude line to the \(latLineDirection)"
+            nearestLineLabel = String(localized: "Latitude line to the \(latLineDirection)")
             nearestLineGrids = [currentGrid, FeatureEngine.latLonToGrid4(latitude: otherLat, longitude: longitude)].sorted()
             dNorthLine = dNorth; dEastLine = 0
         } else {
             nearestLineDistance = lonLineDistance
             nearestLineBearing = dEast >= 0 ? 90 : 270
-            nearestLineLabel = "Longitude line to the \(lonLineDirection)"
+            nearestLineLabel = String(localized: "Longitude line to the \(lonLineDirection)")
             nearestLineGrids = [currentGrid, FeatureEngine.latLonToGrid4(latitude: latitude, longitude: otherLon)].sorted()
             dNorthLine = 0; dEastLine = dEast
         }

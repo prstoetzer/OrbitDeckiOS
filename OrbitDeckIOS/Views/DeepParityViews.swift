@@ -20,7 +20,10 @@ struct DeepToolsView: View {
         return UnitConversion.inputConversion(for: field.unit, toCustomary: ODFormat.usesCustomary)
     }
 
-    private func display(_ text: String) -> String { spec.id == "unitConverter" ? text : ODFormat.units(text) }
+    private func display(_ text: String) -> String {
+        let localized = String(localized: String.LocalizationValue(text))
+        return spec.id == "unitConverter" ? localized : ODFormat.units(localized)
+    }
 
     private var spec: ToolDefinition {
         BenchTools.allTools.first { $0.id == selected } ?? BenchTools.allTools[0]
@@ -53,17 +56,17 @@ struct DeepToolsView: View {
             VStack(alignment: .leading, spacing: 14) {
                 Menu {
                     ForEach(categories, id: \.self) { category in
-                        Section(category) {
+                        Section(LocalizedStringKey(category)) {
                             ForEach(BenchTools.allTools.filter { $0.category == category }) { tool in
-                                Button(tool.name) { selected = tool.id; values = [:]; shownText = [:] }
+                                Button(LocalizedStringKey(tool.name)) { selected = tool.id; values = [:]; shownText = [:] }
                             }
                         }
                     }
                 } label: {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(spec.category).font(.caption).foregroundStyle(ODTheme.muted)
-                            Text(spec.name).font(.headline)
+                            Text(LocalizedStringKey(spec.category)).font(.caption).foregroundStyle(ODTheme.muted)
+                            Text(LocalizedStringKey(spec.name)).font(.headline)
                         }
                         Spacer()
                         Image(systemName: "chevron.up.chevron.down").foregroundStyle(ODTheme.muted)
@@ -73,7 +76,7 @@ struct DeepToolsView: View {
                 }
                 .tint(.primary)
 
-                Text(spec.description).foregroundStyle(ODTheme.muted)
+                Text(LocalizedStringKey(spec.description)).foregroundStyle(ODTheme.muted)
                 if spec.id == "sciCalc" { SciCalcView() }
                 if spec.id == "locationConvert" { LocationConverterView() }
                 if spec.id == "gridDistance" { GridDistanceView() }
@@ -96,7 +99,7 @@ struct DeepToolsView: View {
                                         set: { values[field.id] = String($0) }
                                     )) {
                                         ForEach(Array(options.enumerated()), id: \.offset) { index, label in
-                                            Text(label).tag(index)
+                                            Text(LocalizedStringKey(label)).tag(index)
                                         }
                                     }
                                     .labelsHidden()
@@ -107,7 +110,7 @@ struct DeepToolsView: View {
                             }
                         } else {
                             HStack {
-                                Text(field.label).frame(width: 150, alignment: .leading)
+                                Text(LocalizedStringKey(field.label)).frame(width: 150, alignment: .leading)
                                 if field.isText {
                                     let initial = field.defaultText ?? String(field.defaultValue)
                                     TextField(initial, text: Binding(
@@ -144,10 +147,10 @@ struct DeepToolsView: View {
                         }
                     }
                     Divider()
-                    Text("Result").font(.headline)
+                    Text(String(localized: "Result")).font(.headline)
                     ForEach(results) { result in
                         HStack(alignment: .firstTextBaseline) {
-                            Text(result.label).foregroundStyle(ODTheme.muted).frame(width: 155, alignment: .leading)
+                            Text(LocalizedStringKey(result.label)).foregroundStyle(ODTheme.muted).frame(width: 155, alignment: .leading)
                             VStack(alignment: .leading) {
                                 Text(display(result.value)).font(.body.monospacedDigit())
                                 if !result.note.isEmpty { Text(display(result.note)).font(.caption).foregroundStyle(ODTheme.muted) }
@@ -171,15 +174,15 @@ struct DeepToolsView: View {
         Divider()
         if let def {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Derived orbit epoch is set to now (TEME). Add it to track it, or share the element set.")
+                Text(String(localized: "Derived orbit epoch is set to now (TEME). Add it to track it, or share the element set."))
                     .font(.caption).foregroundStyle(ODTheme.muted)
                 HStack {
                     Button {
                         store.saveManualSatellite(def)
-                        exportMessage = "Added “\(def.name)” to My Satellites (NORAD \(def.norad))."
-                    } label: { Label("Add to My Satellites", systemImage: "plus.circle") }
+                        exportMessage = String(format: String(localized: "Added %@ to My Satellites (NORAD %lld)."), def.name, Int64(def.norad))
+                    } label: { Label(String(localized: "Add to My Satellites"), systemImage: "plus.circle") }
                         .buttonStyle(.borderedProminent)
-                    ShareLink(item: Self.elementsText(def)) { Label("Share elements", systemImage: "square.and.arrow.up") }
+                    ShareLink(item: Self.elementsText(def)) { Label(String(localized: "Share elements"), systemImage: "square.and.arrow.up") }
                         .buttonStyle(.bordered)
                 }
                 if !exportMessage.isEmpty {
@@ -187,7 +190,7 @@ struct DeepToolsView: View {
                 }
             }
         } else {
-            Text("Enter a valid elliptical (bound) state vector to enable export.")
+            Text(String(localized: "Enter a valid elliptical (bound) state vector to enable export."))
                 .font(.caption).foregroundStyle(ODTheme.warning)
         }
     }
@@ -225,7 +228,7 @@ struct SciCalcView: View {
                 ScrollView {
                     VStack(alignment: .trailing, spacing: 6) {
                         if tape.isEmpty {
-                            Text("Enter an expression and press =. Use Ans for the last result.")
+                            Text(String(localized: "Enter an expression and press =. Use Ans for the last result."))
                                 .font(.caption).foregroundStyle(ODTheme.muted)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -261,9 +264,9 @@ struct SciCalcView: View {
                     .pickerStyle(.segmented).fixedSize()
                 Button("Ans") { input += "Ans" }.buttonStyle(.bordered).font(.caption)
                 Spacer()
-                Button("Clear tape") { tape = []; ans = 0; error = nil }.buttonStyle(.bordered).font(.caption)
+                Button(String(localized: "Clear tape")) { tape = []; ans = 0; error = nil }.buttonStyle(.bordered).font(.caption)
             }
-            Text("Infix, \(degrees ? "degrees" : "radians"). Metric prefixes (100k, 2.2n, 5M). Ans = last result. Same functions/constants as listed for the Scientific calculator tool.")
+            Text(String(format: String(localized: "Infix, %@. Metric prefixes (100k, 2.2n, 5M). Ans = last result. Same functions/constants as listed for the Scientific calculator tool."), degrees ? String(localized: "degrees") : String(localized: "radians")))
                 .font(.caption2).foregroundStyle(ODTheme.muted)
         }
     }
@@ -341,7 +344,7 @@ struct DeepTinyBasicView: View {
                 let access = url.startAccessingSecurityScopedResource()
                 defer { if access { url.stopAccessingSecurityScopedResource() } }
                 if let text = try? String(contentsOf: url, encoding: .utf8) {
-                    source = text; status = "Opened \(url.lastPathComponent)"
+                    source = text; status = String(localized: "Opened \(url.lastPathComponent)")
                 }
             }
         }
@@ -350,22 +353,22 @@ struct DeepTinyBasicView: View {
     private var editor: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Button { run() } label: { Label("Run", systemImage: "play.fill") }
+                Button { run() } label: { Label(String(localized: "Run"), systemImage: "play.fill") }
                     .buttonStyle(.borderedProminent)
-                Button { output = ""; ops = []; status = "" } label: { Label("Clear", systemImage: "trash") }
+                Button { output = ""; ops = []; status = "" } label: { Label(String(localized: "Clear"), systemImage: "trash") }
                     .buttonStyle(.bordered)
                 Spacer()
                 Menu {
-                    Button { importing = true } label: { Label("Open file…", systemImage: "folder") }
-                    Button { source = deepTinyBasicSample } label: { Label("Load sample", systemImage: "doc.text") }
-                    ShareLink(item: source, preview: SharePreview("OrbitDeck BASIC source")) {
-                        Label("Share source", systemImage: "square.and.arrow.up")
+                    Button { importing = true } label: { Label(String(localized: "Open file…"), systemImage: "folder") }
+                    Button { source = deepTinyBasicSample } label: { Label(String(localized: "Load sample"), systemImage: "doc.text") }
+                    ShareLink(item: source, preview: SharePreview(String(localized: "OrbitDeck BASIC source"))) {
+                        Label(String(localized: "Share source"), systemImage: "square.and.arrow.up")
                     }
-                } label: { Label("Actions", systemImage: "ellipsis.circle") }
+                } label: { Label(String(localized: "Actions"), systemImage: "ellipsis.circle") }
             }
             .labelStyle(.titleAndIcon)
 
-            Text("Program").font(.caption.weight(.bold)).foregroundStyle(ODTheme.accent)
+            Text(String(localized: "Program")).font(.caption.weight(.bold)).foregroundStyle(ODTheme.accent)
             TextEditor(text: $source)
                 .font(.system(.body, design: .monospaced))
                 .scrollContentBackground(.hidden)
@@ -376,14 +379,14 @@ struct DeepTinyBasicView: View {
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(ODTheme.grid))
 
             if !prompts.isEmpty {
-                DisclosureGroup("INPUT values (collected before RUN)") {
+                DisclosureGroup(String(localized: "INPUT values (collected before RUN)")) {
                     ForEach(Array(prompts.enumerated()), id: \.offset) { index, prompt in
                         HStack {
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(prompt.label).font(.caption)
                                 Text(prompt.variable).font(.caption2.monospaced()).foregroundStyle(ODTheme.muted)
                             }.frame(width: 130, alignment: .leading)
-                            TextField(prompt.isString ? "text" : "0", text: Binding(
+                            TextField(prompt.isString ? String(localized: "text") : String(localized: "0"), text: Binding(
                                 get: { inputText["\(index)-\(prompt.variable)"] ?? "" },
                                 set: { inputText["\(index)-\(prompt.variable)"] = $0 }
                             ))
@@ -394,9 +397,9 @@ struct DeepTinyBasicView: View {
                 }
             }
 
-            Text("Output").font(.caption.weight(.bold)).foregroundStyle(ODTheme.accent)
+            Text(String(localized: "Output")).font(.caption.weight(.bold)).foregroundStyle(ODTheme.accent)
             ScrollView {
-                Text(output.isEmpty ? "(no output)" : output)
+                Text(output.isEmpty ? String(localized: "(no output)") : output)
                     .font(.system(.body, design: .monospaced))
                     .foregroundStyle(output.isEmpty ? ODTheme.muted : .primary)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -410,7 +413,7 @@ struct DeepTinyBasicView: View {
 
     private var display: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Display · 240 × 135").font(.caption.weight(.bold)).foregroundStyle(ODTheme.accent)
+            Text(String(localized: "Display · 240 × 135")).font(.caption.weight(.bold)).foregroundStyle(ODTheme.accent)
             Canvas { context, size in
                 let scale = min(size.width / 240, size.height / 135)
                 let ox = (size.width - 240 * scale) / 2, oy = (size.height - 135 * scale) / 2
@@ -435,9 +438,9 @@ struct DeepTinyBasicView: View {
             }
             .aspectRatio(240 / 135, contentMode: .fit).frame(minHeight: 300).odPanel()
 
-            Text("Supports numeric and A$–Z$ string variables, @()/named arrays with a shared 2048-element budget, DATA/READ/RESTORE, mixed pre-run INPUT, text functions, constants/geometry helpers, PASSAOS/PASSLOS/PASSMAX, ON…GOTO, arbitrary IF…THEN statements, degree trig, SATSEL/TXSEL, LPRINT, graphics, and sandboxed files. Execution is bounded by statement and wall-clock limits.")
+            Text(String(localized: "Supports numeric and A$–Z$ string variables, @()/named arrays with a shared 2048-element budget, DATA/READ/RESTORE, mixed pre-run INPUT, text functions, constants/geometry helpers, PASSAOS/PASSLOS/PASSMAX, ON…GOTO, arbitrary IF…THEN statements, degree trig, SATSEL/TXSEL, LPRINT, graphics, and sandboxed files. Execution is bounded by statement and wall-clock limits."))
                 .font(.caption).foregroundStyle(ODTheme.muted)
-            Text("BASIC files are confined to OrbitDeck’s Application Support/OrbitDeck/Basic directory; programs cannot supply paths or escape that sandbox.")
+            Text(String(localized: "BASIC files are confined to OrbitDeck's Application Support/OrbitDeck/Basic directory; programs cannot supply paths or escape that sandbox."))
                 .font(.caption).foregroundStyle(ODTheme.muted)
         }
         .frame(maxWidth: .infinity)
@@ -463,7 +466,7 @@ struct DeepTinyBasicView: View {
             let result = try CardSatTinyBasicEngine().run(source, inputs: numericInputs, stringInputs: stringInputs, host: host, fileDirectory: basicDirectory)
             output = result.output.joined(separator: "\n")
             ops = result.graphics
-            status = "Ran \(result.steps) statement\(result.steps == 1 ? "" : "s"); \(result.graphics.count) graphics call\(result.graphics.count == 1 ? "" : "s")."
+            status = String(localized: "Executed statements: \(result.steps); graphics calls: \(result.graphics.count).")
         } catch {
             output = "?\(error.localizedDescription)"
             status = error.localizedDescription
@@ -558,16 +561,16 @@ struct DeepLearnView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                Picker("Lesson", selection: $topic) { ForEach(DeepLearnTopic.allCases) { Text($0.rawValue).tag($0) } }
+                Picker(String(localized: "Lesson"), selection: $topic) { ForEach(DeepLearnTopic.allCases) { Text(LocalizedStringKey($0.rawValue)).tag($0) } }
                     .pickerStyle(.menu)
                 if let lab = store.preferences.labOrbit {
                     HStack {
                         VStack(alignment: .leading) {
-                            Text("Shared OSCARLOCATOR lab orbit").font(.headline)
+                            Text(String(localized: "Shared OSCARLOCATOR lab orbit")).font(.headline)
                             Text(ODFormat.units(String(format: "%.0f km • e %.3f • i %.1f° • Ω %.1f° • ω %.1f° • M %.1f°", lab.altitudeKm, lab.eccentricity, lab.inclinationDeg, lab.raanDeg, lab.argumentOfPerigeeDeg, lab.meanAnomalyDeg))).font(.caption.monospacedDigit()).foregroundStyle(ODTheme.muted)
                         }
                         Spacer()
-                        Button("Use throughout Learn") {
+                        Button(String(localized: "Use throughout Learn")) {
                             altitude = lab.altitudeKm
                             eccentricity = lab.eccentricity
                             planeChange = lab.inclinationDeg
@@ -575,20 +578,20 @@ struct DeepLearnView: View {
                             argumentOfPerigee = lab.argumentOfPerigeeDeg
                             anomaly = lab.meanAnomalyDeg
                             altitude2 = max(100, lab.altitudeKm * (1 + lab.eccentricity))
-                            learnStatus = "Loaded all six shared orbital elements into Learn."
+                            learnStatus = String(localized: "Loaded all six shared orbital elements into Learn.")
                         }
                     }.padding().odPanel()
                 }
                 lesson.padding().odPanel()
                 HStack {
-                    Button("Prepare 4-page classroom handout") {
+                    Button(String(localized: "Prepare 4-page classroom handout")) {
                         do { handoutURL = try OrbitExportService.temporaryFile(name: "OrbitDeck-Classroom-Handout.pdf", data: OrbitExportService.learnHandoutPDF(observer: store.preferences.observer, labOrbit: store.preferences.labOrbit)) }
                         catch { learnStatus = error.localizedDescription }
                     }.buttonStyle(.bordered)
-                    if let handoutURL { ShareLink(item: handoutURL) { Label("Share PDF", systemImage: "square.and.arrow.up") } }
+                    if let handoutURL { ShareLink(item: handoutURL) { Label(String(localized: "Share PDF"), systemImage: "square.and.arrow.up") } }
                 }
                 if !learnStatus.isEmpty { Text(learnStatus).font(.caption).foregroundStyle(ODTheme.good) }
-                Text("The teaching suite includes coverage, eclipse-timeline, pointing, duplex, decay, grid-square, precession, and orbital-orientation concepts. The shared OSCARLOCATOR lab orbit transfers altitude, eccentricity, inclination, RAAN, argument of perigee, and mean anomaly into Learn, and the classroom handout records all six elements.")
+                Text(String(localized: "The teaching suite includes coverage, eclipse-timeline, pointing, duplex, decay, grid-square, precession, and orbital-orientation concepts. The shared OSCARLOCATOR lab orbit transfers altitude, eccentricity, inclination, RAAN, argument of perigee, and mean anomaly into Learn, and the classroom handout records all six elements."))
                     .font(.caption).foregroundStyle(ODTheme.muted)
             }.padding()
         }
@@ -598,98 +601,98 @@ struct DeepLearnView: View {
         VStack(alignment: .leading, spacing: 12) {
             switch topic {
             case .kepler:
-                Text("Kepler’s second law: equal areas in equal times").font(.title2.bold())
-                slider("Eccentricity", $eccentricity, 0...0.8, "")
-                slider("Mean anomaly", $anomaly, 0...360, "°")
+                Text(String(localized: "Kepler's second law: equal areas in equal times")).font(.title2.bold())
+                slider(String(localized: "Eccentricity"), $eccentricity, 0...0.8, "")
+                slider(String(localized: "Mean anomaly"), $anomaly, 0...360, "°")
                 let e = LearnMath.eccentricAnomaly(meanAnomalyRad: anomaly * .pi / 180, eccentricity: eccentricity)
                 let nu = LearnMath.trueAnomaly(meanAnomalyDeg: anomaly, eccentricity: eccentricity)
-                metric("Eccentric anomaly", String(format: "%.1f°", e * 180 / .pi))
-                metric("True anomaly", String(format: "%.1f°", nu))
+                metric(String(localized: "Eccentric anomaly"), String(format: "%.1f°", e * 180 / .pi))
+                metric(String(localized: "True anomaly"), String(format: "%.1f°", nu))
                 orbitChart
-                Text("The marker advances by mean anomaly—uniform in time—not by true anomaly. It therefore moves faster near perigee and slower near apogee while sweeping equal areas in equal time.").foregroundStyle(ODTheme.muted)
+                Text(String(localized: "The marker advances by mean anomaly—uniform in time—not by true anomaly. It therefore moves faster near perigee and slower near apogee while sweeping equal areas in equal time.")).foregroundStyle(ODTheme.muted)
             case .anomalies:
-                Text("Mean, eccentric, and true anomaly").font(.title2.bold())
-                slider("Eccentricity", $eccentricity, 0...0.85, "")
-                slider("Mean anomaly", $anomaly, 0...360, "°")
+                Text(String(localized: "Mean, eccentric, and true anomaly")).font(.title2.bold())
+                slider(String(localized: "Eccentricity"), $eccentricity, 0...0.85, "")
+                slider(String(localized: "Mean anomaly"), $anomaly, 0...360, "°")
                 let e = LearnMath.eccentricAnomaly(meanAnomalyRad: anomaly * .pi / 180, eccentricity: eccentricity)
-                metric("Mean anomaly M", String(format: "%.2f°", anomaly))
-                metric("Eccentric anomaly E", String(format: "%.2f°", e * 180 / .pi))
-                metric("True anomaly ν", String(format: "%.2f°", LearnMath.trueAnomaly(meanAnomalyDeg: anomaly, eccentricity: eccentricity)))
-                Text("M is the uniform clock angle. E solves Kepler’s equation M = E − e·sin(E). ν is the spacecraft’s geometric angle from perigee.").foregroundStyle(ODTheme.muted)
+                metric(String(localized: "Mean anomaly M"), String(format: "%.2f°", anomaly))
+                metric(String(localized: "Eccentric anomaly E"), String(format: "%.2f°", e * 180 / .pi))
+                metric(String(localized: "True anomaly ν"), String(format: "%.2f°", LearnMath.trueAnomaly(meanAnomalyDeg: anomaly, eccentricity: eccentricity)))
+                Text(String(localized: "M is the uniform clock angle. E solves Kepler's equation M = E − e·sin(E). ν is the spacecraft's geometric angle from perigee.")).foregroundStyle(ODTheme.muted)
             case .speed:
-                Text("Why low satellites move faster").font(.title2.bold())
-                slider("Circular altitude", $altitude, 100...40000, "km")
-                metric("Orbital speed", ODFormat.units(String(format: "%.3f km/s", LearnMath.circularSpeed(altitudeKm: altitude))))
-                metric("Period", String(format: "%.1f min", LearnMath.circularPeriodMinutes(altitudeKm: altitude)))
+                Text(String(localized: "Why low satellites move faster")).font(.title2.bold())
+                slider(String(localized: "Circular altitude"), $altitude, 100...40000, "km")
+                metric(String(localized: "Orbital speed"), ODFormat.units(String(format: "%.3f km/s", LearnMath.circularSpeed(altitudeKm: altitude))))
+                metric(String(localized: "Period"), String(format: String(localized: "%.1f min"), LearnMath.circularPeriodMinutes(altitudeKm: altitude)))
                 Chart(Array(stride(from: 100, through: 40000, by: 500).enumerated()).map { GraphPoint(id: $0.offset, x: Double($0.element), y: LearnMath.circularSpeed(altitudeKm: Double($0.element))) }) { p in if let y=p.y { LineMark(x:.value("Altitude",p.x),y:.value("Speed",y)) } }.frame(height:260)
             case .transfer:
-                Text("Hohmann transfers and plane changes").font(.title2.bold())
-                slider("Initial altitude", $altitude, 100...36000, "km")
-                slider("Final altitude", $altitude2, 100...42000, "km")
-                slider("Plane change", $planeChange, 0...90, "°")
+                Text(String(localized: "Hohmann transfers and plane changes")).font(.title2.bold())
+                slider(String(localized: "Initial altitude"), $altitude, 100...36000, "km")
+                slider(String(localized: "Final altitude"), $altitude2, 100...42000, "km")
+                slider(String(localized: "Plane change"), $planeChange, 0...90, "°")
                 let h = LearnMath.hohmannTransfer(r1Km: LearnMath.earthRadiusKm + altitude, r2Km: LearnMath.earthRadiusKm + altitude2)
                 let speed = LearnMath.circularSpeed(altitudeKm: altitude2)
-                metric("Transfer Δv", ODFormat.units(String(format: "%.3f km/s", h.total)))
-                metric("Transfer time", String(format: "%.1f min", h.minutes))
-                metric("Plane-change Δv", ODFormat.units(String(format: "%.3f km/s", LearnMath.planeChangeDeltaV(speedKmS: speed, angleDeg: planeChange))))
-                Text("Plane changes are cheapest where orbital speed is lowest; large inclination changes can cost more Δv than raising an orbit.").foregroundStyle(ODTheme.muted)
+                metric(String(localized: "Transfer Δv"), ODFormat.units(String(format: "%.3f km/s", h.total)))
+                metric(String(localized: "Transfer time"), String(format: String(localized: "%.1f min"), h.minutes))
+                metric(String(localized: "Plane-change Δv"), ODFormat.units(String(format: "%.3f km/s", LearnMath.planeChangeDeltaV(speedKmS: speed, angleDeg: planeChange))))
+                Text(String(localized: "Plane changes are cheapest where orbital speed is lowest; large inclination changes can cost more Δv than raising an orbit.")).foregroundStyle(ODTheme.muted)
             case .elementAge:
-                Text("Why element age matters").font(.title2.bold())
+                Text(String(localized: "Why element age matters")).font(.title2.bold())
                 if let sat = store.selectedSatellite {
                     let trust = FeatureEngine.elementTrust(sat)
-                    metric("Satellite", sat.name)
-                    metric("Element age", String(format: "%.2f days", trust.ageDays))
-                    metric("Planning level", trust.level)
+                    metric(String(localized: "Satellite"), sat.name)
+                    metric(String(localized: "Element age"), String(format: String(localized: "%.2f days"), trust.ageDays))
+                    metric(String(localized: "Planning level"), trust.level)
                     Text(trust.note).foregroundStyle(ODTheme.muted)
-                    Text("Drag, maneuvers, and model error accumulate primarily along track. Precision Doppler and antenna pointing should use fresher elements than broad pass planning.").foregroundStyle(ODTheme.muted)
-                } else { Text("Select a satellite first.") }
+                    Text(String(localized: "Drag, maneuvers, and model error accumulate primarily along track. Precision Doppler and antenna pointing should use fresher elements than broad pass planning.")).foregroundStyle(ODTheme.muted)
+                } else { Text(String(localized: "Select a satellite first.")) }
             case .decay:
-                Text("Atmospheric decay and why perigee matters").font(.title2.bold())
+                Text(String(localized: "Atmospheric decay and why perigee matters")).font(.title2.bold())
                 if let sat = store.selectedSatellite {
-                    Picker("Solar activity", selection: $solarIndex) {
-                        Text("Low").tag(0.0); Text("Mean").tag(1.0); Text("High").tag(2.0)
+                    Picker(String(localized: "Solar activity"), selection: $solarIndex) {
+                        Text(String(localized: "Low")).tag(0.0); Text(String(localized: "Mean")).tag(1.0); Text(String(localized: "High")).tag(2.0)
                     }.pickerStyle(.segmented)
                     let estimate = LearnMath.decayEstimate(meanMotion: sat.meanMotionRevPerDay, eccentricity: sat.eccentricity, bstar: sat.bstar, solarIndex: Int(solarIndex))
-                    metric("Perigee", ODFormat.units(String(format: "%.0f km", sat.perigeeKm)))
+                    metric(String(localized: "Perigee"), ODFormat.units(String(format: "%.0f km", sat.perigeeKm)))
                     metric("B*", String(format: "%.6g", sat.bstar))
-                    metric("Anchor", estimate.source)
-                    metric("Lifetime", estimate.days < 0 ? "no usable data" : estimate.days.isInfinite ? "effectively stable" : estimate.days < 365.25 ? String(format: "%.0f days", estimate.days) : String(format: "%.1f years", estimate.days/365.25))
-                    Text("Drag grows rapidly as perigee enters denser atmosphere. Eccentric satellites spend only a small part of each orbit near perigee, so the decay model includes that dwell-time effect rather than treating the entire orbit as if it were at perigee.").foregroundStyle(ODTheme.muted)
-                } else { Text("Select a satellite first.") }
+                    metric(String(localized: "Anchor"), estimate.source)
+                    metric(String(localized: "Lifetime"), estimate.days < 0 ? String(localized: "no usable data") : estimate.days.isInfinite ? String(localized: "effectively stable") : estimate.days < 365.25 ? String(format: String(localized: "%.0f days"), estimate.days) : String(format: String(localized: "%.1f years"), estimate.days/365.25))
+                    Text(String(localized: "Drag grows rapidly as perigee enters denser atmosphere. Eccentric satellites spend only a small part of each orbit near perigee, so the decay model includes that dwell-time effect rather than treating the entire orbit as if it were at perigee.")).foregroundStyle(ODTheme.muted)
+                } else { Text(String(localized: "Select a satellite first.")) }
             case .horizon:
-                Text("How altitude expands the footprint").font(.title2.bold())
-                slider("Altitude", $altitude, 100...40000, "km")
-                metric("Horizon radius", ODFormat.units(String(format: "%.0f km", LearnMath.horizonRadiusKm(altitudeKm: altitude))))
-                metric("Angular radius", String(format: "%.1f°", LearnMath.horizonRadiusKm(altitudeKm: altitude) / LearnMath.earthRadiusKm * 180 / .pi))
+                Text(String(localized: "How altitude expands the footprint")).font(.title2.bold())
+                slider(String(localized: "Altitude"), $altitude, 100...40000, "km")
+                metric(String(localized: "Horizon radius"), ODFormat.units(String(format: "%.0f km", LearnMath.horizonRadiusKm(altitudeKm: altitude))))
+                metric(String(localized: "Angular radius"), String(format: "%.1f°", LearnMath.horizonRadiusKm(altitudeKm: altitude) / LearnMath.earthRadiusKm * 180 / .pi))
             case .slant:
-                Text("Why range changes strongly near the horizon").font(.title2.bold())
-                slider("Altitude", $altitude, 100...2000, "km")
-                slider("Elevation", $elevation, 0...90, "°")
-                metric("Slant range", ODFormat.units(String(format: "%.0f km", LearnMath.slantRangeKm(altitudeKm: altitude, elevationDeg: elevation))))
+                Text(String(localized: "Why range changes strongly near the horizon")).font(.title2.bold())
+                slider(String(localized: "Altitude"), $altitude, 100...2000, "km")
+                slider(String(localized: "Elevation"), $elevation, 0...90, "°")
+                metric(String(localized: "Slant range"), ODFormat.units(String(format: "%.0f km", LearnMath.slantRangeKm(altitudeKm: altitude, elevationDeg: elevation))))
                 Chart((0...90).enumerated().map { GraphPoint(id:$0.offset,x:Double($0.element),y:LearnMath.slantRangeKm(altitudeKm:altitude,elevationDeg:Double($0.element))) }) { p in if let y=p.y { LineMark(x:.value("Elevation",p.x),y:.value("Range",y)) } }.frame(height:260)
             case .drift:
-                Text("Earth turns beneath each orbit").font(.title2.bold())
-                slider("Altitude", $altitude, 100...40000, "km")
-                metric("Orbital period", String(format:"%.1f min",LearnMath.circularPeriodMinutes(altitudeKm:altitude)))
-                metric("Westward shift", String(format:"%.1f° / orbit",LearnMath.trackDriftDegrees(altitudeKm:altitude)))
+                Text(String(localized: "Earth turns beneath each orbit")).font(.title2.bold())
+                slider(String(localized: "Altitude"), $altitude, 100...40000, "km")
+                metric(String(localized: "Orbital period"), String(format: String(localized: "%.1f min"),LearnMath.circularPeriodMinutes(altitudeKm:altitude)))
+                metric(String(localized: "Westward shift"), String(format: String(localized: "%.1f° / orbit"),LearnMath.trackDriftDegrees(altitudeKm:altitude)))
             case .precession:
-                Text("J2 precession: Earth is not perfectly spherical").font(.title2.bold())
-                slider("Altitude", $altitude, 200...40000, "km")
-                slider("Inclination", $planeChange, 0...180, "°")
-                slider("Eccentricity", $eccentricity, 0...0.7, "")
+                Text(String(localized: "J2 precession: Earth is not perfectly spherical")).font(.title2.bold())
+                slider(String(localized: "Altitude"), $altitude, 200...40000, "km")
+                slider(String(localized: "Inclination"), $planeChange, 0...180, "°")
+                slider(String(localized: "Eccentricity"), $eccentricity, 0...0.7, "")
                 let mm = 1440 / LearnMath.circularPeriodMinutes(altitudeKm: altitude)
                 let rates = LearnMath.j2Rates(meanMotionRevDay: mm, inclinationDeg: planeChange, eccentricity: eccentricity)
-                metric("RAAN drift", String(format: "%+.3f°/day", rates.nodeDegDay))
-                metric("Perigee drift", String(format: "%+.3f°/day", rates.perigeeDegDay))
-                metric("Sun-sync target", String(format: "error %+.3f°/day", rates.nodeDegDay - 0.9856))
-                Text("J2 rotates the orbital plane and the line of apsides. Near-polar retrograde LEOs can use this naturally to keep the orbital plane aligned with the Sun.").foregroundStyle(ODTheme.muted)
+                metric(String(localized: "RAAN drift"), String(format: String(localized: "%+.3f°/day"), rates.nodeDegDay))
+                metric(String(localized: "Perigee drift"), String(format: String(localized: "%+.3f°/day"), rates.perigeeDegDay))
+                metric(String(localized: "Sun-sync target"), String(format: String(localized: "error %+.3f°/day"), rates.nodeDegDay - 0.9856))
+                Text(String(localized: "J2 rotates the orbital plane and the line of apsides. Near-polar retrograde LEOs can use this naturally to keep the orbital plane aligned with the Sun.")).foregroundStyle(ODTheme.muted)
             case .orientation:
-                Text("RAAN, argument of perigee, and position").font(.title2.bold())
-                slider("Inclination", $planeChange, 0...180, "°")
-                slider("RAAN Ω", $raan, 0...360, "°")
-                slider("Arg. perigee ω", $argumentOfPerigee, 0...360, "°")
-                slider("Eccentricity", $eccentricity, 0...0.8, "")
-                slider("Mean anomaly M", $anomaly, 0...360, "°")
+                Text(String(localized: "RAAN, argument of perigee, and position")).font(.title2.bold())
+                slider(String(localized: "Inclination"), $planeChange, 0...180, "°")
+                slider(String(localized: "RAAN Ω"), $raan, 0...360, "°")
+                slider(String(localized: "Arg. perigee ω"), $argumentOfPerigee, 0...360, "°")
+                slider(String(localized: "Eccentricity"), $eccentricity, 0...0.8, "")
+                slider(String(localized: "Mean anomaly M"), $anomaly, 0...360, "°")
                 Chart(orientationPath) { point in
                     LineMark(
                         x: .value("Inertial longitude", point.longitude),
@@ -703,48 +706,48 @@ struct DeepLearnView: View {
                 let perigee = orientationPoint(trueAnomalyDeg: 0)
                 let currentNu = LearnMath.trueAnomaly(meanAnomalyDeg: anomaly, eccentricity: eccentricity)
                 let current = orientationPoint(trueAnomalyDeg: currentNu)
-                metric("Ascending node", String(format: "Ω ≈ %.1f° inertial longitude", normalized360(raan)))
-                metric("Perigee point", String(format: "%+.1f° lat / %+.1f° lon", perigee.latitude, perigee.longitude))
-                metric("Current ν", String(format: "%.1f°", currentNu))
-                metric("Current point", String(format: "%+.1f° lat / %+.1f° lon", current.latitude, current.longitude))
-                Text("RAAN rotates the entire orbital plane around Earth’s spin axis. Argument of perigee rotates the ellipse within that plane, moving the low/high apsides without changing the plane itself. Mean anomaly advances the spacecraft around the ellipse. This is an inertial orientation sketch: Earth rotation and J2 drift are intentionally omitted so each element’s role stays visible.").foregroundStyle(ODTheme.muted)
+                metric(String(localized: "Ascending node"), String(format: String(localized: "Ω ≈ %.1f° inertial longitude"), normalized360(raan)))
+                metric(String(localized: "Perigee point"), String(format: String(localized: "%+.1f° lat / %+.1f° lon"), perigee.latitude, perigee.longitude))
+                metric(String(localized: "Current ν"), String(format: "%.1f°", currentNu))
+                metric(String(localized: "Current point"), String(format: String(localized: "%+.1f° lat / %+.1f° lon"), current.latitude, current.longitude))
+                Text(String(localized: "RAAN rotates the entire orbital plane around Earth's spin axis. Argument of perigee rotates the ellipse within that plane, moving the low/high apsides without changing the plane itself. Mean anomaly advances the spacecraft around the ellipse. This is an inertial orientation sketch: Earth rotation and J2 drift are intentionally omitted so each element's role stays visible.")).foregroundStyle(ODTheme.muted)
             case .constellation:
-                Text("Continuous-coverage intuition").font(.title2.bold())
-                slider("Altitude", $altitude, 200...36000, "km")
-                slider("Minimum elevation", $elevation, 0...30, "°")
+                Text(String(localized: "Continuous-coverage intuition")).font(.title2.bold())
+                slider(String(localized: "Altitude"), $altitude, 200...36000, "km")
+                slider(String(localized: "Minimum elevation"), $elevation, 0...30, "°")
                 let n = LearnMath.constellationSatellites(altitudeKm: altitude, minimumElevationDeg: elevation)
-                metric("Idealized ring minimum", n == Int.max ? "—" : "~\(n) satellites")
-                Text("This is a geometry-only ring estimate. Real constellations need multiple planes, overlap, phasing, capacity, and outage margin.").foregroundStyle(ODTheme.muted)
+                metric(String(localized: "Idealized ring minimum"), n == Int.max ? "—" : String(localized: "~\(n) satellites"))
+                Text(String(localized: "This is a geometry-only ring estimate. Real constellations need multiple planes, overlap, phasing, capacity, and outage margin.")).foregroundStyle(ODTheme.muted)
             case .coverage:
-                Text("Accumulated footprint over 24 hours").font(.title2.bold())
+                Text(String(localized: "Accumulated footprint over 24 hours")).font(.title2.bold())
                 if let sat = store.selectedSatellite {
-                    metric("Satellite", sat.name)
-                    Button("Compute 24 h coverage") { Task { await computeCoverage(sat) } }.buttonStyle(.borderedProminent)
+                    metric(String(localized: "Satellite"), sat.name)
+                    Button(String(localized: "Compute 24 h coverage")) { Task { await computeCoverage(sat) } }.buttonStyle(.borderedProminent)
                     if coveragePoints.isEmpty {
-                        Text(learnStatus.isEmpty ? "Compute to sample the satellite sub-point every three minutes." : learnStatus).foregroundStyle(ODTheme.muted)
+                        Text(learnStatus.isEmpty ? String(localized: "Compute to sample the satellite sub-point every three minutes.") : learnStatus).foregroundStyle(ODTheme.muted)
                     } else {
                         coverageMap
-                        Text("Each point is a three-minute sub-satellite sample. Polar/high-inclination orbits spread coverage across latitude; low-inclination orbits remain confined to a belt.").foregroundStyle(ODTheme.muted)
+                        Text(String(localized: "Each point is a three-minute sub-satellite sample. Polar/high-inclination orbits spread coverage across latitude; low-inclination orbits remain confined to a belt.")).foregroundStyle(ODTheme.muted)
                     }
-                } else { Text("Select a satellite first.") }
+                } else { Text(String(localized: "Select a satellite first.")) }
             case .eclipse:
-                Text("Beta angle and eclipse seasons").font(.title2.bold())
-                slider("Altitude", $altitude, 100...40000, "km")
+                Text(String(localized: "Beta angle and eclipse seasons")).font(.title2.bold())
+                slider(String(localized: "Altitude"), $altitude, 100...40000, "km")
                 let threshold = LearnMath.eclipseBetaThresholdDeg(altitudeKm: altitude)
-                metric("Eclipse possible", String(format:"|β| < %.1f°",threshold))
-                metric("Continuous sunlight", String(format:"|β| ≥ %.1f°",threshold))
-                Text("When the orbital plane is tilted far enough toward the Sun, Earth’s shadow misses the orbit entirely.").foregroundStyle(ODTheme.muted)
+                metric(String(localized: "Eclipse possible"), String(format:"|β| < %.1f°",threshold))
+                metric(String(localized: "Continuous sunlight"), String(format:"|β| ≥ %.1f°",threshold))
+                Text(String(localized: "When the orbital plane is tilted far enough toward the Sun, Earth's shadow misses the orbit entirely.")).foregroundStyle(ODTheme.muted)
             case .eclipseTimeline:
-                Text("Sunlight and shadow over several orbits").font(.title2.bold())
+                Text(String(localized: "Sunlight and shadow over several orbits")).font(.title2.bold())
                 if let sat = store.selectedSatellite {
-                    Button("Compute next six orbits") { Task { await computeEclipseTimeline(sat) } }.buttonStyle(.borderedProminent)
+                    Button(String(localized: "Compute next six orbits")) { Task { await computeEclipseTimeline(sat) } }.buttonStyle(.borderedProminent)
                     if !eclipseSamples.isEmpty {
                         Chart(eclipseSamples) { sample in
                             LineMark(x: .value("Time", sample.date), y: .value("Sunlit", sample.sunlit ? 1 : 0), series: .value("State", "Sunlight"))
                         }.chartYScale(domain: -0.1...1.1).frame(height: 220)
-                        metric("Samples", "\(eclipseSamples.count)")
-                    } else { Text(learnStatus.isEmpty ? "Compute a timeline from the propagated Sun/shadow state." : learnStatus).foregroundStyle(ODTheme.muted) }
-                } else { Text("Select a satellite first.") }
+                        metric(String(localized: "Samples"), "\(eclipseSamples.count)")
+                    } else { Text(learnStatus.isEmpty ? String(localized: "Compute a timeline from the propagated Sun/shadow state.") : learnStatus).foregroundStyle(ODTheme.muted) }
+                } else { Text(String(localized: "Select a satellite first.")) }
             case .pointing:
                 Text("Pointing through the next visible pass").font(.title2.bold())
                 if let sat = store.selectedSatellite {
@@ -755,8 +758,8 @@ struct DeepLearnView: View {
                         }.frame(height: 230)
                         metric("Start azimuth", String(format: "%.0f°", pointingPath.first?.azimuth ?? 0))
                         metric("End azimuth", String(format: "%.0f°", pointingPath.last?.azimuth ?? 0))
-                    } else { Text(learnStatus.isEmpty ? "Load a pass to see how antenna elevation changes from AOS through TCA to LOS." : learnStatus).foregroundStyle(ODTheme.muted) }
-                } else { Text("Select a satellite first.") }
+                    } else { Text(learnStatus.isEmpty ? String(localized: "Load a pass to see how antenna elevation changes from AOS through TCA to LOS.") : learnStatus).foregroundStyle(ODTheme.muted) }
+                } else { Text(String(localized: "Select a satellite first.")) }
             case .grid:
                 Text("Maidenhead grid squares").font(.title2.bold())
                 slider("Latitude", $gridLatitude, -90...90, "°")
@@ -779,7 +782,7 @@ struct DeepLearnView: View {
                 let mapped = inverted ? -elevation : elevation
                 metric("Uplink", String(format:"%.6f MHz",uplink + elevation/1000))
                 metric("Downlink", String(format:"%.6f MHz",downlink + mapped/1000))
-                Text(inverted ? "Moving up in frequency on the uplink moves down by the same passband offset on the downlink." : "Non-inverting transponders preserve the passband offset direction.").foregroundStyle(ODTheme.muted)
+                Text(LocalizedStringKey(inverted ? "Moving up in frequency on the uplink moves down by the same passband offset on the downlink." : "Non-inverting transponders preserve the passband offset direction.")).foregroundStyle(ODTheme.muted)
             case .link:
                 Text("Free-space link budget sandbox").font(.title2.bold())
                 slider("Frequency", $frequency, 29...2400, "MHz")
@@ -881,7 +884,7 @@ struct DeepLearnView: View {
     }
 
     @MainActor private func computeCoverage(_ sat: SatelliteRecord) async {
-        learnStatus = "Computing…"
+        learnStatus = String(localized: "Computing…")
         do {
             var points: [LearnGeoPoint] = []
             let start = Date()
@@ -889,12 +892,12 @@ struct DeepLearnView: View {
                 let p = try OrbitPredictor.subpoint(sat, at: start.addingTimeInterval(minute*60))
                 points.append(.init(latitude: p.latitude, longitude: p.longitude))
             }
-            coveragePoints = points; learnStatus = "\(points.count) samples"
+            coveragePoints = points; learnStatus = String(localized: "\(points.count) samples")
         } catch { learnStatus = error.localizedDescription }
     }
 
     @MainActor private func computeEclipseTimeline(_ sat: SatelliteRecord) async {
-        learnStatus = "Computing…"
+        learnStatus = String(localized: "Computing…")
         do {
             let start = Date(), duration = max(1, sat.periodMinutes) * 6 * 60
             var samples: [LearnEclipseSample] = []
@@ -905,17 +908,17 @@ struct DeepLearnView: View {
                 samples.append(.init(id: date, date: date, sunlit: look.sunlit))
                 t += 60
             }
-            eclipseSamples = samples; learnStatus = "\(samples.count) one-minute samples"
+            eclipseSamples = samples; learnStatus = String(localized: "\(samples.count) one-minute samples")
         } catch { learnStatus = error.localizedDescription }
     }
 
     @MainActor private func computePointing(_ sat: SatelliteRecord) async {
-        learnStatus = "Finding pass…"
+        learnStatus = String(localized: "Finding pass…")
         do {
             let passes = try OrbitPredictor.predictPasses(sat, observer: store.preferences.observer, minElevation: store.preferences.minElevation, maxCount: 1, horizonDays: 3)
-            guard let pass = passes.first else { learnStatus = "No qualifying pass in the next three days."; return }
+            guard let pass = passes.first else { learnStatus = String(localized: "No qualifying pass in the next three days."); return }
             pointingPath = try OrbitPredictor.skyPath(sat, observer: store.preferences.observer, pass: pass, step: 20)
-            learnStatus = "Max elevation \(String(format: "%.0f°", pass.maxElevation))"
+            learnStatus = String(format: String(localized: "Max elevation %@"), ODFormat.angle(pass.maxElevation))
         } catch { learnStatus = error.localizedDescription }
     }
 
@@ -939,9 +942,18 @@ struct DeepLearnView: View {
     }
 
     @ViewBuilder private func slider(_ label:String,_ value:Binding<Double>,_ range:ClosedRange<Double>,_ unit:String)->some View {
-        VStack(alignment:.leading){Text(ODFormat.units("\(label): \(String(format: "%.1f", value.wrappedValue)) \(unit)")).font(.caption.monospacedDigit());Slider(value:value,in:range)}
+        let localizedLabel = String(localized: LocalizedStringResource(stringLiteral: label))
+        let formattedValue = String(format: "%.1f", value.wrappedValue) + (unit.isEmpty ? "" : " \(unit)")
+        VStack(alignment:.leading){Text(String(format: String(localized: "%@: %@"), localizedLabel, formattedValue)).font(.caption.monospacedDigit());Slider(value:value,in:range)}
     }
-    private func metric(_ label:String,_ value:String)->some View { HStack{Text(label).foregroundStyle(ODTheme.muted);Spacer();Text(value).font(.body.monospacedDigit())} }
+    private func metric(_ label: String, _ value: String) -> some View {
+        HStack {
+            Text(LocalizedStringKey(label)).foregroundStyle(ODTheme.muted)
+            Spacer()
+            Text(ODFormat.units(String(localized: String.LocalizationValue(value))))
+                .font(.body.monospacedDigit())
+        }
+    }
 }
 
 // MARK: - Learn: orbit archetypes, Fox anatomy, CubeSatSim (CardSat parity)
@@ -981,7 +993,7 @@ struct OrbitArchetypesLesson: View {
             HStack {
                 Text("Orbit").foregroundStyle(ODTheme.muted)
                 Spacer()
-                Picker("Orbit", selection: $selected) { ForEach(archetypes) { Text($0.id).tag($0.id) } }
+                Picker("Orbit", selection: $selected) { ForEach(archetypes) { Text(LocalizedStringKey($0.id)).tag($0.id) } }
                     .pickerStyle(.menu).labelsHidden().fixedSize()
             }
             .onChange(of: selected) { _, _ in start = Date() }
@@ -998,11 +1010,11 @@ struct OrbitArchetypesLesson: View {
                 Spacer()
                 Text(String(format: "i %.1f°", arch.inclination))
                 Spacer()
-                Text(period < 120 ? String(format: "%.0f min", period) : String(format: "%.1f h", period / 60))
+                Text(period < 120 ? String(format: String(localized: "%.0f min"), period) : String(format: "%.1f h", period / 60))
             }
             .font(.caption.monospacedDigit())
-            Text(arch.use).font(.subheadline.bold())
-            Text(arch.caption).foregroundStyle(ODTheme.muted)
+            Text(LocalizedStringKey(arch.use)).font(.subheadline.bold())
+            Text(LocalizedStringKey(arch.caption)).foregroundStyle(ODTheme.muted)
             Text("Drawn to scale (Earth radius 6,378 km); the dot runs one orbit every 8 seconds, so speed changes around an ellipse are real.")
                 .font(.caption).foregroundStyle(ODTheme.muted)
         }
@@ -1074,8 +1086,8 @@ struct FoxAnatomyLesson: View {
                     Canvas { ctx, size in draw(&ctx, size: size, theta: theta, anchor: callout.anchor) }
                         .frame(height: 230)
                         .background(Color.black, in: RoundedRectangle(cornerRadius: 10))
-                    Text(callout.title).font(.headline).foregroundStyle(ODTheme.warning)
-                    Text(callout.text).foregroundStyle(ODTheme.muted).frame(minHeight: 40, alignment: .top)
+                    Text(LocalizedStringKey(callout.title)).font(.headline).foregroundStyle(ODTheme.warning)
+                    Text(LocalizedStringKey(callout.text)).foregroundStyle(ODTheme.muted).frame(minHeight: 40, alignment: .top)
                 }
             }
             .onTapGesture { labelOffset += 1 }

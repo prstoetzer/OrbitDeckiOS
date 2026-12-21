@@ -41,9 +41,9 @@ enum AO7ServiceError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .badResponse: "AMSAT status API returned an unusable response."
-        case .noReports: "No usable AO-7 mode reports were returned."
-        case .noPositiveReports: "AO-7 reports contained no positive observations to fit."
+        case .badResponse: String(localized: "AMSAT status API returned an unusable response.")
+        case .noReports: String(localized: "No usable AO-7 mode reports were returned.")
+        case .noPositiveReports: String(localized: "AO-7 reports contained no positive observations to fit.")
         }
     }
 }
@@ -294,15 +294,15 @@ enum AO7Service {
         let nearBoundary = (nextSwitchTime - nowTime) < margin || (nowTime - previousSwitchTime) < margin
         let note: String
         if nearBoundary {
-            note = "Near a switch: mode uncertain right now"
+            note = String(localized: "Near a switch: mode uncertain right now")
         } else if observedSwitches < 2 || positiveCount < 6 {
-            note = "Low confidence (few reports)"
+            note = String(localized: "Low confidence (few reports)")
         } else if agreement < 75 {
-            note = "Reports disagree; estimate approximate"
+            note = String(localized: "Reports disagree; estimate approximate")
         } else if phaseUncertainty > 0.10 * bestPeriod {
-            note = "Phase loosely constrained"
+            note = String(localized: "Phase loosely constrained")
         } else {
-            note = "Estimate from AMSAT report timestamps"
+            note = String(localized: "Estimate from AMSAT report timestamps")
         }
 
         return AO7FitResult(

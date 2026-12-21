@@ -68,7 +68,7 @@ struct GroundTrackView: View {
                                     .foregroundStyle(.cyan)
                                     .padding(6)
                                     .background(.thinMaterial, in: Circle())
-                                    .accessibilityLabel(String(format: "Sub-lunar point %.1f°, %.1f°", moon.latitude, moon.longitude))
+                                    .accessibilityLabel(String(format: String(localized: "Sub-lunar point %.1f°, %.1f°"), moon.latitude, moon.longitude))
                             }
                         }
 
@@ -80,7 +80,7 @@ struct GroundTrackView: View {
                         }
 
                         Marker(
-                            store.preferences.observer.name,
+                            store.preferences.observer.displayName,
                             coordinate: CLLocationCoordinate2D(
                                 latitude: store.preferences.observer.latitude,
                                 longitude: store.preferences.observer.longitude
@@ -115,7 +115,7 @@ struct GroundTrackView: View {
                                 .stroke(satColor.opacity(0.9), style: StrokeStyle(lineWidth: 1.2, dash: [6, 4]))
                             }
 
-                            Annotation(store.selectedSatellite?.name ?? "Satellite", coordinate: current.coordinate) {
+                            Annotation(store.selectedSatellite?.name ?? String(localized: "Satellite"), coordinate: current.coordinate) {
                                 Image(systemName: "arrowtriangle.up.fill")
                                     .font(.callout)
                                     .foregroundStyle(ODTheme.warning)
@@ -162,7 +162,7 @@ struct GroundTrackView: View {
                 ContentUnavailableView(
                     "Ground track unavailable",
                     systemImage: "map",
-                    description: Text(errorMessage ?? "Select a satellite.")
+                    description: Text(errorMessage ?? String(localized: "Select a satellite."))
                 )
                 Spacer()
             }

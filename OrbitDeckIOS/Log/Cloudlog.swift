@@ -13,11 +13,11 @@ enum Cloudlog {
         case notConfigured, insecureURL(String), http(Int, String), rejected(String), network(String)
         var errorDescription: String? {
             switch self {
-            case .notConfigured: "Set the Cloudlog URL, station profile ID and API key in Log settings."
-            case .insecureURL(let m): m
-            case .http(let c, let m): "Cloudlog returned HTTP \(c)" + (m.isEmpty ? "." : ": \(m)")
+            case .notConfigured: String(localized: "Set the Cloudlog URL, station profile ID and API key in Log settings.")
+            case .insecureURL(let m): String(localized: String.LocalizationValue(m))
+            case .http(let c, let m): String(localized: "Cloudlog returned HTTP \(c)") + (m.isEmpty ? "." : ": \(m)")
             case .rejected(let m): m
-            case .network(let m): "Cloudlog upload failed: \(m)"
+            case .network(let m): String(localized: "Cloudlog upload failed: \(m)")
             }
         }
     }
@@ -87,8 +87,8 @@ enum Cloudlog {
             return .failure(.http(statusCode, detail))
         }
         guard let json else {
-            return .failure(.rejected("Cloudlog sent an unexpected reply (not JSON), so no QSOs were marked as uploaded."
-                                      + (snippet(body).isEmpty ? "" : " Reply: \(snippet(body))")))
+            return .failure(.rejected(String(localized: "Cloudlog sent an unexpected reply (not JSON), so no QSOs were marked as uploaded.")
+                                      + (snippet(body).isEmpty ? "" : String(localized: " Reply: \(snippet(body))"))))
         }
         let status = (json["status"] as? String ?? "").lowercased()
         let imported = intValue(json["imported_count"]) ?? intValue(json["adif_count"])
@@ -98,15 +98,15 @@ enum Cloudlog {
         }
         var lines: [String] = []
         if let imported, imported != sent {
-            lines.append("Cloudlog accepted \(imported) of \(sent) QSO(s).")
+            lines.append(String(localized: "Cloudlog accepted \(imported) of \(sent) QSO(s)."))
         } else if imported == nil {
-            lines.append("Cloudlog didn't report how many QSOs it imported.")
+            lines.append(String(localized: "Cloudlog didn't report how many QSOs it imported."))
         }
-        if errorCount > 0 { lines.append("\(errorCount) record(s) had errors.") }
-        if !status.isEmpty, !["created", "success", "ok"].contains(status) { lines.append("Status: \(status).") }
+        if errorCount > 0 { lines.append(String(localized: "\(errorCount) record(s) had errors.")) }
+        if !status.isEmpty, !["created", "success", "ok"].contains(status) { lines.append(String(localized: "Status: \(status).")) }
         lines.append(contentsOf: messages.prefix(10))
-        if messages.count > 10 { lines.append("… and \(messages.count - 10) more.") }
-        lines.append("No QSOs were marked as uploaded; records the server already has may show as duplicates next time.")
+        if messages.count > 10 { lines.append(String(localized: "… and \(messages.count - 10) more.")) }
+        lines.append(String(localized: "No QSOs were marked as uploaded; records the server already has may show as duplicates next time."))
         return .failure(.rejected(lines.joined(separator: "\n")))
     }
 

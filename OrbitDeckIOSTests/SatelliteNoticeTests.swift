@@ -80,7 +80,7 @@ struct SatelliteNoticeTests {
         ])
         #expect(notices.count == 1)
         #expect(notices.first?.severity == .warning)
-        #expect(notices.first?.text.contains("All 2") == true)
+        #expect(notices.first?.text == String(localized: "All \(2) transmitters are marked inactive in SatNOGS."))
     }
 
     @Test func manualTransmitterCountsAsActive() {

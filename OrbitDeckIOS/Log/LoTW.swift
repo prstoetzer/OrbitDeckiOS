@@ -83,11 +83,11 @@ enum LoTW {
         case noCredential, importFailed(String), signFailed(String), gzipFailed, upload(String)
         var errorDescription: String? {
             switch self {
-            case .noCredential: "No LoTW certificate imported. Import your .p12 in Log settings."
-            case .importFailed(let m): "Could not open the LoTW certificate: \(m)"
-            case .signFailed(let m): "Signing failed: \(m)"
-            case .gzipFailed: "Could not compress the upload file."
-            case .upload(let m): "Upload failed: \(m)"
+            case .noCredential: String(localized: "No LoTW certificate imported. Import your .p12 in Log settings.")
+            case .importFailed(let m): String(localized: "Could not open the LoTW certificate: \(m)")
+            case .signFailed(let m): String(localized: "Signing failed: \(m)")
+            case .gzipFailed: String(localized: "Could not compress the upload file.")
+            case .upload(let m): String(localized: "Upload failed: \(m)")
             }
         }
     }
@@ -127,7 +127,7 @@ enum LoTW {
         guard status == errSecSuccess,
               let arr = items as? [[String: Any]], let first = arr.first,
               let identityAny = first[kSecImportItemIdentity as String] else {
-            throw LoTWError.importFailed("wrong passphrase or unsupported file (status \(status))")
+            throw LoTWError.importFailed(String(localized: "wrong passphrase or unsupported file (status \(status))"))
         }
         let identity = identityAny as! SecIdentity
         var certRef: SecCertificate?
@@ -135,7 +135,7 @@ enum LoTW {
         SecIdentityCopyCertificate(identity, &certRef)
         SecIdentityCopyPrivateKey(identity, &keyRef)
         guard let cert = certRef, let key = keyRef else {
-            throw LoTWError.importFailed("certificate or private key missing")
+            throw LoTWError.importFailed(String(localized: "certificate or private key missing"))
         }
         return (identity, cert, key)
     }

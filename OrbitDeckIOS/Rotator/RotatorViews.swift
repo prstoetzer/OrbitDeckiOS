@@ -14,7 +14,7 @@ struct RotatorSettingsView: View {
         Form {
             Section {
                 Toggle("Enable rotator control", isOn: $rot.config.enabled)
-                Text(verbatim: "Point your az/el rotator at the selected satellite over a BLE serial adapter (\(RotatorProtocolKind.serialFamilies)) or a network connection (\(RotatorProtocolKind.networkFamilies)). Bluetooth Classic (SPP) adapters are not supported on iOS.")
+                Text("Point your az/el rotator at the selected satellite over a BLE serial adapter (\(RotatorProtocolKind.serialFamilies)) or a network connection (\(RotatorProtocolKind.networkFamilies)). Bluetooth Classic (SPP) adapters are not supported on iOS.")
                     .font(.caption).foregroundStyle(ODTheme.muted)
             }
 
@@ -22,7 +22,7 @@ struct RotatorSettingsView: View {
                 Section("Rotator") {
                     AdaptiveMenuRow("Protocol") {
                         Picker("Protocol", selection: b(\.proto)) {
-                            ForEach(RotatorProtocolKind.allCases) { Text($0.label).tag($0) }
+                            ForEach(RotatorProtocolKind.allCases) { Text(LocalizedStringKey($0.label)).tag($0) }
                         }
                         .pickerStyle(.menu).labelsHidden()
                     }
@@ -38,7 +38,7 @@ struct RotatorSettingsView: View {
                             HStack {
                                 Text("BLE adapter")
                                 Spacer()
-                                Text(rot.config.bleName.isEmpty ? "Choose…" : rot.config.bleName)
+                                Text(rot.config.bleName.isEmpty ? String(localized: "Choose…") : rot.config.bleName)
                                     .foregroundStyle(ODTheme.muted)
                             }
                             .contentShape(Rectangle())
@@ -56,20 +56,20 @@ struct RotatorSettingsView: View {
                             Text("For GS-232 controllers without an elevation axis: sends the azimuth-only M command instead of W. Flip mode is unavailable.")
                                 .font(.caption).foregroundStyle(ODTheme.muted)
                             Stepper(value: b(\.gs232GapMs), in: RotatorConfig.gs232GapRange, step: 50) {
-                                Text(verbatim: rot.config.gs232GapMs == 0 ? "Command gap: off" : "Command gap: \(rot.config.gs232GapMs) ms")
+                                Text(rot.config.gs232GapMs == 0 ? String(localized: "Command gap: off") : String(localized: "Command gap: \(rot.config.gs232GapMs) ms"))
                             }
                             Text("Minimum time between GS-232 commands, for slow controller interfaces that miss back-to-back commands. Only the latest position is sent after the gap.")
                                 .font(.caption).foregroundStyle(ODTheme.muted)
                         }
                         if rot.config.proto.azimuthOnlyHardware {
                             Text(rot.config.proto == .rt21
-                                 ? "Azimuth only. An RT-21 Az/El uses a second RT-21, on its own serial port, for elevation; OrbitDeck drives the azimuth controller. To drive both, run Hamlib rotctld on a computer and choose rotctld. Factory rate: 4800 baud."
-                                 : "Azimuth only (DCU-1 has no elevation axis). Factory rate: 4800 baud.")
+                                 ? String(localized: "Azimuth only. An RT-21 Az/El uses a second RT-21, on its own serial port, for elevation; OrbitDeck drives the azimuth controller. To drive both, run Hamlib rotctld on a computer and choose rotctld. Factory rate: 4800 baud.")
+                                 : String(localized: "Azimuth only (DCU-1 has no elevation axis). Factory rate: 4800 baud."))
                                 .font(.caption).foregroundStyle(ODTheme.muted)
                         }
                         if rot.config.proto == .antRunner {
                             Stepper(value: b(\.grblFeed), in: 100...20000, step: 100) {
-                                Text(verbatim: "Feed rate: \(rot.config.grblFeed)°/min")
+                                Text("Feed rate: \(rot.config.grblFeed)°/min")
                             }
                             Text("AntRunner's GRBL firmware moves X (azimuth) and Y (elevation) in degrees. Its own maximum rate setting still caps the speed. Stop sends a feed hold; the next move resets the controller first.")
                                 .font(.caption).foregroundStyle(ODTheme.muted)
@@ -100,7 +100,7 @@ struct RotatorSettingsView: View {
                     }
                     AdaptiveMenuRow("Sun/Moon below horizon") {
                         Picker("Sun/Moon below horizon", selection: b(\.belowHorizon)) {
-                            ForEach(RotBelowHorizon.allCases) { Text($0.label).tag($0) }
+                            ForEach(RotBelowHorizon.allCases) { Text(LocalizedStringKey($0.label)).tag($0) }
                         }
                         .pickerStyle(.menu).labelsHidden()
                     }
@@ -111,7 +111,7 @@ struct RotatorSettingsView: View {
                 Section("Pointing") {
                     AdaptiveMenuRow("Azimuth range") {
                         Picker("Azimuth range", selection: b(\.azRange)) {
-                            ForEach(RotAzRange.allCases) { Text($0.label).tag($0) }
+                            ForEach(RotAzRange.allCases) { Text(LocalizedStringKey($0.label)).tag($0) }
                         }
                         .pickerStyle(.menu).labelsHidden()
                     }
@@ -119,12 +119,12 @@ struct RotatorSettingsView: View {
                         .disabled(rot.config.azimuthOnly)
                     if rot.config.azRange == .az450 {
                         Stepper(value: b(\.azLookSec), in: 0...30) {
-                            Text(verbatim: "Az lookahead: \(rot.config.azLookSec) s")
+                            Text("Az lookahead: \(rot.config.azLookSec) s")
                         }
                     }
                     Toggle("Send magnetic bearings", isOn: b(\.magCorrect))
                     Stepper(value: b(\.deadbandDeg), in: 0...30) {
-                        Text(verbatim: "Deadband: \(rot.config.deadbandDeg)°")
+                        Text("Deadband: \(rot.config.deadbandDeg)°")
                     }
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
@@ -135,28 +135,28 @@ struct RotatorSettingsView: View {
                         Slider(value: b(\.minElevationDeg), in: 0...45, step: 1)
                     }
                     Stepper(value: b(\.leadSec), in: 0...600, step: 15) {
-                        Text(verbatim: rot.config.leadSec == 0 ? "Pre-position lead: off" : "Pre-position lead: \(rot.config.leadSec) s")
+                        (rot.config.leadSec == 0 ? Text("Pre-position lead: off") : Text("Pre-position lead: \(rot.config.leadSec) s"))
                     }
                     Stepper(value: b(\.trackLeadSec), in: 0...10) {
-                        Text(verbatim: rot.config.trackLeadSec == 0 ? "Slew lead: off" : "Slew lead: \(rot.config.trackLeadSec) s")
+                        (rot.config.trackLeadSec == 0 ? Text("Slew lead: off") : Text("Slew lead: \(rot.config.trackLeadSec) s"))
                     }
                     Stepper(value: b(\.updateMs), in: 200...5000, step: 100) {
-                        Text(verbatim: "Update rate: \(rot.config.updateMs) ms")
+                        Text("Update rate: \(rot.config.updateMs) ms")
                     }
                 }
 
                 Section("Alignment & park") {
                     Stepper(value: b(\.azOffsetDeg), in: -180...180) {
-                        Text(verbatim: "Azimuth offset: \(rot.config.azOffsetDeg)°")
+                        Text("Azimuth offset: \(rot.config.azOffsetDeg)°")
                     }
                     Stepper(value: b(\.elOffsetDeg), in: -90...90) {
-                        Text(verbatim: "Elevation offset: \(rot.config.elOffsetDeg)°")
+                        Text("Elevation offset: \(rot.config.elOffsetDeg)°")
                     }
                     Stepper(value: b(\.parkAz), in: 0...450) {
-                        Text(verbatim: "Park azimuth: \(rot.config.parkAz)°")
+                        Text("Park azimuth: \(rot.config.parkAz)°")
                     }
                     Stepper(value: b(\.parkEl), in: parkElLowerBound...180) {
-                        Text(verbatim: "Park elevation: \(rot.config.parkEl)°")
+                        Text("Park elevation: \(rot.config.parkEl)°")
                     }
                     if rot.config.proto.isSPID {
                         Toggle("Allow park below horizon", isOn: b(\.spidNegativeEl))
@@ -175,7 +175,7 @@ struct RotatorSettingsView: View {
         .onDisappear { rot.persist() }
         .sheet(isPresented: $showBLEPicker) {
             NavigationStack {
-                BLEPickerView(selectedID: rot.config.bleIdentifier) { dev in
+                BLEPickerView(selectedID: rot.config.bleIdentifier, target: .rotator) { dev in
                     rot.config.bleIdentifier = dev.id.uuidString
                     rot.config.bleName = dev.name
                 }
@@ -183,7 +183,7 @@ struct RotatorSettingsView: View {
         }
     }
 
-    private var networkHelp: String {
+    private var networkHelp: LocalizedStringKey {
         switch rot.config.proto {
         case .rotctld: "Hamlib rotctld TCP server (default port 4533)."
         case .urc: "OZ9AAR URC controller, TCP/JSON (default port 1111)."
@@ -192,7 +192,7 @@ struct RotatorSettingsView: View {
         }
     }
 
-    private var readBackHelp: String {
+    private var readBackHelp: LocalizedStringKey {
         switch rot.config.proto {
         case .pstRotator: "PstRotator's UDP control is one-way, so the actual position isn't shown."
         case .saebrtrack: "SAEBRTrack has no safe position query, so the actual position isn't shown."
@@ -259,7 +259,7 @@ struct HomeRotatorCard: View {
     /// carried in `statusText`; otherwise the connection state.
     private var statusTitle: String {
         if rot.connected { return rot.statusText }
-        return rot.connecting ? "Connecting…" : "Not connected"
+        return rot.connecting ? String(localized: "Connecting…") : String(localized: "Not connected")
     }
 
     /// One-line description of the configured link, shown under the status.
@@ -297,7 +297,7 @@ struct RotatorTargetPicker: View {
 
     var body: some View {
         Picker("Target", selection: Binding(get: { rot.target.kind }, set: { rot.setTarget(kind: $0) })) {
-            ForEach(RotatorTargetKind.allCases) { Text($0.label).tag($0) }
+            ForEach(RotatorTargetKind.allCases) { Text(LocalizedStringKey($0.label)).tag($0) }
         }
         .pickerStyle(.segmented)
     }
@@ -335,7 +335,7 @@ struct RotatorPositionRows: View {
         // Always a 0–360° compass heading, whatever range the rotator is commanded in.
         MetricRow("Azimuth", String(format: "%.0f° %@", rot.displayAz, ODFormat.compass(rot.displayAz)), valueColor: ODTheme.good)
         if !rot.config.azimuthOnly {
-            MetricRow("Elevation", rot.flipActive ? String(format: "%.0f° (flipped)", rot.commandedEl)
+            MetricRow("Elevation", rot.flipActive ? String(format: String(localized: "%.0f° (flipped)"), rot.commandedEl)
                                                   : String(format: "%.0f°", rot.commandedEl),
                       valueColor: ODTheme.warning)
         }
@@ -346,8 +346,8 @@ struct RotatorPositionRows: View {
         }
         if rot.readBackActive {
             if let az = rot.displayActualAz {
-                MetricRow("Actual", rot.config.azimuthOnly ? String(format: "az %.0f°", az)
-                                                           : String(format: "az %.0f° el %.0f°", az, rot.actualEl ?? 0),
+                MetricRow("Actual", rot.config.azimuthOnly ? String(format: String(localized: "az %.0f°"), az)
+                                                           : String(format: String(localized: "az %.0f° el %.0f°"), az, rot.actualEl ?? 0),
                           valueColor: rot.stalled ? ODTheme.warning : .primary)
             } else if !rot.readBackError.isEmpty {
                 MetricRow("Actual", rot.readBackError, valueColor: ODTheme.warning)
@@ -375,7 +375,7 @@ struct RotatorManualView: View {
                 HStack {
                     Circle().fill(rot.connected ? (rot.stalled ? ODTheme.warning : ODTheme.good) : ODTheme.muted)
                         .frame(width: 10, height: 10)
-                    Text(rot.connected ? rot.statusText : "Not connected").font(.subheadline.weight(.semibold))
+                    Text(rot.connected ? rot.statusText : String(localized: "Not connected")).font(.subheadline.weight(.semibold))
                 }
                 if rot.connected {
                     RotatorPositionRows()
@@ -488,8 +488,8 @@ struct RotatorSelfTestView: View {
                     if rot.selfTestRunning { Spacer(); ProgressView().controlSize(.small) }
                 }
                 Text(rot.connected
-                     ? "Reads the position, sends a null move (no motion), then slews azimuth 5° and returns — the antenna moves. Tracking pauses during the test."
-                     : "Connect the rotator from the Home card first.")
+                     ? LocalizedStringKey("Reads the position, sends a null move (no motion), then slews azimuth 5° and returns — the antenna moves. Tracking pauses during the test.")
+                     : LocalizedStringKey("Connect the rotator from the Home card first."))
                     .font(.caption).foregroundStyle(ODTheme.muted)
             }
             if !rot.selfTestSteps.isEmpty {
@@ -517,10 +517,10 @@ struct RotatorSelfTestView: View {
 
     @ViewBuilder private func icon(_ r: RotatorSelfTestStep.Result) -> some View {
         switch r {
-        case .running: ProgressView().controlSize(.small)
-        case .pass: Image(systemName: "checkmark.circle.fill").foregroundStyle(ODTheme.good)
-        case .fail: Image(systemName: "xmark.octagon.fill").foregroundStyle(.red)
-        case .info: Image(systemName: "info.circle.fill").foregroundStyle(ODTheme.accent)
+        case .running: ProgressView().controlSize(.small).accessibilityLabel("Self-test in progress")
+        case .pass: Image(systemName: "checkmark.circle.fill").foregroundStyle(ODTheme.good).accessibilityLabel("Self-test step passed")
+        case .fail: Image(systemName: "xmark.octagon.fill").foregroundStyle(.red).accessibilityLabel("Self-test step failed")
+        case .info: Image(systemName: "info.circle.fill").foregroundStyle(ODTheme.accent).accessibilityLabel("Self-test information")
         }
     }
 }
@@ -561,7 +561,7 @@ struct RotatorMonitorView: View {
             }
             Section("Traffic") {
                 if rot.monitorLines.isEmpty {
-                    Text(rot.monitorEnabled ? "Waiting for traffic…" : "Off").foregroundStyle(ODTheme.muted)
+                    Text(rot.monitorEnabled ? LocalizedStringKey("Waiting for traffic…") : LocalizedStringKey("Off")).foregroundStyle(ODTheme.muted)
                 } else {
                     ForEach(rot.monitorLines.reversed()) { line in
                         HStack(alignment: .firstTextBaseline, spacing: 6) {

@@ -6,7 +6,7 @@ enum OrbitPredictorError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .propagation(let message): "Propagation failed: \(message)"
+        case .propagation(let message): String(localized: "Propagation failed: \(message)")
         }
     }
 }

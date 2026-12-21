@@ -17,7 +17,7 @@ struct TenDayView: View {
 
     private static let utc = TimeZone(identifier: "UTC")!
     private static let weekdayFormatter: DateFormatter = {
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = utc; f.dateFormat = "EEE"; return f
+        let f = DateFormatter(); f.locale = Locale(identifier: Bundle.main.preferredLocalizations.first ?? Locale.current.identifier); f.timeZone = utc; f.dateFormat = "EEE"; return f
     }()
     private static let dayFormatter: DateFormatter = {
         let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = utc; f.dateFormat = "MM-dd"; return f
@@ -47,10 +47,19 @@ struct TenDayView: View {
         } else {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 6) {
-                    Text("\(passes.count) passes over \(days) days")
+                    Text(String(format: String(localized: "%lld passes over %lld days"), Int64(passes.count), Int64(days)))
                         .font(.caption).foregroundStyle(ODTheme.muted)
                         .padding(.horizontal)
                         .padding(.top, 4)
+
+                    HStack(spacing: 10) {
+                        Text("UTC · Max elevation")
+                        elevationKey("<20°", color: ODTheme.passElevationMid)
+                        elevationKey("20°–<45°", color: ODTheme.accent)
+                        elevationKey("≥45°", color: ODTheme.good)
+                    }
+                    .font(.caption2)
+                    .padding(.horizontal)
 
                     ForEach(Array(0..<days), id: \.self) { offset in
                         dayLane(offset: offset)
@@ -74,6 +83,13 @@ struct TenDayView: View {
         }
     }
 
+    private func elevationKey(_ range: String, color: Color) -> some View {
+        HStack(spacing: 3) {
+            Circle().fill(color).frame(width: 8, height: 8)
+            Text(verbatim: range)
+        }
+    }
+
     private func dayLane(offset: Int) -> some View {
         let start = dayStart(offset: offset)
         let end = start.addingTimeInterval(86400)
@@ -82,7 +98,7 @@ struct TenDayView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(Self.weekdayFormatter.string(from: start)).font(.subheadline.bold())
                 Text(Self.dayFormatter.string(from: start)).font(.caption).foregroundStyle(ODTheme.muted)
-                Text("\(dayPasses.count) pass\(dayPasses.count == 1 ? "" : "es")").font(.caption2).foregroundStyle(ODTheme.muted)
+                Text(String(format: String(localized: "%lld passes"), Int64(dayPasses.count))).font(.caption2).foregroundStyle(ODTheme.muted)
             }
             .frame(width: 62, alignment: .leading)
 

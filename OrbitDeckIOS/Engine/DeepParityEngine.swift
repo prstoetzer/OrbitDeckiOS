@@ -476,7 +476,7 @@ private struct BasicVM {
     mutating func run() throws -> BasicRunResult {
         startedAt = .now
         for source in program.immediate {
-            if let banned = firstImmediateBanned(source) { throw TinyBasicError.message("\(banned) needs a numbered program", nil) }
+            if let banned = firstImmediateBanned(source) { throw TinyBasicError.message(String(localized: "\(banned) needs a numbered program"), nil) }
         }
         if !program.immediate.isEmpty && program.lines.isEmpty {
             for (index, source) in program.immediate.enumerated() {
@@ -490,7 +490,7 @@ private struct BasicVM {
                     case .next: si += 1
                     case .sameLine(let target): si = target
                     case .stop: return finishResult()
-                    default: throw TinyBasicError.message("statement needs a numbered program", nil)
+                    default: throw TinyBasicError.message(String(localized: "statement needs a numbered program"), nil)
                     }
                 }
             }
@@ -524,9 +524,9 @@ private struct BasicVM {
 
     mutating func tick(line: Int?) throws {
         result.steps += 1
-        if result.steps > maxSteps { throw TinyBasicError.message("too many statements (runaway program?)", line) }
+        if result.steps > maxSteps { throw TinyBasicError.message(String(localized: "too many statements (runaway program?)"), line) }
         if result.steps & 0x3ff == 0, Date().timeIntervalSince(startedAt) > maxSeconds {
-            throw TinyBasicError.message("program ran too long", line)
+            throw TinyBasicError.message(String(localized: "program ran too long"), line)
         }
     }
 
@@ -551,17 +551,17 @@ private struct BasicVM {
         if keyword("SHOW") { result.graphics.append(.init(kind: .show, values: [], color: 0, text: "")); return .next }
         if keyword("PSET") {
             let a = try arguments(String(s.dropFirst(4)), line: lineNumber)
-            guard (2...3).contains(a.count) else { throw TinyBasicError.message("wrong number of arguments", lineNumber) }
+            guard (2...3).contains(a.count) else { throw TinyBasicError.message(String(localized: "wrong number of arguments"), lineNumber) }
             result.graphics.append(.init(kind: .pset, values: Array(a.prefix(2)), color: a.count > 2 ? Int(a[2]) : 1, text: "")); return .next
         }
         if keyword("LINE") {
             let a = try arguments(String(s.dropFirst(4)), line: lineNumber)
-            guard (4...5).contains(a.count) else { throw TinyBasicError.message("wrong number of arguments", lineNumber) }
+            guard (4...5).contains(a.count) else { throw TinyBasicError.message(String(localized: "wrong number of arguments"), lineNumber) }
             result.graphics.append(.init(kind: .line, values: Array(a.prefix(4)), color: a.count > 4 ? Int(a[4]) : 1, text: "")); return .next
         }
         if keyword("CIRCLE") {
             let a = try arguments(String(s.dropFirst(6)), line: lineNumber)
-            guard (3...4).contains(a.count) else { throw TinyBasicError.message("wrong number of arguments", lineNumber) }
+            guard (3...4).contains(a.count) else { throw TinyBasicError.message(String(localized: "wrong number of arguments"), lineNumber) }
             result.graphics.append(.init(kind: .circle, values: Array(a.prefix(3)), color: a.count > 3 ? Int(a[3]) : 1, text: "")); return .next
         }
         if keyword("TEXT") { try executeText(String(s.dropFirst(4)), line: lineNumber); return .next }
@@ -570,7 +570,7 @@ private struct BasicVM {
         if keyword("IF") { return try executeIf(String(s.dropFirst(2)), line: lineNumber, lineIndex: lineIndex, statementIndex: statementIndex) }
         if keyword("GOTO") { return .jump(try jumpTarget(String(s.dropFirst(4)), line: lineNumber)) }
         if keyword("GOSUB") {
-            guard gosubStack.count < CardSatTinyBasicEngine.maxGosubDepth else { throw TinyBasicError.message("GOSUB too deep", lineNumber) }
+            guard gosubStack.count < CardSatTinyBasicEngine.maxGosubDepth else { throw TinyBasicError.message(String(localized: "GOSUB too deep"), lineNumber) }
             let statements = CardSatTinyBasicEngine.splitStatements(program.lines[lineIndex].1)
             let nextStatement = statementIndex + 1
             if nextStatement < statements.count {
@@ -581,7 +581,7 @@ private struct BasicVM {
             return .jump(try jumpTarget(String(s.dropFirst(5)), line: lineNumber))
         }
         if keyword("RETURN") {
-            guard let target = gosubStack.popLast() else { throw TinyBasicError.message("RETURN without GOSUB", lineNumber) }
+            guard let target = gosubStack.popLast() else { throw TinyBasicError.message(String(localized: "RETURN without GOSUB"), lineNumber) }
             return .resume(lineIndex: target.lineIndex, statementIndex: target.statementIndex)
         }
         if keyword("FOR") { try executeFor(String(s.dropFirst(3)), line: lineNumber, lineIndex: lineIndex, statementIndex: statementIndex); return .next }
@@ -663,7 +663,7 @@ private struct BasicVM {
 
     mutating func executeText(_ text: String, line: Int?) throws {
         let parts = CardSatTinyBasicEngine.splitArguments(text)
-        guard parts.count >= 3 else { throw TinyBasicError.message("TEXT x,y,value", line) }
+        guard parts.count >= 3 else { throw TinyBasicError.message(String(localized: "TEXT x,y,value"), line) }
         let x = try evaluate(parts[0], line: line), y = try evaluate(parts[1], line: line)
         let tail = parts.dropFirst(2).joined(separator: ",").trimmingCharacters(in: .whitespaces)
         let body: String
@@ -683,11 +683,11 @@ private struct BasicVM {
             let upper = target.uppercased()
             if upper.hasSuffix("$") {
                 let base = String(upper.dropLast())
-                guard base.count == 1, base.first?.isLetter == true else { throw TinyBasicError.message("INPUT variable", line) }
+                guard base.count == 1, base.first?.isLetter == true else { throw TinyBasicError.message(String(localized: "INPUT variable"), line) }
                 stringVariables[upper] = stringInputPosition < stringInputs.count ? stringInputs[stringInputPosition] : ""
                 stringInputPosition += 1
             } else {
-                guard upper.count == 1, upper.first?.isLetter == true else { throw TinyBasicError.message("INPUT variable", line) }
+                guard upper.count == 1, upper.first?.isLetter == true else { throw TinyBasicError.message(String(localized: "INPUT variable"), line) }
                 variables[upper] = inputPosition < inputs.count ? inputs[inputPosition] : 0
                 inputPosition += 1
             }
@@ -695,33 +695,33 @@ private struct BasicVM {
     }
 
     mutating func assign(_ text: String, line: Int?) throws {
-        guard let equals = text.firstIndex(of: "=") else { throw TinyBasicError.message("syntax", line) }
+        guard let equals = text.firstIndex(of: "=") else { throw TinyBasicError.message(String(localized: "syntax"), line) }
         let lhs = String(text[..<equals]).trimmingCharacters(in: .whitespaces)
         let rhs = String(text[text.index(after: equals)...])
         let upperLHS = lhs.uppercased()
         if upperLHS.hasSuffix("$") {
             let base = String(upperLHS.dropLast())
-            guard base.count == 1, base.first?.isLetter == true else { throw TinyBasicError.message("string variable A$-Z$", line) }
+            guard base.count == 1, base.first?.isLetter == true else { throw TinyBasicError.message(String(localized: "string variable A$-Z$"), line) }
             stringVariables[upperLHS] = try evaluateString(rhs, line: line)
             return
         }
         let value = try evaluate(rhs, line: line)
         if lhs.hasPrefix("@"), let inside = parenthesizedBody(String(lhs.dropFirst())) {
             let index = Int(try evaluate(inside, line: line))
-            guard var a = anonymousArray, a.indices.contains(index) else { throw TinyBasicError.message("@ index", line) }
+            guard var a = anonymousArray, a.indices.contains(index) else { throw TinyBasicError.message(String(localized: "@ index"), line) }
             a[index] = value; anonymousArray = a; return
         }
         if lhs.count >= 3, let first = lhs.first, first.isLetter, let inside = parenthesizedBody(String(lhs.dropFirst())) {
             let name = String(first).uppercased(), index = Int(try evaluate(inside, line: line))
-            guard var a = namedArrays[name], a.indices.contains(index) else { throw TinyBasicError.message("\(name) index", line) }
+            guard var a = namedArrays[name], a.indices.contains(index) else { throw TinyBasicError.message(String(localized: "\(name) index"), line) }
             a[index] = value; namedArrays[name] = a; return
         }
-        guard lhs.count == 1, lhs.first?.isLetter == true else { throw TinyBasicError.message("unknown name \(lhs)", line) }
+        guard lhs.count == 1, lhs.first?.isLetter == true else { throw TinyBasicError.message(String(localized: "unknown name \(lhs)"), line) }
         variables[lhs.uppercased()] = value
     }
 
     mutating func executeIf(_ text: String, line: Int?, lineIndex: Int, statementIndex: Int) throws -> BasicControl {
-        guard let r = text.range(of: "THEN", options: [.caseInsensitive]) else { throw TinyBasicError.message("IF without THEN", line) }
+        guard let r = text.range(of: "THEN", options: [.caseInsensitive]) else { throw TinyBasicError.message(String(localized: "IF without THEN"), line) }
         let condition = try evaluateCondition(String(text[..<r.lowerBound]), line: line)
         guard condition != 0 else { return .next }
         let consequent = String(text[r.upperBound...]).trimmingCharacters(in: .whitespaces)
@@ -731,28 +731,28 @@ private struct BasicVM {
 
     mutating func jumpTarget(_ text: String, line: Int?) throws -> Int {
         let first = text.trimmingCharacters(in: .whitespaces).split(whereSeparator: { $0.isWhitespace }).first.map(String.init) ?? ""
-        guard let n = Double(first).map(Int.init), let idx = program.index(of: n) else { throw TinyBasicError.message("line number expected", line) }
+        guard let n = Double(first).map(Int.init), let idx = program.index(of: n) else { throw TinyBasicError.message(String(localized: "line number expected"), line) }
         return idx
     }
 
     mutating func executeFor(_ text: String, line: Int?, lineIndex: Int, statementIndex: Int) throws {
-        guard let equals = text.firstIndex(of: "=") else { throw TinyBasicError.message("FOR var A-Z", line) }
+        guard let equals = text.firstIndex(of: "=") else { throw TinyBasicError.message(String(localized: "FOR var A-Z"), line) }
         let variable = String(text[..<equals]).trimmingCharacters(in: .whitespaces).uppercased()
-        guard variable.count == 1, variable.first?.isLetter == true else { throw TinyBasicError.message("FOR var A-Z", line) }
+        guard variable.count == 1, variable.first?.isLetter == true else { throw TinyBasicError.message(String(localized: "FOR var A-Z"), line) }
         let body = String(text[text.index(after: equals)...])
-        guard let toRange = body.range(of: "TO", options: [.caseInsensitive]) else { throw TinyBasicError.message("FOR without TO", line) }
+        guard let toRange = body.range(of: "TO", options: [.caseInsensitive]) else { throw TinyBasicError.message(String(localized: "FOR without TO"), line) }
         let start = try evaluate(String(body[..<toRange.lowerBound]), line: line)
         let after = String(body[toRange.upperBound...])
         let stepRange = after.range(of: "STEP", options: [.caseInsensitive])
         let limit = try evaluate(stepRange.map { String(after[..<$0.lowerBound]) } ?? after, line: line)
         let step = try evaluate(stepRange.map { String(after[$0.upperBound...]) } ?? "1", line: line)
-        guard forStack.count < CardSatTinyBasicEngine.maxForDepth else { throw TinyBasicError.message("FOR too deep", line) }
+        guard forStack.count < CardSatTinyBasicEngine.maxForDepth else { throw TinyBasicError.message(String(localized: "FOR too deep"), line) }
         variables[variable] = start
         forStack.append(.init(variable: variable, limit: limit, step: step, lineIndex: lineIndex, statementIndex: statementIndex))
     }
 
     mutating func executeNext(line: Int?) throws -> BasicControl {
-        guard let f = forStack.last else { throw TinyBasicError.message("NEXT without FOR", line) }
+        guard let f = forStack.last else { throw TinyBasicError.message(String(localized: "NEXT without FOR"), line) }
         variables[f.variable, default: 0] += f.step
         let value = variables[f.variable] ?? 0
         let going = f.step >= 0 ? value <= f.limit : value >= f.limit
@@ -761,7 +761,7 @@ private struct BasicVM {
         // repeat within the immediate line that holds its FOR.
         if program.lines.isEmpty {
             guard f.lineIndex == currentLineIndex else {
-                throw TinyBasicError.message("FOR and NEXT must be on the same line without line numbers", line)
+                throw TinyBasicError.message(String(localized: "FOR and NEXT must be on the same line without line numbers"), line)
             }
             return .sameLine(f.statementIndex + 1)
         }
@@ -777,31 +777,31 @@ private struct BasicVM {
             let p = part.trimmingCharacters(in: .whitespaces)
             if p.hasPrefix("@"), let body = parenthesizedBody(String(p.dropFirst())) {
                 let n = Int(try evaluate(body, line: line))
-                guard (1...CardSatTinyBasicEngine.maxAnonymousArray).contains(n) else { throw TinyBasicError.message("@ size 1..\(CardSatTinyBasicEngine.maxAnonymousArray)", line) }
+                guard (1...CardSatTinyBasicEngine.maxAnonymousArray).contains(n) else { throw TinyBasicError.message(String(localized: "@ size 1..\(CardSatTinyBasicEngine.maxAnonymousArray)"), line) }
                 let namedTotal = namedArrays.values.reduce(0) { $0 + $1.count }
-                guard namedTotal + n <= CardSatTinyBasicEngine.maxArrayElements else { throw TinyBasicError.message("arrays too big (2048 total)", line) }
+                guard namedTotal + n <= CardSatTinyBasicEngine.maxArrayElements else { throw TinyBasicError.message(String(localized: "arrays too big (2048 total)"), line) }
                 anonymousArray = Array(repeating: 0, count: n); continue
             }
-            guard let name = p.first, name.isLetter, let body = parenthesizedBody(String(p.dropFirst())) else { throw TinyBasicError.message("DIM name", line) }
+            guard let name = p.first, name.isLetter, let body = parenthesizedBody(String(p.dropFirst())) else { throw TinyBasicError.message(String(localized: "DIM name"), line) }
             let key = String(name).uppercased(), n = Int(try evaluate(body, line: line))
-            guard (1...CardSatTinyBasicEngine.maxNamedArray).contains(n) else { throw TinyBasicError.message("array size 1..\(CardSatTinyBasicEngine.maxNamedArray)", line) }
+            guard (1...CardSatTinyBasicEngine.maxNamedArray).contains(n) else { throw TinyBasicError.message(String(localized: "array size 1..\(CardSatTinyBasicEngine.maxNamedArray)"), line) }
             let other = namedArrays.reduce(0) { $0 + ($1.key == key ? 0 : $1.value.count) }
             let anon = anonymousArray?.count ?? 0
-            guard other + anon + n <= CardSatTinyBasicEngine.maxArrayElements else { throw TinyBasicError.message("arrays too big (2048 total)", line) }
+            guard other + anon + n <= CardSatTinyBasicEngine.maxArrayElements else { throw TinyBasicError.message(String(localized: "arrays too big (2048 total)"), line) }
             namedArrays[key] = Array(repeating: 0, count: n)
         }
     }
 
     mutating func executeRead(_ text: String, line: Int?) throws {
         for target in CardSatTinyBasicEngine.splitArguments(text) {
-            guard dataPosition < data.count else { throw TinyBasicError.message("out of DATA", line) }
+            guard dataPosition < data.count else { throw TinyBasicError.message(String(localized: "out of DATA"), line) }
             let value = data[dataPosition]; dataPosition += 1
             try assign("\(target)=\(formatNumber(value))", line: line)
         }
     }
 
     mutating func executeOn(_ text: String, line: Int?) throws -> BasicControl {
-        guard let r = text.range(of: "GOTO", options: [.caseInsensitive]) else { throw TinyBasicError.message("ON..GOTO", line) }
+        guard let r = text.range(of: "GOTO", options: [.caseInsensitive]) else { throw TinyBasicError.message(String(localized: "ON..GOTO"), line) }
         let selection = Int(try evaluate(String(text[..<r.lowerBound]), line: line))
         let targets = CardSatTinyBasicEngine.splitArguments(String(text[r.upperBound...])).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         guard selection >= 1, selection <= targets.count else { return .next }
@@ -809,9 +809,9 @@ private struct BasicVM {
     }
 
     mutating func executeSatSel(_ text: String, line: Int?) throws {
-        guard let host else { throw TinyBasicError.message("SATSEL needs satellite data", line) }
+        guard let host else { throw TinyBasicError.message(String(localized: "SATSEL needs satellite data"), line) }
         let index = Int(try evaluate(text, line: line))
-        guard let (sat, values) = host.selectSatellite(index: index) else { throw TinyBasicError.message("bad sat index", line) }
+        guard let (sat, values) = host.selectSatellite(index: index) else { throw TinyBasicError.message(String(localized: "bad sat index"), line) }
         selectedHostSatellite = sat
         system.merge(values) { _, new in new }
         let passes = host.passSnapshot(sat)
@@ -822,17 +822,17 @@ private struct BasicVM {
     }
 
     mutating func executeTxSel(_ text: String, line: Int?) throws {
-        guard let host else { throw TinyBasicError.message("TXSEL needs satellite data", line) }
+        guard let host else { throw TinyBasicError.message(String(localized: "TXSEL needs satellite data"), line) }
         let sat = selectedHostSatellite ?? host.selectedSatellite
-        guard let sat else { throw TinyBasicError.message("TXSEL needs satellite data", line) }
+        guard let sat else { throw TinyBasicError.message(String(localized: "TXSEL needs satellite data"), line) }
         let index = Int(try evaluate(text, line: line))
-        guard let values = host.transponderValues(sat, index: index) else { throw TinyBasicError.message("bad tx index", line) }
+        guard let values = host.transponderValues(sat, index: index) else { throw TinyBasicError.message(String(localized: "bad tx index"), line) }
         system.merge(values) { _, new in new }
     }
 
     mutating func executeFOpen(_ text: String, line: Int?) throws {
         let raw = text.trimmingCharacters(in: .whitespaces)
-        guard raw.hasPrefix("\"") else { throw TinyBasicError.message("FOPEN \"name\"", line) }
+        guard raw.hasPrefix("\"") else { throw TinyBasicError.message(String(localized: "FOPEN \"name\""), line) }
         let name = unquote(raw)
         guard safeFilename(name), let fileDirectory else { throw TinyBasicError.message(fileDirectory == nil ? "file writing is off" : "bad file name", line) }
         try FileManager.default.createDirectory(at: fileDirectory, withIntermediateDirectories: true)
@@ -842,7 +842,7 @@ private struct BasicVM {
     }
 
     mutating func executeFPrint(_ text: String, line: Int?) throws {
-        guard let openFileURL else { throw TinyBasicError.message("no file open (FOPEN)", line) }
+        guard let openFileURL else { throw TinyBasicError.message(String(localized: "no file open (FOPEN)"), line) }
         let lineText = try render(text, line: line) + "\n"
         guard let data = lineText.data(using: .utf8) else { return }
         let handle = try FileHandle(forWritingTo: openFileURL)
@@ -984,7 +984,7 @@ private struct BasicExpressionParser {
     mutating func parseString() throws -> String {
         let value = try stringExpression()
         skipWhitespace()
-        if index != text.endIndex { throw TinyBasicError.message("unexpected \(text[index])", line) }
+        if index != text.endIndex { throw TinyBasicError.message(String(localized: "unexpected \(String(text[index]))"), line) }
         return value
     }
 
@@ -998,15 +998,15 @@ private struct BasicExpressionParser {
 
     mutating func stringTerm() throws -> String {
         skipWhitespace()
-        guard index < text.endIndex else { throw TinyBasicError.message("string expected", line) }
+        guard index < text.endIndex else { throw TinyBasicError.message(String(localized: "string expected"), line) }
         if text[index] == "\"" {
             advance(1)
             var out = ""
             while index < text.endIndex, text[index] != "\"" { out.append(text[index]); advance(1) }
-            guard eat("\"") else { throw TinyBasicError.message("unterminated string", line) }
+            guard eat("\"") else { throw TinyBasicError.message(String(localized: "unterminated string"), line) }
             return out
         }
-        guard text[index].isLetter else { throw TinyBasicError.message("string expected", line) }
+        guard text[index].isLetter else { throw TinyBasicError.message(String(localized: "string expected"), line) }
         let start = index
         while index < text.endIndex, text[index].isLetter { advance(1) }
         if index < text.endIndex, text[index] == "$" { advance(1) }
@@ -1019,42 +1019,42 @@ private struct BasicExpressionParser {
         }
         switch name {
         case "LEFT$", "RIGHT$":
-            guard eat("(") else { throw TinyBasicError.message("\(name) needs ()", line) }
-            let s = try stringExpression(); guard eat(",") else { throw TinyBasicError.message("\(name) needs two arguments", line) }
-            let n = Int(try logicalOr()); guard eat(")") else { throw TinyBasicError.message("\(name) needs )", line) }
+            guard eat("(") else { throw TinyBasicError.message(String(localized: "\(name) needs ()"), line) }
+            let s = try stringExpression(); guard eat(",") else { throw TinyBasicError.message(String(localized: "\(name) needs two arguments"), line) }
+            let n = Int(try logicalOr()); guard eat(")") else { throw TinyBasicError.message(String(localized: "\(name) needs )"), line) }
             return clipped(s, n, right: name == "RIGHT$")
         case "MID$":
-            guard eat("(") else { throw TinyBasicError.message("MID$ needs ()", line) }
-            let s = try stringExpression(); guard eat(",") else { throw TinyBasicError.message("MID$ needs start", line) }
+            guard eat("(") else { throw TinyBasicError.message(String(localized: "MID$ needs ()"), line) }
+            let s = try stringExpression(); guard eat(",") else { throw TinyBasicError.message(String(localized: "MID$ needs start"), line) }
             let start1 = max(1, Int(try logicalOr())); var length: Int?
             if eat(",") { length = max(0, Int(try logicalOr())) }
-            guard eat(")") else { throw TinyBasicError.message("MID$ needs )", line) }
+            guard eat(")") else { throw TinyBasicError.message(String(localized: "MID$ needs )"), line) }
             let i = min(s.count, start1 - 1), a = s.index(s.startIndex, offsetBy: i)
             if let length { let b = s.index(a, offsetBy: min(length, s.distance(from: a, to: s.endIndex))); return String(s[a..<b]) }
             return String(s[a...])
         case "CHR$":
-            guard eat("(") else { throw TinyBasicError.message("CHR$ needs ()", line) }
-            let v = Int(try logicalOr()) & 0xff; guard eat(")") else { throw TinyBasicError.message("CHR$ needs )", line) }
+            guard eat("(") else { throw TinyBasicError.message(String(localized: "CHR$ needs ()"), line) }
+            let v = Int(try logicalOr()) & 0xff; guard eat(")") else { throw TinyBasicError.message(String(localized: "CHR$ needs )"), line) }
             return String(UnicodeScalar(v) ?? UnicodeScalar(0x20)!)
         case "STR$":
-            guard eat("(") else { throw TinyBasicError.message("STR$ needs ()", line) }
-            let v = try logicalOr(); guard eat(")") else { throw TinyBasicError.message("STR$ needs )", line) }
+            guard eat("(") else { throw TinyBasicError.message(String(localized: "STR$ needs ()"), line) }
+            let v = try logicalOr(); guard eat(")") else { throw TinyBasicError.message(String(localized: "STR$ needs )"), line) }
             if v.isFinite, abs(v.rounded() - v) < 1e-12, abs(v) < 1e15 { return String(Int64(v.rounded())) }
             return String(format: "%g", v)
         case "UCASE$", "LCASE$", "TRIM$":
-            guard eat("(") else { throw TinyBasicError.message("\(name) needs ()", line) }
-            let s = try stringExpression(); guard eat(")") else { throw TinyBasicError.message("\(name) needs )", line) }
+            guard eat("(") else { throw TinyBasicError.message(String(localized: "\(name) needs ()"), line) }
+            let s = try stringExpression(); guard eat(")") else { throw TinyBasicError.message(String(localized: "\(name) needs )"), line) }
             if name == "UCASE$" { return s.uppercased() }
             if name == "LCASE$" { return s.lowercased() }
             return s.trimmingCharacters(in: .whitespacesAndNewlines)
         case "GRID$":
-            guard eat("(") else { throw TinyBasicError.message("GRID$ needs ()", line) }
-            let lat = try logicalOr(); guard eat(",") else { throw TinyBasicError.message("GRID$ needs lon", line) }
-            let lon = try logicalOr(); guard eat(")") else { throw TinyBasicError.message("GRID$ needs )", line) }
+            guard eat("(") else { throw TinyBasicError.message(String(localized: "GRID$ needs ()"), line) }
+            let lat = try logicalOr(); guard eat(",") else { throw TinyBasicError.message(String(localized: "GRID$ needs lon"), line) }
+            let lon = try logicalOr(); guard eat(")") else { throw TinyBasicError.message(String(localized: "GRID$ needs )"), line) }
             return FeatureEngine.latLonToGrid4(latitude: lat, longitude: lon)
         case "DXCC$":
-            guard eat("(") else { throw TinyBasicError.message("DXCC$ needs ()", line) }
-            let code = Int(try logicalOr()); guard eat(")") else { throw TinyBasicError.message("DXCC$ needs )", line) }
+            guard eat("(") else { throw TinyBasicError.message(String(localized: "DXCC$ needs ()"), line) }
+            let code = Int(try logicalOr()); guard eat(")") else { throw TinyBasicError.message(String(localized: "DXCC$ needs )"), line) }
             return CardSatTinyBasicEngine.basicDXCCName(code: code) ?? ""
         case "TIME$":
             guard (system["TIMEOK"] ?? 0) != 0 else { return "" }
@@ -1064,14 +1064,14 @@ private struct BasicExpressionParser {
             return String(format: "%04d-%02d-%02d", Int(system["UTCYR"] ?? 0), Int(system["UTCMON"] ?? 0), Int(system["UTCDAY"] ?? 0))
         default:
             if name.count == 2, name.hasSuffix("$"), name.first?.isLetter == true { return stringVariables[name] ?? "" }
-            throw TinyBasicError.message("unknown string name \(name)", line)
+            throw TinyBasicError.message(String(localized: "unknown string name \(name)"), line)
         }
     }
 
     mutating func parse() throws -> Double {
         let value = try logicalOr()
         skipWhitespace()
-        if index != text.endIndex { throw TinyBasicError.message("unexpected \(text[index])", line) }
+        if index != text.endIndex { throw TinyBasicError.message(String(localized: "unexpected \(String(text[index]))"), line) }
         return value
     }
 
@@ -1127,8 +1127,8 @@ private struct BasicExpressionParser {
         while true {
             skipWhitespace()
             if eat("*") { v *= try power() }
-            else if eat("/") { let d = try power(); guard d != 0 else { throw TinyBasicError.message("divide by zero", line) }; v /= d }
-            else if eat("%") || eatWord("MOD") { let d = try power(); guard d != 0 else { throw TinyBasicError.message("divide by zero", line) }; v.formTruncatingRemainder(dividingBy: d) }
+            else if eat("/") { let d = try power(); guard d != 0 else { throw TinyBasicError.message(String(localized: "divide by zero"), line) }; v /= d }
+            else if eat("%") || eatWord("MOD") { let d = try power(); guard d != 0 else { throw TinyBasicError.message(String(localized: "divide by zero"), line) }; v.formTruncatingRemainder(dividingBy: d) }
             else { return v }
         }
     }
@@ -1150,18 +1150,18 @@ private struct BasicExpressionParser {
 
     mutating func atom() throws -> Double {
         skipWhitespace()
-        guard index < text.endIndex else { throw TinyBasicError.message("unexpected end of expression", line) }
+        guard index < text.endIndex else { throw TinyBasicError.message(String(localized: "unexpected end of expression"), line) }
         let c = text[index]
         if c == "(" { advance(1); let v = try logicalOr(); _ = eat(")"); return v }
         if c == "@" {
-            advance(1); skipWhitespace(); guard eat("(") else { throw TinyBasicError.message("@ needs ()", line) }
+            advance(1); skipWhitespace(); guard eat("(") else { throw TinyBasicError.message(String(localized: "@ needs ()"), line) }
             let i = Int(try logicalOr()); _ = eat(")")
-            guard let a = anonymousArray, a.indices.contains(i) else { throw TinyBasicError.message("@ index", line) }
+            guard let a = anonymousArray, a.indices.contains(i) else { throw TinyBasicError.message(String(localized: "@ index"), line) }
             return a[i]
         }
         if c.isNumber || c == "." { return try parseNumber() }
         if c.isLetter { return try parseName() }
-        throw TinyBasicError.message("unexpected \(c)", line)
+        throw TinyBasicError.message(String(localized: "unexpected \(String(c))"), line)
     }
 
     mutating func parseNumber() throws -> Double {
@@ -1173,7 +1173,7 @@ private struct BasicExpressionParser {
             if (c == "e" || c == "E") && !sawExponent { sawExponent = true; index = text.index(after: index); if index < text.endIndex, text[index] == "+" || text[index] == "-" { index = text.index(after: index) }; continue }
             break
         }
-        guard let v = Double(text[start..<index]) else { throw TinyBasicError.message("bad number", line) }
+        guard let v = Double(text[start..<index]) else { throw TinyBasicError.message(String(localized: "bad number"), line) }
         return v
     }
 
@@ -1185,7 +1185,7 @@ private struct BasicExpressionParser {
         if name == "RND" {
             skipWhitespace()
             if eat("(") {
-                let m = max(1, Int(try logicalOr())); guard eat(")") else { throw TinyBasicError.message("RND needs )", line) }
+                let m = max(1, Int(try logicalOr())); guard eat(")") else { throw TinyBasicError.message(String(localized: "RND needs )"), line) }
                 return Double(Int(rng.next() * Double(m)) % m)
             }
             return rng.next()
@@ -1199,8 +1199,8 @@ private struct BasicExpressionParser {
 
         // Number-returning string functions.
         if ["LEN", "ASC", "VAL"].contains(name) {
-            guard eat("(") else { throw TinyBasicError.message("\(name) needs ()", line) }
-            let s = try stringExpression(); guard eat(")") else { throw TinyBasicError.message("\(name) needs )", line) }
+            guard eat("(") else { throw TinyBasicError.message(String(localized: "\(name) needs ()"), line) }
+            let s = try stringExpression(); guard eat(")") else { throw TinyBasicError.message(String(localized: "\(name) needs )"), line) }
             switch name {
             case "LEN": return Double(s.count)
             case "ASC": return Double(s.utf8.first ?? 0)
@@ -1208,9 +1208,9 @@ private struct BasicExpressionParser {
             }
         }
         if name == "INSTR" {
-            guard eat("(") else { throw TinyBasicError.message("INSTR needs ()", line) }
-            let hay = try stringExpression(); guard eat(",") else { throw TinyBasicError.message("INSTR needs two strings", line) }
-            let needle = try stringExpression(); guard eat(")") else { throw TinyBasicError.message("INSTR needs )", line) }
+            guard eat("(") else { throw TinyBasicError.message(String(localized: "INSTR needs ()"), line) }
+            let hay = try stringExpression(); guard eat(",") else { throw TinyBasicError.message(String(localized: "INSTR needs two strings"), line) }
+            let needle = try stringExpression(); guard eat(")") else { throw TinyBasicError.message(String(localized: "INSTR needs )"), line) }
             guard !needle.isEmpty, let r = hay.range(of: needle) else { return 0 }
             return Double(hay.distance(from: hay.startIndex, to: r.lowerBound) + 1)
         }
@@ -1225,28 +1225,28 @@ private struct BasicExpressionParser {
         ]
         let two: [String: (Double, Double) -> Double] = ["MIN": min, "MAX": max, "HYP": hypot]
         if let fn = one[name] {
-            guard eat("(") else { throw TinyBasicError.message("\(name) needs ()", line) }
-            let a = try logicalOr(); guard eat(")") else { throw TinyBasicError.message("\(name) needs )", line) }
+            guard eat("(") else { throw TinyBasicError.message(String(localized: "\(name) needs ()"), line) }
+            let a = try logicalOr(); guard eat(")") else { throw TinyBasicError.message(String(localized: "\(name) needs )"), line) }
             return fn(a)
         }
         if let fn = two[name] {
-            guard eat("(") else { throw TinyBasicError.message("\(name) needs ()", line) }
-            let a = try logicalOr(); guard eat(",") else { throw TinyBasicError.message("\(name) needs two arguments", line) }
-            let b = try logicalOr(); guard eat(")") else { throw TinyBasicError.message("\(name) needs )", line) }
+            guard eat("(") else { throw TinyBasicError.message(String(localized: "\(name) needs ()"), line) }
+            let a = try logicalOr(); guard eat(",") else { throw TinyBasicError.message(String(localized: "\(name) needs two arguments"), line) }
+            let b = try logicalOr(); guard eat(")") else { throw TinyBasicError.message(String(localized: "\(name) needs )"), line) }
             return fn(a, b)
         }
         if name == "ATN2" {
-            guard eat("(") else { throw TinyBasicError.message("ATN2 needs ()", line) }
-            let y = try logicalOr(); guard eat(",") else { throw TinyBasicError.message("ATN2 needs y,x", line) }
-            let x = try logicalOr(); guard eat(")") else { throw TinyBasicError.message("ATN2 needs )", line) }
+            guard eat("(") else { throw TinyBasicError.message(String(localized: "ATN2 needs ()"), line) }
+            let y = try logicalOr(); guard eat(",") else { throw TinyBasicError.message(String(localized: "ATN2 needs y,x"), line) }
+            let x = try logicalOr(); guard eat(")") else { throw TinyBasicError.message(String(localized: "ATN2 needs )"), line) }
             return atan2(y, x) * 180 / .pi
         }
         if name == "GCDIST" || name == "GCAZ" {
-            guard eat("(") else { throw TinyBasicError.message("\(name) needs ()", line) }
-            let lat1 = try logicalOr(); guard eat(",") else { throw TinyBasicError.message("\(name) needs 4 args", line) }
-            let lon1 = try logicalOr(); guard eat(",") else { throw TinyBasicError.message("\(name) needs 4 args", line) }
-            let lat2 = try logicalOr(); guard eat(",") else { throw TinyBasicError.message("\(name) needs 4 args", line) }
-            let lon2 = try logicalOr(); guard eat(")") else { throw TinyBasicError.message("\(name) needs )", line) }
+            guard eat("(") else { throw TinyBasicError.message(String(localized: "\(name) needs ()"), line) }
+            let lat1 = try logicalOr(); guard eat(",") else { throw TinyBasicError.message(String(localized: "\(name) needs 4 args"), line) }
+            let lon1 = try logicalOr(); guard eat(",") else { throw TinyBasicError.message(String(localized: "\(name) needs 4 args"), line) }
+            let lat2 = try logicalOr(); guard eat(",") else { throw TinyBasicError.message(String(localized: "\(name) needs 4 args"), line) }
+            let lon2 = try logicalOr(); guard eat(")") else { throw TinyBasicError.message(String(localized: "\(name) needs )"), line) }
             let p1 = lat1 * .pi / 180, p2 = lat2 * .pi / 180, dl = (lon2 - lon1) * .pi / 180
             if name == "GCDIST" {
                 let c = sin(p1) * sin(p2) + cos(p1) * cos(p2) * cos(dl)
@@ -1257,42 +1257,42 @@ private struct BasicExpressionParser {
             return (atan2(y, x) * 180 / .pi + 360).truncatingRemainder(dividingBy: 360)
         }
         if name == "FSPL" {
-            guard eat("(") else { throw TinyBasicError.message("FSPL needs ()", line) }
-            let fMHz = try logicalOr(); guard eat(",") else { throw TinyBasicError.message("FSPL needs freq,distance", line) }
-            let dKm = try logicalOr(); guard eat(")") else { throw TinyBasicError.message("FSPL needs )", line) }
+            guard eat("(") else { throw TinyBasicError.message(String(localized: "FSPL needs ()"), line) }
+            let fMHz = try logicalOr(); guard eat(",") else { throw TinyBasicError.message(String(localized: "FSPL needs freq,distance"), line) }
+            let dKm = try logicalOr(); guard eat(")") else { throw TinyBasicError.message(String(localized: "FSPL needs )"), line) }
             guard fMHz > 0, dKm > 0 else { return 0 }
             return 20 * log10(dKm) + 20 * log10(fMHz) + 32.44
         }
         if name == "DXCCLAT" || name == "DXCCLON" {
-            guard eat("(") else { throw TinyBasicError.message("\(name) needs ()", line) }
-            let code = Int(try logicalOr()); guard eat(")") else { throw TinyBasicError.message("\(name) needs )", line) }
+            guard eat("(") else { throw TinyBasicError.message(String(localized: "\(name) needs ()"), line) }
+            let code = Int(try logicalOr()); guard eat(")") else { throw TinyBasicError.message(String(localized: "\(name) needs )"), line) }
             guard let entity = CardSatTinyBasicEngine.basicDXCCCoordinate(code: code) else { return 0 }
             return name == "DXCCLAT" ? entity.latitude : entity.longitude
         }
         if name == "PASSAOS" || name == "PASSLOS" || name == "PASSMAX" {
-            guard eat("(") else { throw TinyBasicError.message("\(name) needs (k)", line) }
-            let raw = Int(try logicalOr()); guard eat(")") else { throw TinyBasicError.message("\(name) needs )", line) }
+            guard eat("(") else { throw TinyBasicError.message(String(localized: "\(name) needs (k)"), line) }
+            let raw = Int(try logicalOr()); guard eat(")") else { throw TinyBasicError.message(String(localized: "\(name) needs )"), line) }
             // CardSat documents 1...PASSN. Accept 0 as a compatibility alias for
             // the first row because PASSTATS.BAS shipped briefly with 0-based indices.
             let i = raw == 0 ? 0 : raw - 1
             let values = name == "PASSAOS" ? passAos : (name == "PASSLOS" ? passLos : passMax)
-            guard values.indices.contains(i) else { throw TinyBasicError.message("pass index", line) }
+            guard values.indices.contains(i) else { throw TinyBasicError.message(String(localized: "pass index"), line) }
             return values[i]
         }
         if TinyBasicHostContext.systemNames.contains(name) {
-            if index < text.endIndex, text[index].isLetter || text[index].isNumber || text[index] == "_" { throw TinyBasicError.message("unknown name \(name)", line) }
+            if index < text.endIndex, text[index].isLetter || text[index].isNumber || text[index] == "_" { throw TinyBasicError.message(String(localized: "unknown name \(name)"), line) }
             return system[name] ?? 0
         }
         if name.count == 1 {
             skipWhitespace()
             if eat("(") {
-                let i = Int(try logicalOr()); guard eat(")") else { throw TinyBasicError.message("paren", line) }
-                guard let a = namedArrays[name], a.indices.contains(i) else { throw TinyBasicError.message("\(name) index", line) }
+                let i = Int(try logicalOr()); guard eat(")") else { throw TinyBasicError.message(String(localized: "paren"), line) }
+                guard let a = namedArrays[name], a.indices.contains(i) else { throw TinyBasicError.message(String(localized: "\(name) index"), line) }
                 return a[i]
             }
             return variables[name] ?? 0
         }
-        throw TinyBasicError.message("unknown name \(name)", line)
+        throw TinyBasicError.message(String(localized: "unknown name \(name)"), line)
     }
 
     mutating func skipWhitespace() { while index < text.endIndex, text[index].isWhitespace { index = text.index(after: index) } }
@@ -1315,15 +1315,15 @@ extension BenchTools {
     /// live numeric-field UI as the original 0.6 tools, so the port remains
     /// compact on iPhone while covering substantially more of the desktop hub.
     static let deepParityTools: [ToolDefinition] = [
-        .init(id:"yagi",category:"Antennas & feedline",name:"Yagi elements",description:"Starting driven, reflector, director and spacing dimensions.",fields:[.init(id:"freq",label:"Frequency",defaultValue:144.2,unit:"MHz"),.init(id:"elements",label:"Elements",defaultValue:3,unit:"")]),
-        .init(id:"quad",category:"Antennas & feedline",name:"Quad loop",description:"Full-wave driven and reflector loop starting dimensions.",fields:[.init(id:"freq",label:"Frequency",defaultValue:50.1,unit:"MHz"),.init(id:"elements",label:"Elements",defaultValue:2,unit:"")]),
+        .init(id:"yagi",category:"Antennas & feedline",name:"Yagi elements",description:"Starting driven, reflector, director and spacing dimensions.",fields:[.init(id:"freq",label:"Frequency",defaultValue:144.2,unit:"MHz"),.init(id:"elements",label:"Element count",defaultValue:3,unit:"")]),
+        .init(id:"quad",category:"Antennas & feedline",name:"Quad loop",description:"Full-wave driven and reflector loop starting dimensions.",fields:[.init(id:"freq",label:"Frequency",defaultValue:50.1,unit:"MHz"),.init(id:"elements",label:"Element count",defaultValue:2,unit:"")]),
         .init(id:"helix",category:"Antennas & feedline",name:"Helix antenna",description:"Kraus axial-mode helix dimensions, gain and beamwidth.",fields:[.init(id:"freq",label:"Frequency",defaultValue:435,unit:"MHz"),.init(id:"turns",label:"Turns",defaultValue:8,unit:""),.init(id:"circ",label:"Circumference",defaultValue:1.05,unit:"λ"),.init(id:"pitch",label:"Pitch",defaultValue:12.5,unit:"°")]),
         .init(id:"attenuator",category:"RF & measurement",name:"Attenuator pad",description:"Pi and T resistive pad values.",fields:[.init(id:"atten",label:"Attenuation",defaultValue:6,unit:"dB"),.init(id:"z0",label:"Impedance",defaultValue:50,unit:"Ω")]),
         .init(id:"dbchain",category:"RF & measurement",name:"dB chain sum",description:"Sum a four-stage gain/loss chain.",fields:[.init(id:"s1",label:"Stage 1",defaultValue:20,unit:"dB"),.init(id:"s2",label:"Stage 2",defaultValue:-3,unit:"dB"),.init(id:"s3",label:"Stage 3",defaultValue:-6,unit:"dB"),.init(id:"s4",label:"Stage 4",defaultValue:0,unit:"dB")]),
         .init(id:"complex",category:"Electronics & power",name:"Complex / polar",description:"Rectangular impedance to magnitude and phase.",fields:[.init(id:"real",label:"Real",defaultValue:50,unit:""),.init(id:"imag",label:"Imaginary",defaultValue:25,unit:"j")]),
         .init(id:"rctime",category:"Electronics & power",name:"RC time constant",description:"RC τ and 1–5τ charge percentages.",fields:[.init(id:"r",label:"Resistance",defaultValue:1000,unit:"Ω"),.init(id:"c",label:"Capacitance",defaultValue:1,unit:"µF")]),
         .init(id:"rltime",category:"Electronics & power",name:"RL time constant",description:"RL τ = L/R and 1–5τ current rise (or decay) percentages.",fields:[.init(id:"l",label:"Inductance",defaultValue:10,unit:"mH"),.init(id:"r",label:"Resistance",defaultValue:100,unit:"Ω")]),
-        .init(id:"pll",category:"Electronics & power",name:"PLL / frequency plan",description:"Reference-divider/N-divider output and channel step.",fields:[.init(id:"ref",label:"Reference",defaultValue:10,unit:"MHz"),.init(id:"r",label:"R divider",defaultValue:1,unit:""),.init(id:"n",label:"N divider",defaultValue:40,unit:""),.init(id:"mult",label:"Multiplier",defaultValue:1,unit:"")]),
+        .init(id:"pll",category:"Electronics & power",name:"PLL / frequency plan",description:"Reference-divider/N-divider output and channel step.",fields:[.init(id:"ref",label:"Reference frequency",defaultValue:10,unit:"MHz"),.init(id:"r",label:"R divider",defaultValue:1,unit:""),.init(id:"n",label:"N divider",defaultValue:40,unit:""),.init(id:"mult",label:"Multiplier",defaultValue:1,unit:"")]),
         .init(id:"tropo",category:"Terrestrial VHF/UHF",name:"Tropo ducting index",description:"Simple 0–6 watch index from temperature/dew point/inversion/wind.",fields:[.init(id:"temp",label:"Temperature",defaultValue:20,unit:"°C"),.init(id:"dew",label:"Dew point",defaultValue:15,unit:"°C"),.init(id:"inv",label:"Inversion ΔT",defaultValue:4,unit:"°C"),.init(id:"wind",label:"Wind",defaultValue:3,unit:"m/s")]),
         .init(id:"rainfade",category:"Terrestrial VHF/UHF",name:"Microwave rain fade",description:"Approximate specific attenuation for a rain path.",fields:[.init(id:"freq",label:"Frequency",defaultValue:10,unit:"GHz"),.init(id:"rain",label:"Rain rate",defaultValue:25,unit:"mm/h"),.init(id:"distance",label:"Path",defaultValue:10,unit:"km")]),
         .init(id:"slant",category:"Satellite",name:"Slant range",description:"Range to a circular-orbit satellite versus elevation.",fields:[.init(id:"alt",label:"Altitude",defaultValue:500,unit:"km"),.init(id:"el",label:"Elevation",defaultValue:20,unit:"°")]),
@@ -1337,7 +1337,7 @@ extension BenchTools {
         .init(id:"imd",category:"RF & measurement",name:"IMD products",description:"Third- and fifth-order two-tone intermodulation products with in-band flags.",fields:[.init(id:"f1",label:"Frequency 1",defaultValue:145.900,unit:"MHz"),.init(id:"f2",label:"Frequency 2",defaultValue:145.950,unit:"MHz"),.init(id:"low",label:"Band low",defaultValue:145.800,unit:"MHz"),.init(id:"high",label:"Band high",defaultValue:146.000,unit:"MHz")]),
         .init(id:"exposure",category:"RF & measurement",name:"RF exposure (MPE)",description:"FCC OET-65 far-field MPE limits and estimated controlled/uncontrolled compliance distances.",fields:[.init(id:"freq",label:"Frequency",defaultValue:146,unit:"MHz"),.init(id:"power",label:"Power",defaultValue:100,unit:"W"),.init(id:"duty",label:"Duty cycle",defaultValue:2,unit:"",choices:["100%","50%","40%","20%"]),.init(id:"gain",label:"Antenna gain",defaultValue:2.15,unit:"dBi")]),
         .init(id:"match",category:"Antennas & feedline",name:"L / Pi / T match",description:"Low-pass impedance-matching network component values.",fields:[.init(id:"topology",label:"Topology",defaultValue:0,unit:"",choices:["L network","Pi network","T network"]),.init(id:"source",label:"Source R",defaultValue:50,unit:"Ω"),.init(id:"load",label:"Load R",defaultValue:200,unit:"Ω"),.init(id:"freq",label:"Frequency",defaultValue:14.2,unit:"MHz"),.init(id:"q",label:"Loaded Q",defaultValue:5,unit:"")]),
-        .init(id:"microstrip",category:"Antennas & feedline",name:"Microstrip / stripline Z0",description:"PCB transmission-line characteristic impedance and guided quarter wavelength.",fields:[.init(id:"mode",label:"Line",defaultValue:0,unit:"",choices:["Microstrip","Stripline"]),.init(id:"er",label:"Dielectric εr",defaultValue:4.4,unit:""),.init(id:"h",label:"Substrate/gap H",defaultValue:1.6,unit:"mm"),.init(id:"w",label:"Trace W",defaultValue:3,unit:"mm"),.init(id:"freq",label:"Frequency",defaultValue:435,unit:"MHz")]),
+        .init(id:"microstrip",category:"Antennas & feedline",name:"Microstrip / stripline Z0",description:"PCB transmission-line characteristic impedance and guided quarter wavelength.",fields:[.init(id:"mode",label:"Transmission line",defaultValue:0,unit:"",choices:["Microstrip","Stripline"]),.init(id:"er",label:"Dielectric εr",defaultValue:4.4,unit:""),.init(id:"h",label:"Substrate/gap H",defaultValue:1.6,unit:"mm"),.init(id:"w",label:"Trace W",defaultValue:3,unit:"mm"),.init(id:"freq",label:"Frequency",defaultValue:435,unit:"MHz")]),
         .init(id:"thermal",category:"Electronics & power",name:"Thermal equilibrium",description:"First-order solar equilibrium temperature from absorptivity and emissivity.",fields:[.init(id:"material",label:"Surface",defaultValue:1,unit:"",choices:["Custom","Black anodized","Bare aluminum","White paint"]),.init(id:"alpha",label:"Custom α",defaultValue:0.25,unit:""),.init(id:"epsilon",label:"Custom ε",defaultValue:0.85,unit:"")]),
         .init(id:"crosssection",category:"Electronics & power",name:"Cross-section area",description:"Projected spacecraft body area for drag and thermal estimates.",fields:[.init(id:"form",label:"Form factor",defaultValue:2,unit:"",choices:["Custom","1U CubeSat","2U CubeSat","3U CubeSat"]),.init(id:"x",label:"Body X",defaultValue:10,unit:"cm"),.init(id:"y",label:"Body Y",defaultValue:10,unit:"cm"),.init(id:"z",label:"Body Z",defaultValue:30,unit:"cm"),.init(id:"panel",label:"Panel area",defaultValue:0,unit:"m²")])
     ]
@@ -1359,7 +1359,7 @@ extension BenchTools {
         case "yagi":
             let f=max(v("freq"),0.001), n=max(2,min(12,Int(v("elements")))), driven=468/f
             var rows=[row("Driven",String(format:"%.2f ft",driven)),row("Reflector",String(format:"%.2f ft",driven*1.05))]
-            if n>2 { for d in 1..<(n-1) { rows.append(row("Director \(d)",String(format:"%.2f ft",driven*(0.95-0.01*Double(d-1))))) } }
+            if n>2 { for d in 1..<(n-1) { rows.append(row(String(localized: "Director \(d)"),String(format:"%.2f ft",driven*(0.95-0.01*Double(d-1))))) } }
             rows.append(row("Spacing 0.2λ",String(format:"%.2f ft",0.2*983.571/f),"starting point")); return rows
         case "quad":
             let f=max(v("freq"),0.001), loop=1005/f
@@ -1375,13 +1375,13 @@ extension BenchTools {
             return [row("Net gain",String(format:"%.2f dB",total)),row("Power ratio",String(format:"%.4f×",pow(10,total/10))),row("Voltage ratio",String(format:"%.4f×",pow(10,total/20))),row("100 W in",String(format:"%.2f W",100*pow(10,total/10)))]
         case "complex":
             let a=v("real"),b=v("imag"),mag=hypot(a,b),phase=atan2(b,a)*180/Double.pi
-            return [row("Magnitude",String(format:"%.4f",mag)),row("Phase",String(format:"%+.2f°",phase)),row("Polar",String(format:"%.3f ∠ %+.2f°",mag,phase))]
+            return [row("Magnitude",String(format:"%.4f",mag)),row("Phase",String(format:"%+.2f°",phase)),row("Polar form",String(format:"%.3f ∠ %+.2f°",mag,phase))]
         case "rctime":
             let tau=max(v("r"),0)*max(v("c"),0)*1e-6
-            var out=[row("τ",String(format:"%.6g s",tau))]; for n in 1...5 { out.append(row("\(n)τ",String(format:"%.1f%% charged",100*(1-exp(-Double(n)))))) }; return out
+            var out=[row("τ",String(format:"%.6g s",tau))]; for n in 1...5 { out.append(row("\(n)τ",String(format: String(localized: "%.1f%% charged"),100*(1-exp(-Double(n)))))) }; return out
         case "rltime":
             let r=max(v("r"),1e-12),tau=max(v("l"),0)*1e-3/r
-            var out=[row("τ",String(format:"%.6g s",tau))]; for n in 1...5 { out.append(row("\(n)τ",String(format:"%.1f%% of final current",100*(1-exp(-Double(n)))),"decay: \(String(format:"%.1f",100*exp(-Double(n))))% remains")) }; return out
+            var out=[row("τ",String(format:"%.6g s",tau))]; for n in 1...5 { out.append(row("\(n)τ",String(format: String(localized: "%.1f%% of final current"),100*(1-exp(-Double(n)))),String(format: String(localized: "decay: %.1f%% remains"), 100*exp(-Double(n))))) }; return out
         case "pll":
             let ref=max(v("ref"),1e-12),r=max(v("r"),1),n=v("n"),m=v("mult")
             let pfd=ref/r,out=pfd*n*m
@@ -1397,7 +1397,7 @@ extension BenchTools {
             let range=LearnMath.slantRangeKm(altitudeKm:v("alt"),elevationDeg:v("el")); return [row("Slant range",String(format:"%.0f km",range))]
         case "kepler":
             let mu=398600.4418,a=max(v("a"),6378.2),e=max(0,min(0.99,v("e"))),rp=a*(1-e),ra=a*(1+e),period=2*Double.pi*sqrt(pow(a,3)/mu),vp=sqrt(mu*(2/rp-1/a)),va=sqrt(mu*(2/ra-1/a))
-            return [row("Perigee alt",String(format:"%.0f km",rp-6378.135)),row("Apogee alt",String(format:"%.0f km",ra-6378.135)),row("Period",String(format:"%.1f min",period/60)),row("Perigee speed",String(format:"%.3f km/s",vp)),row("Apogee speed",String(format:"%.3f km/s",va))]
+            return [row("Perigee alt",String(format:"%.0f km",rp-6378.135)),row("Apogee alt",String(format:"%.0f km",ra-6378.135)),row("Period",String(format: String(localized: "%.1f min"),period/60)),row("Perigee speed",String(format:"%.3f km/s",vp)),row("Apogee speed",String(format:"%.3f km/s",va))]
         case "footprint":
             let alt=max(v("alt"),1),re=6378.135,psi=acos(re/(re+alt)); return [row("Angular radius",String(format:"%.1f°",psi*180/Double.pi)),row("Ground radius",String(format:"%.0f km",re*psi)),row("Diameter",String(format:"%.0f km",2*re*psi))]
         case "sunangle":
@@ -1431,12 +1431,12 @@ extension BenchTools {
             func unc(_ f:Double)->Double{ if f<1.34{return 100}; if f<30{return 180/(f*f)}; if f<300{return 0.2}; if f<1500{return f/1500}; return 1 }
             func ctl(_ f:Double)->Double{ if f<3{return 100}; if f<30{return 900/(f*f)}; if f<300{return 1}; if f<1500{return f/300}; return 5 }
             func distance(_ lim:Double)->Double{ guard lim>0 else{return 0}; return sqrt(p*1000*(duty/100)*pow(10,gain/10)/(4*Double.pi*lim))/100 }
-            let du=distance(unc(f)),dc=distance(ctl(f)); return [row("Uncontrolled MPE",String(format:"%.3f mW/cm²",unc(f))),row("Distance",String(format:"%.2f m",du)),row("Controlled MPE",String(format:"%.3f mW/cm²",ctl(f))),row("Distance (ctrl)",String(format:"%.2f m",dc)),row("Average power",String(format:"%.1f W",p*duty/100)),row("Reflection ×2",String(format:"%.2f m unc",du*2),"planning aid, not a station evaluation")]
+            let du=distance(unc(f)),dc=distance(ctl(f)); return [row("Uncontrolled MPE",String(format:"%.3f mW/cm²",unc(f))),row("Distance",String(format:"%.2f m",du)),row("Controlled MPE",String(format:"%.3f mW/cm²",ctl(f))),row("Distance (ctrl)",String(format:"%.2f m",dc)),row("Average power",String(format:"%.1f W",p*duty/100)),row("Reflection ×2",String(format: String(localized: "%.2f m unc"),du*2),"planning aid, not a station evaluation")]
         case "match":
             let topo=max(0,min(2,Int(v("topology")))),r1=max(v("source"),1e-9),r2=max(v("load"),1e-9),freq=max(v("freq"),1e-9)*1e6,q=v("q"),w=2*Double.pi*freq,rb=max(r1,r2),rs=min(r1,r2),qmin=rb>rs ? sqrt(rb/rs-1) : 0
             func lu(_ x:Double)->String{String(format:"%.3f µH",x/w*1e6)}; func cp(_ x:Double)->String{String(format:"%.1f pF",1/(w*max(x,1e-12))*1e12)}
             if topo==0 { if rb==rs{return [row("R1 == R2","No L network needed")]}; let xs=qmin*rs,xp=rb/max(qmin,1e-12); return [row("Network Q",String(format:"%.2f",qmin)),row("Series L",lu(xs)),row("Shunt C",cp(xp)),row("HP series C",cp(xs)),row("HP shunt L",lu(xp))] }
-            guard q>qmin else{return [row("Q too low",String(format:"need > %.2f",qmin))]}
+            guard q>qmin else{return [row("Q too low",String(format: String(localized: "need > %.2f"),qmin))]}
             if topo==1 { let rv=rb/(q*q+1),q2=sqrt(max(0,rs/rv-1)),xpB=rb/q,xsB=q*rv,xpS=rs/max(q2,1e-12),xsS=q2*rv,xl=xsB+xsS,xcSource=r1>=r2 ? xpB:xpS,xcLoad=r2>r1 ? xpB:xpS; return [row("C @ source",cp(xcSource)),row("Series L",lu(xl)),row("C @ load",cp(xcLoad)),row("Minimum Q",String(format:"%.2f",qmin))] }
             let xl1=q*r1,b=r1*(1+q*q); guard b/r2>1 else{return [row("Q too low","for this ratio")]}; let xl2=r2*sqrt(b/r2-1),xc=b/(q+xl2/r2); return [row("L @ source",lu(xl1)),row("Shunt C",cp(xc)),row("L @ load",lu(xl2)),row("Minimum Q",String(format:"%.2f",qmin))]
         case "microstrip":
@@ -1514,7 +1514,7 @@ extension LearnMath {
                               ndot: Double = 0, solarIndex: Int = 1) -> (days: Double, source: String) {
         let r = OrbitDecayModel.estimate(meanMotion: meanMotion, ecc: eccentricity,
                                          bstar: bstar, ndot: ndot, solar: solarIndex)
-        return (r.0, r.1.label)
+        return (r.0, String(localized: String.LocalizationValue(r.1.label)))
     }
 
     static func fixedDownlinkUplinkHz(downlinkCenterHz: Int64, uplinkCenterHz: Int64,
@@ -1561,7 +1561,7 @@ private enum DeepToolMath {
             row("Diameter", String(format: "%.2f mm", diameterMM)),
             row("R", String(format: "%.1f mΩ/m", resistanceMilliOhmM)),
             row("Chassis max", String(format: "%.1f A", limit)),
-            row("Your load", String(format: "%.1f A %@", current, current <= limit ? "OK" : "OVER"))
+            row("Your load", String(format: "%.1f A %@", current, current <= limit ? String(localized: "OK") : String(localized: "OVER")))
         ]
     }
 
@@ -1582,7 +1582,7 @@ private enum DeepToolMath {
             row("Turns", "\(turns)"),
             row("Actual L", String(format: "%.2f µH", actual)),
             row("AL", String(format: "%.1f %@", core.1, core.2 ? "mH/1k t" : "µH/100t")),
-            row("Wire approx", String(format: "%.0f cm + lead", Double(turns) * core.3 / 10))
+            row("Wire approx", String(format: String(localized: "%.0f cm + lead"), Double(turns) * core.3 / 10))
         ]
     }
 
@@ -1618,7 +1618,7 @@ private enum DeepToolMath {
             row("LOS height", String(format: "%.0f m", los), "at obstruction"),
             row("Obstruction", String(format: "%.0f m", terr), "incl Earth bulge"),
             row("Clearance", String(format: "%.0f m", clearance)),
-            row("Fresnel F1", String(format: "%.0f m", fresnel), String(format: "need 60%%: %.0f m", 0.6*fresnel)),
+            row("Fresnel F1", String(format: "%.0f m", fresnel), String(format: String(localized: "need 60%%: %.0f m"), 0.6*fresnel)),
             row("Earth bulge", String(format: "%.0f m", bulge), "4/3 Earth"),
             row("Verdict", clear ? "clear (60% Fresnel)" : clearance >= 0 ? "grazing" : "blocked")
         ]
@@ -1643,7 +1643,7 @@ private enum DeepToolMath {
             row("Rate at TCA", String(format: "%.1f Hz/s", f*rateTCA/cKmS)),
             row("per MHz", String(format: "±%.1f Hz", 1e6*rrMax/cKmS)),
             row("Max LOS vel", String(format: "%.3f km/s", rrMax)),
-            row("Period", String(format: "%.1f min", 2*Double.pi/w/60)),
+            row("Period", String(format: String(localized: "%.1f min"), 2*Double.pi/w/60)),
             row("Horizon range", String(format: "%.0f km", rhoH))
         ]
     }
@@ -1656,8 +1656,8 @@ private enum DeepToolMath {
         let tt = Double.pi*sqrt(pow(at,3)/muKm)/60
         let plane = 2*v2*sin(abs(planeDeg)*Double.pi/360)
         let ad = 0.5*(r1 + earthKm + 60), deorbit = v1 - sqrt(muKm*(2/r1-1/ad))
-        var out = [row("Hohmann Δv1", String(format:"%.1f m/s",dv1*1000)), row("Hohmann Δv2",String(format:"%.1f m/s",dv2*1000)), row("Total",String(format:"%.1f m/s",(dv1+dv2)*1000)), row("Transfer t",String(format:"%.1f min",tt))]
-        if abs(planeDeg) > 0 { out.append(row("Plane change",String(format:"%.0f m/s @alt2",plane*1000))) }
+        var out = [row("Hohmann Δv1", String(format:"%.1f m/s",dv1*1000)), row("Hohmann Δv2",String(format:"%.1f m/s",dv2*1000)), row("Total",String(format:"%.1f m/s",(dv1+dv2)*1000)), row("Transfer t",String(format: String(localized: "%.1f min"),tt))]
+        if abs(planeDeg) > 0 { out.append(row("Plane change",String(format: String(localized: "%.0f m/s @alt2"),plane*1000))) }
         out.append(row("Deorbit",String(format:"%.1f m/s →60 km",deorbit*1000)))
         return out
     }
@@ -1673,7 +1673,7 @@ private enum DeepToolMath {
         guard alt > 0, freq > 0 else { return [row("error","need altitude & frequency > 0")] }
         func range(_ el: Double) -> Double { let e=el*Double.pi/180,se=sin(e); return sqrt(earthKm*earthKm*se*se+2*earthKm*alt+alt*alt)-earthKm*se }
         let r0=range(0); var out:[ToolResult]=[]
-        for el in [0.0,10,20,30,45,60,90] { let m=margin0+20*log10(r0/range(el)); out.append(row(String(format:"%2.0f° el",el),String(format:"%+.1f dB",m),el==0 ? "horizon" : el==90 ? "overhead (TCA)" : "")) }
+        for el in [0.0,10,20,30,45,60,90] { let m=margin0+20*log10(r0/range(el)); out.append(row(String(format: String(localized: "%2.0f° el"),el),String(format:"%+.1f dB",m),el==0 ? "horizon" : el==90 ? "overhead (TCA)" : "")) }
         out.append(row("AOS→TCA gain",String(format:"%.1f dB",20*log10(r0/range(90)))))
         return out
     }
@@ -1682,7 +1682,7 @@ private enum DeepToolMath {
         let presets=[("Quiet (10 TECU)",10.0),("Moderate (30)",30.0),("Storm (80)",80.0)]
         let p=presets[max(0,min(presets.count-1,condition))],tec=p.1*1e16,b=4e-5
         func turns(_ hz:Double)->Double{2.36e4*b*tec/(hz*hz)/(2*Double.pi)}
-        return [row("Condition",p.0),row("Rotations",String(format:"%.1f @ entered f",turns(freqMHz*1e6))),row("@ 146 MHz",String(format:"%.1f turns",turns(146e6))),row("@ 437 MHz",String(format:"%.2f turns",turns(437e6))),row("CP wrong hand","> 20 dB","use CP on linear sats")]
+        return [row("Condition",p.0),row("Rotations",String(format: String(localized: "%.1f @ entered f"),turns(freqMHz*1e6))),row("@ 146 MHz",String(format: String(localized: "%.1f turns"),turns(146e6))),row("@ 437 MHz",String(format: String(localized: "%.2f turns"),turns(437e6))),row("CP wrong hand","> 20 dB","use CP on linear sats")]
     }
 
     /// Rotate a 3-vector from J2000 (GCRF) to TEME at `epoch` using IAU76
@@ -1775,12 +1775,12 @@ private enum DeepToolMath {
         return [
             row("Semi-major a",String(format:"%.1f km",a)),
             row("Eccentricity",String(format:"%.6f",ecc)),
-            row("Inclination",String(format:"%.4f deg",incl)),
-            row("RAAN",String(format:"%.4f deg",raan)),
-            row("Arg perigee",String(format:"%.4f deg",argp)),
-            row("Mean anomaly",String(format:"%.4f deg",meanAnomaly)),
-            row("Mean motion",String(format:"%.8f rev/day",meanMotion)),
-            row("Period",String(format:"%.2f min",1440/meanMotion)),
+            row("Inclination",String(format: String(localized: "%.4f deg"),incl)),
+            row("RAAN",String(format: String(localized: "%.4f deg"),raan)),
+            row("Arg perigee",String(format: String(localized: "%.4f deg"),argp)),
+            row("Mean anomaly",String(format: String(localized: "%.4f deg"),meanAnomaly)),
+            row("Mean motion",String(format: String(localized: "%.8f rev/day"),meanMotion)),
+            row("Period",String(format: String(localized: "%.2f min"),1440/meanMotion)),
             row("Apogee",String(format:"%.1f km",a*(1+ecc)-earthKm),"altitude"),
             row("Perigee",String(format:"%.1f km",a*(1-ecc)-earthKm),"altitude"),
             row("note","osculating elements","SGP4 wants mean elements")
@@ -1834,7 +1834,7 @@ private enum DeepToolMath {
         var notes:[String]=[];var ok=true
         if r<6500{notes.append("position is inside Earth — meters?");ok=false}else if r>500000{notes.append("position beyond cislunar space — check units");ok=false}
         if v<0.5{notes.append("velocity very low — m/s rather than km/s?");ok=false}else if v>15{notes.append("velocity exceeds escape — check units");ok=false}
-        if ok && !(0.5<ratio && ratio<1.45){notes.append(String(format:"speed is %.2fx circular; highly eccentric or inconsistent",ratio))}
+        if ok && !(0.5<ratio && ratio<1.45){notes.append(String(format: String(localized: "speed is %.2fx circular; highly eccentric or inconsistent"),ratio))}
         if notes.isEmpty{notes=["vector looks self-consistent"]}
         var out=[row("Radius",String(format:"%.1f km",r)),row("Speed",String(format:"%.3f km/s",v)),row("Circular speed",String(format:"%.3f km/s",circ),"at this radius"),row("Speed ratio",String(format:"%.3f",ratio),"1.0 = circular"),row("Plausible",ok && 0.5<ratio && ratio<1.45 ? "yes":"NO")]
         out += notes.map{row("",$0)};return out
@@ -1852,7 +1852,7 @@ private enum DeepToolMath {
         let ts=teq(1),te=teq(0),period=2*Double.pi*sqrt(pow(earthKm+h,3)/muKm),heat=m*cp,eclStart=period*(1-eclipseFrac),steps=240,dt=period/Double(steps)
         var t=ts,tmin=t,tmax=t
         for orbit in 0..<2{var tt=0.0;for _ in 0..<steps{let sun=tt<eclStart ? 1.0:0.0,qout=e*sigma*total*pow(t,4);t+=(qin(sun)-qout)/heat*dt;t=max(3,t);if orbit==1{tmin=min(tmin,t);tmax=max(tmax,t)};tt+=dt}}
-        return [row("Beta angle",String(format:"%+.1f°",beta)),row("Eclipse fraction",String(format:"%.1f %%",eclipseFrac*100),eclipseFrac==0 ? "continuous sun":""),row("Orbit period",String(format:"%.1f min",period/60)),row("Radiating area",String(format:"%.4f m²",total)),row("Sun-facing area",String(format:"%.4f m²",sunArea),attitude==1 ? "Sun-pointing":"Tumbling"),row("Sunlit equilibrium",String(format:"%.0f °C",ts-273.15)),row("Eclipse equilibrium",String(format:"%.0f °C",te-273.15)),row("Transient min",String(format:"%.0f °C",tmin-273.15)),row("Transient max",String(format:"%.0f °C",tmax-273.15)),row("Mean / swing",String(format:"%.0f °C / %.0f °C",0.5*(tmin+tmax)-273.15,tmax-tmin)),row("model","first-order, single node","not flight analysis")]
+        return [row("Beta angle",String(format:"%+.1f°",beta)),row("Eclipse fraction",String(format:"%.1f %%",eclipseFrac*100),eclipseFrac==0 ? "continuous sun":""),row("Orbit period",String(format: String(localized: "%.1f min"),period/60)),row("Radiating area",String(format:"%.4f m²",total)),row("Sun-facing area",String(format:"%.4f m²",sunArea),attitude==1 ? "Sun-pointing":"Tumbling"),row("Sunlit equilibrium",String(format:"%.0f °C",ts-273.15)),row("Eclipse equilibrium",String(format:"%.0f °C",te-273.15)),row("Transient min",String(format:"%.0f °C",tmin-273.15)),row("Transient max",String(format:"%.0f °C",tmax-273.15)),row("Mean / swing",String(format:"%.0f °C / %.0f °C",0.5*(tmin+tmax)-273.15,tmax-tmin)),row("model","first-order, single node","not flight analysis")]
     }
 
     static func charLookup(_ raw: Double) -> [ToolResult] {
@@ -1861,7 +1861,7 @@ private enum DeepToolMath {
         let figs=["NUL","3","LF","-","SP","BEL","8","7","CR","$","4","'",",","!",":","(","5","\"",")","2","#","6","0","1","9","?","&","FIGS",".","/",";","LTRS"]
         let morse:[Character:String] = ["A":".-","B":"-...","C":"-.-.","D":"-..","E":".","F":"..-.","G":"--.","H":"....","I":"..","J":".---","K":"-.-","L":".-..","M":"--","N":"-.","O":"---","P":".--.","Q":"--.-","R":".-.","S":"...","T":"-","U":"..-","V":"...-","W":".--","X":"-..-","Y":"-.--","Z":"--..","0":"-----","1":".----","2":"..---","3":"...--","4":"....-","5":".....","6":"-....","7":"--...","8":"---..","9":"----."]
         var out=[row("Hex",String(format:"0x%02X",value)),row("Decimal","\(value)"),row("Octal",String(value,radix:8).prefix(1)=="0" ? String(value,radix:8):"0o"+String(value,radix:8)),row("Binary",String(value,radix:2).leftPadded(to:8,with:"0"))]
-        let ascii:String;if value<33{ascii=controls[value]+" (control)"}else if value==127{ascii="DEL (control)"}else if value<127{ascii=String(UnicodeScalar(value)!)}else{ascii="(not 7-bit ASCII)"};out.append(row("ASCII",ascii))
+        let ascii:String;if value<33{ascii=String(format: String(localized: "%@ (control)"), controls[value])}else if value==127{ascii=String(format: String(localized: "%@ (control)"), "DEL")}else if value<127{ascii=String(UnicodeScalar(value)!)}else{ascii="(not 7-bit ASCII)"};out.append(row("ASCII",ascii))
         if value>32,value<127,let m=morse[Character(String(UnicodeScalar(value)!).uppercased())]{out.append(row("Morse",m))}
         if value<32{out.append(row("ITA2 letters",ltrs[value]));out.append(row("ITA2 figures",figs[value]))}
         let hi=value>>4,lo=value&0xf;out.append(row("BCD",hi<10 && lo<10 ? "\(hi)\(lo)":"invalid (nibble > 9)"));return out
@@ -1890,8 +1890,8 @@ private enum DeepToolMath {
         let negative=cleaned.hasPrefix("-"),body=negative ? String(cleaned.dropFirst()):cleaned,lower=body.lowercased();let radix:Int;let digits:String
         if lower.hasPrefix("0x"){radix=16;digits=String(lower.dropFirst(2))}else if lower.hasPrefix("0b"){radix=2;digits=String(lower.dropFirst(2))}else if lower.hasPrefix("0o"){radix=8;digits=String(lower.dropFirst(2))}else{radix=[10,16,2,8][max(0,min(3,base))];digits=lower}
         guard let parsed=Int64(digits,radix:radix) else{return[row("error","not a valid value")]};let signed=negative ? -parsed:parsed,w=[8,16,32,64].contains(width) ? width:32,mask=w==64 ? UInt64.max:(UInt64(1)<<UInt64(w))-1,uv=UInt64(bitPattern:signed)&mask,bits=String(uv,radix:2).leftPadded(to:w,with:"0"),grouped=stride(from:0,to:w,by:4).map{String(bits.dropFirst($0).prefix(4))}.joined(separator:" ")
-        var out=[row("Decimal","\(signed)"),row("Hex","0x"+String(uv,radix:16).uppercased()),row("Octal","0o"+String(uv,radix:8)),row("Binary","0b"+(String(uv,radix:2))),row("Grouped",grouped,"\(w)-bit"),row("Bits set","\(uv.nonzeroBitCount)","population count")]
-        if signed<0{out.append(row("Two's complement","0x"+String(uv,radix:16).uppercased(),"at \(w) bits"))};return out
+        var out=[row("Decimal","\(signed)"),row("Hex","0x"+String(uv,radix:16).uppercased()),row("Octal","0o"+String(uv,radix:8)),row("Binary","0b"+(String(uv,radix:2))),row("Grouped",grouped,String(localized: "\(w)-bit")),row("Bits set","\(uv.nonzeroBitCount)","population count")]
+        if signed<0{out.append(row("Two's complement","0x"+String(uv,radix:16).uppercased(),String(localized: "at \(w) bits")))};return out
     }
 }
 
@@ -1955,7 +1955,7 @@ extension BenchTools {
     static let deepParity2Tools: [ToolDefinition] = [
         .init(id:"sciCalc",category:"General",name:"Scientific calculator",description:"Infix evaluator (degrees). Trig/inverse/hyperbolic, ln/log/log2/exp, sqrt/cbrt, fact/ncr/npr, sign/mod/hypot/min/max; constants pi,e,c,kb,Re,mu,g0; and RF/orbit helpers: fspl, dop, lam/fq, dipole, db/undb, dbm2w/w2dbm, dbd/dbi, swr2rl/rl2swr/mml, nf2t/t2nf, porb/vorb/fpr/aorb, slant, dgain.",fields:[.init(id:"expression",label:"Expression",defaultValue:0,unit:"",isText:true,defaultText:"porb(500)")]),
         .init(id:"programmer",category:"General",name:"Programmer calc (hex/bin)",description:"Decimal/hex/binary/octal conversion, popcount and two's-complement view.",fields:[.init(id:"value",label:"Value",defaultValue:255,unit:"",isText:true,defaultText:"255"),.init(id:"base",label:"Input base",defaultValue:0,unit:"",choices:["decimal","hex","binary","octal"]),.init(id:"width",label:"Width",defaultValue:2,unit:"bits",choices:["8","16","32","64"])]),
-        .init(id:"unitConverter",category:"General",name:"Unit converter",description:"Length, mass, power, frequency, speed, angle and temperature conversions.",fields:[.init(id:"value",label:"Value",defaultValue:1,unit:""),.init(id:"family",label:"Family",defaultValue:0,unit:"",choices:DeepToolMath.unitFamilies.map{$0.0}),.init(id:"from",label:"From",defaultValue:0,unit:"",choices:["m","km","cm","mm","in","ft","yd","mi","nmi"]),.init(id:"to",label:"To",defaultValue:1,unit:"",choices:["m","km","cm","mm","in","ft","yd","mi","nmi"])]),
+        .init(id:"unitConverter",category:"General",name:"Unit converter",description:"Length, mass, power, frequency, speed, angle and temperature conversions.",fields:[.init(id:"value",label:"Value",defaultValue:1,unit:""),.init(id:"family",label:"Family",defaultValue:0,unit:"",choices:DeepToolMath.unitFamilies.map{$0.0}),.init(id:"from",label:"Source unit",defaultValue:0,unit:"",choices:["m","km","cm","mm","in","ft","yd","mi","nmi"]),.init(id:"to",label:"Target unit",defaultValue:1,unit:"",choices:["m","km","cm","mm","in","ft","yd","mi","nmi"])]),
         .init(id:"charLookup",category:"General",name:"Character / byte lookup",description:"Byte value in four bases, ASCII, Morse, ITA2 and BCD.",fields:[.init(id:"value",label:"Byte value",defaultValue:65,unit:"")]),
         .init(id:"dxccLookup",category:"General",name:"DXCC entity lookup",description:"Offline lookup over all 340 bundled DXCC entity reference points.",fields:[.init(id:"query",label:"Prefix or name",defaultValue:0,unit:"",isText:true,defaultText:"JA")]),
         .init(id:"gridConvert",category:"General",name:"Grid ↔ lat/lon",description:"Convert a Maidenhead locator to latitude/longitude, or “lat,lon” to a 6-character grid square.",fields:[.init(id:"loc",label:"Grid or lat,lon",defaultValue:0,unit:"",isText:true,defaultText:"FM18")]),
@@ -2025,12 +2025,12 @@ extension BenchTools {
         case "terrestrialBudget": return DeepToolMath.terrestrialBudget(txPowerW:v("power",25),txGain:v("txgain",6),rxGain:v("rxgain",6),lineLoss:v("loss",2),freqMHz:v("freq",146),distanceKm:v("distance",50))
         case "terrainLOS": return DeepToolMath.terrainLOS(pathKm:v("path",30),obstructionM:v("obs",200),atKm:v("at",15),txHAAT:v("txh",10),rxHAAT:v("rxh",10),freqMHz:v("freq",146),txGround:v("txg",100),rxGround:v("rxg",100))
         case "dopplerBudget": return DeepToolMath.dopplerBudget(apogeeKm:v("ap",550),perigeeKm:v("pe",550),freqMHz:v("freq",435.5))
-        case "orbitLifetime": let r=OrbitDecayModel.estimate(meanMotion:v("mm",15.5),ecc:v("ecc",0.0004),bstar:v("bstar",0.00025),ndot:v("ndot",0.0001),solar:Int(v("solar",1))); let life=r.0<0 ? "no usable data" : r.0.isInfinite ? "effectively stable" : r.0<365.25 ? String(format:"%.0f days",r.0):String(format:"%.1f years",r.0/365.25); return [.init(label:"Lifetime",value:life,note:""),.init(label:"Anchor",value:r.1.label,note:r.1 == .observedNdot ? "measured":"modeled"),.init(label:"Solar activity",value:["low","mean","high"][max(0,min(2,Int(v("solar",1))))],note:""),.init(label:"25-year rule",value:(!r.0.isInfinite && r.0>=0 && r.0<=25*365.25) ? "OK":"EXCEEDS",note:""),.init(label:"5-year rule",value:(!r.0.isInfinite && r.0>=0 && r.0<=5*365.25) ? "OK":"EXCEEDS",note:"")]
+        case "orbitLifetime": let r=OrbitDecayModel.estimate(meanMotion:v("mm",15.5),ecc:v("ecc",0.0004),bstar:v("bstar",0.00025),ndot:v("ndot",0.0001),solar:Int(v("solar",1))); let life=r.0<0 ? "no usable data" : r.0.isInfinite ? "effectively stable" : r.0<365.25 ? String(format: String(localized: "%.0f days"),r.0):String(format: String(localized: "%.1f years"),r.0/365.25); return [.init(label:"Lifetime",value:life,note:""),.init(label:"Decay estimate basis",value:r.1.label,note:r.1 == .observedNdot ? "measured":"modeled"),.init(label:"Solar activity",value:["low","mean","high"][max(0,min(2,Int(v("solar",1))))],note:""),.init(label:"25-year rule",value:(!r.0.isInfinite && r.0>=0 && r.0<=25*365.25) ? "OK":"EXCEEDS",note:""),.init(label:"5-year rule",value:(!r.0.isInfinite && r.0>=0 && r.0<=5*365.25) ? "OK":"EXCEEDS",note:"")]
         case "debrisCompliance":
             let pe=v("pe",550),ap=max(v("ap",550),pe),mass=v("mass",4),area=v("area",0.03),cd=v("cd",2.2),sol=Int(v("solar",1))
             let d=OrbitDecayModel.lifetimeFromArea(perigeeAltKm:pe,apogeeAltKm:ap,massKg:mass,areaM2:area,cd:cd,solar:sol)
             let bc = (cd>0 && area>0) ? mass/(cd*area) : 0
-            let life = d<0 ? "insufficient input" : d.isInfinite ? "> 100 years (effectively stable)" : d<365.25 ? String(format:"%.0f days",d) : String(format:"%.1f years",d/365.25)
+            let life = d<0 ? "insufficient input" : d.isInfinite ? "> 100 years (effectively stable)" : d<365.25 ? String(format: String(localized: "%.0f days"),d) : String(format: String(localized: "%.1f years"),d/365.25)
             let finite = d>=0 && !d.isInfinite
             return [.init(label:"Ballistic coeff m/(Cd·A)",value:String(format:"%.1f kg/m²",bc),note:"higher decays slower"),
                     .init(label:"Est. post-mission lifetime",value:life,note:d.isInfinite ? "no natural reentry within 100 yr":""),
@@ -2044,7 +2044,7 @@ extension BenchTools {
         case "stateVector": return DeepToolMath.stateVector(rx:v("rx"),ry:v("ry"),rz:v("rz"),vx:v("vx"),vy:v("vy"),vz:v("vz"),frame:Int(v("frame")),epoch:Date())
         case "stateSanity": return DeepToolMath.stateSanity(rx:v("rx"),ry:v("ry"),rz:v("rz"),vx:v("vx"),vy:v("vy"),vz:v("vz"))
         case "orbitalThermal": return DeepToolMath.orbitalThermal(alt:v("alt",550),units:v("units",3),mass:v("mass",4),alpha:v("alpha",0.35),epsilon:v("eps",0.85),power:v("power",2),beta:v("beta"),attitude:Int(v("attitude")))
-        case "linkMargin": let alt=v("alt",500),freq=v("freq",145.8),sens=v("sens",-120);guard alt>0,freq>0 else{return [.init(label:"error",value:"need altitude/frequency > 0",note:"")]};func range(_ el:Double)->Double{let e=el*Double.pi/180,se=sin(e);return sqrt(DeepToolMath.earthKm*DeepToolMath.earthKm*se*se+2*DeepToolMath.earthKm*alt+alt*alt)-DeepToolMath.earthKm*se};return [0.0,10,20,30,45,60,90].map{el in let rng=range(el),loss=32.44+20*log10(rng)+20*log10(freq),rx = -loss,margin=rx-sens;return .init(label:String(format:"%.0f° elevation",el),value:String(format:"%.1f dBm",rx),note:String(format:"%+.1f dB margin, %.0f km",margin,rng))}
+        case "linkMargin": let alt=v("alt",500),freq=v("freq",145.8),sens=v("sens",-120);guard alt>0,freq>0 else{return [.init(label:"error",value:"need altitude/frequency > 0",note:"")]};func range(_ el:Double)->Double{let e=el*Double.pi/180,se=sin(e);return sqrt(DeepToolMath.earthKm*DeepToolMath.earthKm*se*se+2*DeepToolMath.earthKm*alt+alt*alt)-DeepToolMath.earthKm*se};return [0.0,10,20,30,45,60,90].map{el in let rng=range(el),loss=32.44+20*log10(rng)+20*log10(freq),rx = -loss,margin=rx-sens;return .init(label:String(format: String(localized: "%.0f° elevation"),el),value:String(format:"%.1f dBm",rx),note:String(format: String(localized: "%+.1f dB margin, %.0f km"),margin,rng))}
         default:return nil
         }
     }

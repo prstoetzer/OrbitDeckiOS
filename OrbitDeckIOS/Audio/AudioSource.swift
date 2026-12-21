@@ -72,10 +72,10 @@ enum AudioError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .noDevice: "No audio interface is available. Connect a USB audio interface or a network-audio radio."
-        case .sessionFailed(let m): "Could not configure the audio session: \(m)"
-        case .engineFailed(let m): "Could not start the audio engine: \(m)"
-        case .notSupported: "This audio source does not support that operation."
+        case .noDevice: String(localized: "No audio interface is available. Connect a USB audio interface or a network-audio radio.")
+        case .sessionFailed(let m): String(localized: "Could not configure the audio session: \(m)")
+        case .engineFailed(let m): String(localized: "Could not start the audio engine: \(m)")
+        case .notSupported: String(localized: "This audio source does not support that operation.")
         }
     }
 }

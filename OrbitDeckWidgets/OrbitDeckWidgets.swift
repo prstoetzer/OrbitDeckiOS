@@ -393,7 +393,8 @@ private struct ShownPass {
     /// pair stays true after the timer has stopped at 0:00.
     var countdownLabel: String {
         guard let target else { return "" }
-        return "\(phase == .up ? "LOS" : "AOS") \(PassPhase.clock(target, utc: utc))"
+        let time = PassPhase.clock(target, utc: utc)
+        return phase == .up ? String(localized: "LOS \(time)") : String(localized: "AOS \(time)")
     }
 
     var timerColor: Color { stale ? .secondary : phase.color }
@@ -410,33 +411,35 @@ private struct ShownPass {
     /// "rises at 14:05 UTC" or "overhead, sets at 14:16 UTC": no relative times,
     /// which would turn false between redraws.
     var spokenTiming: String {
-        guard let pass else { return "no more planned passes" }
+        guard let pass else { return String(localized: "No more planned passes") }
         let timing = switch phase {
-        case .upcoming: "rises at \(PassPhase.spokenClock(pass.aos, utc: utc))"
-        case .up, .ended: "overhead, sets at \(PassPhase.spokenClock(pass.los, utc: utc))"
+        case .upcoming: String(localized: "Acquires signal at \(PassPhase.spokenClock(pass.aos, utc: utc))")
+        case .up, .ended: String(localized: "Loses signal at \(PassPhase.spokenClock(pass.los, utc: utc))")
         }
-        return stale ? "last known pass, \(timing)" : timing
+        return stale ? String(localized: "Last known pass, \(timing)") : timing
     }
 
     /// Elevation, directions, set time, what follows, and the stale or ended hint.
     var spokenDetail: String {
-        guard let pass else { return "No more planned passes. Open OrbitDeck to plan more." }
-        var parts = ["maximum elevation \(Int(pass.maxElevation.rounded())) degrees"]
-        if let az = pass.aosAzimuth, phase == .upcoming { parts.append("rises in the \(PassPhase.spokenCompass(az))") }
-        var sets = "sets at \(PassPhase.spokenClock(pass.los, utc: utc))"
-        if let az = pass.losAzimuth { sets += " in the \(PassPhase.spokenCompass(az))" }
-        parts.append(sets)
+        guard let pass else { return String(localized: "No more planned passes. Open OrbitDeck to plan more.") }
+        var parts = [String(localized: "Maximum elevation \(Int(pass.maxElevation.rounded())) degrees")]
+        if let az = pass.aosAzimuth, phase == .upcoming {
+            parts.append(String(localized: "Acquires signal toward \(PassPhase.spokenCompass(az))"))
+        }
+        if let az = pass.losAzimuth {
+            parts.append(String(localized: "Loses signal toward \(PassPhase.spokenCompass(az))"))
+        }
         if stale {
-            parts.append("may be out of date, open OrbitDeck to update")
+            parts.append(String(localized: "Pass prediction may be out of date. Open OrbitDeck to update."))
         } else if let next {
-            parts.append("then \(PassPhase.shortName(next.satellite)) at \(PassPhase.spokenClock(next.start, utc: utc))")
+            parts.append(String(localized: "Then \(PassPhase.shortName(next.satellite)) at \(PassPhase.spokenClock(next.start, utc: utc))"))
         }
         return parts.joined(separator: ", ")
     }
 
     /// Everything, for the views read as one element.
     var spokenSummary: String {
-        guard pass != nil else { return "OrbitDeck, no more planned passes. Open OrbitDeck to plan more." }
+        guard pass != nil else { return String(localized: "OrbitDeck, no more planned passes. Open OrbitDeck to plan more.") }
         return "\(spokenName), \(spokenTiming), \(spokenDetail)"
     }
 }
@@ -511,7 +514,9 @@ private enum PassPhase {
 
     /// 16-point compass name for an azimuth, e.g. 30 → "NNE".
     static func compass(_ azimuth: Double) -> String {
-        points[pointIndex(azimuth)]
+        let point = points[pointIndex(azimuth)]
+        let key = "compass.\(point)"
+        return Bundle.main.localizedString(forKey: key, value: point, table: nil)
     }
 
     /// The same point spelled out for VoiceOver, e.g. 30 → "north-northeast".
@@ -519,7 +524,8 @@ private enum PassPhase {
         let names: [String] = ["north", "north-northeast", "northeast", "east-northeast", "east", "east-southeast",
                      "southeast", "south-southeast", "south", "south-southwest", "southwest", "west-southwest",
                      "west", "west-northwest", "northwest", "north-northwest"]
-        return names[pointIndex(azimuth)]
+        let name = names[pointIndex(azimuth)]
+        return Bundle.main.localizedString(forKey: "spokenCompass.\(points[pointIndex(azimuth)])", value: name, table: nil)
     }
 }
 
@@ -673,7 +679,7 @@ private struct PassTimesLine: View {
             if let pass = shown.pass {
                 let aos = PassPhase.clock(pass.aos, utc: shown.utc)
                 let los = PassPhase.clock(pass.los, utc: shown.utc)
-                let max = "max \(Int(pass.maxElevation.rounded()))°"
+                let max = String(localized: "max \(Int(pass.maxElevation.rounded()))°")
                 if let aosAz = pass.aosAzimuth, let losAz = pass.losAzimuth {
                     ViewThatFits(in: .horizontal) {
                         Text("AOS \(aos) \(PassPhase.compass(aosAz)) · \(max) · LOS \(los) \(PassPhase.compass(losAz))")
@@ -759,12 +765,12 @@ private struct PassFooterLine: View {
                 PassStaleHint()
             } else if let pass = shown.pass {
                 let reason = if let switchAt = pass.switchAt {
-                    "Auto switch \(PassPhase.clock(switchAt, utc: shown.utc))"
+                    String(localized: "Auto switch \(PassPhase.clock(switchAt, utc: shown.utc))")
                 } else {
-                    shown.source == .priority ? "Priority satellite" : "Favorite pass"
+                    shown.source == .priority ? String(localized: "Priority satellite") : String(localized: "Favorite pass")
                 }
                 if let next = shown.next {
-                    let then = "Then \(PassPhase.shortName(next.satellite)) \(PassPhase.clock(next.start, utc: shown.utc))"
+                    let then = String(localized: "Then \(PassPhase.shortName(next.satellite)) \(PassPhase.clock(next.start, utc: shown.utc))")
                     ViewThatFits(in: .horizontal) {
                         Text("\(reason) · \(then)")
                         Text(then)

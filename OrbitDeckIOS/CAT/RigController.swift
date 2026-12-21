@@ -27,7 +27,7 @@ final class RigController: ObservableObject {
     }
     @Published var connected = false
     @Published var connecting = false
-    @Published var statusText = "Not connected."
+    @Published var statusText = String(localized: "Not connected.")
     @Published var errorText = ""
     /// Live corrected dials (real, transverter-inclusive) for the Home card.
     @Published var downlinkDialHz: Int64 = 0
@@ -113,16 +113,16 @@ final class RigController: ObservableObject {
         var hint: String?
 
         var stateText: String {
-            if connecting { return "Connecting…" }
+            if connecting { return String(localized: "Connecting…") }
             if let error { return error }
-            if connected { return "Connected" }
-            return "Not connected"
+            if connected { return String(localized: "Connected") }
+            return String(localized: "Not connected")
         }
         /// e.g. "IC-705 · Icom network (Wi-Fi)" or "TH-D75 · BLE — downlink".
         var title: String {
             var s = "\(radioName) · \(transport.label)"
-            if split { s += " — split VFO" }
-            else if leg != .both { s += " — \(leg == .uplink ? "uplink" : "downlink")" }
+            if split { s += " — \(String(localized: "split VFO"))" }
+            else if leg != .both { s += " — \(leg == .uplink ? String(localized: "Uplink") : String(localized: "Downlink"))" }
             return s
         }
     }
@@ -420,7 +420,7 @@ final class RigController: ObservableObject {
                 }
             })
             lifecycleObservers.append(nc.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.unkeyBeforeTermination(reason: "OrbitDeck is quitting") }
+                MainActor.assumeIsolated { self?.unkeyBeforeTermination(reason: String(localized: "OrbitDeck is quitting")) }
             })
         }
         // Persist CAT config in its own UserDefaults key, NOT in store.preferences:
@@ -444,14 +444,14 @@ final class RigController: ObservableObject {
         guard !connecting, !connected else { return }
         // The exit sequence of a just-requested disconnect is still talking to the old
         // links; connecting now would let its teardown remove the new ones.
-        guard !disconnecting else { statusText = "Disconnecting…"; return }
+        guard !disconnecting else { statusText = String(localized: "Disconnecting…"); return }
         // The self-test has its own link to the radio; two would talk over each other.
-        guard !selfTestRunning else { errorText = "Wait for the radio self-test to finish."; return }
+        guard !selfTestRunning else { errorText = String(localized: "Wait for the radio self-test to finish."); return }
         guard config.isConfigured, let slot0 = config.slots.first, let spec0 = slot0.spec else {
-            errorText = "Configure a radio first."; return
+            errorText = String(localized: "Configure a radio first."); return
         }
         if let problem = stationProblem() { statuses.removeAll(); errorText = problem; return }
-        connecting = true; wantConnection = true; errorText = ""; statusText = "Connecting…"
+        connecting = true; wantConnection = true; errorText = ""; statusText = String(localized: "Connecting…")
         persist()
 
         // Build the link list. Slot 0 is the primary radio; slot 1 (dual) is uplink.
@@ -512,7 +512,7 @@ final class RigController: ObservableObject {
                         ODLog.shared.log("connect failed [\(statuses[i].radioName)]: \(errorText)", category: "cat")
                         if statuses[i].transport == .bleicom,
                            err as? IComBLESerialTransport.BLEError == .accessNotGranted {
-                            statuses[i].hint = "Hint: Pairing for the first time, or since updating to OrbitDeck 1.2? On the radio, delete any old “ORBITDECK APP” entry, go to Menu > Set > Bluetooth Set > Pairing Reception and then try to connect again."
+                            statuses[i].hint = String(localized: "Hint: Pairing for the first time, or since updating to OrbitDeck 1.2? On the radio, delete any old “ORBITDECK APP” entry, go to Menu > Set > Bluetooth Set > Pairing Reception and then try to connect again.")
                         }
                     } else {
                         statuses[i].connected = true
@@ -527,7 +527,7 @@ final class RigController: ObservableObject {
                 if let problem = flexEngageError {
                     connecting = false; connected = false
                     errorText = problem
-                    statusText = "Connection failed."
+                    statusText = String(localized: "Connection failed.")
                     if let i = links.firstIndex(where: { $0.spec.family == .flex }), i < statuses.count {
                         statuses[i].connected = false; statuses[i].error = problem
                     }
@@ -544,18 +544,18 @@ final class RigController: ObservableObject {
                         pttWarning = nil
                         ODLog.shared.log("PTT: unconfirmed unkey sent on reconnect", category: "cat")
                     } else {
-                        pttWarning = "PTT release still could not be confirmed after reconnecting. Check that the radio isn't transmitting."
+                        pttWarning = String(localized: "PTT release still could not be confirmed after reconnecting. Check that the radio isn't transmitting.")
                     }
                 }
                 connected = true; connecting = false
                 lastConnectAt = Date()
-                statusText = "Connected."
+                statusText = String(localized: "Connected.")
                 ODLog.shared.log("all radios connected; Doppler loop started", category: "cat")
                 startLoop()
             } else {
                 connecting = false; connected = false
-                errorText = statuses.compactMap(\.error).first ?? "Connection failed."
-                statusText = "Connection failed."
+                errorText = statuses.compactMap(\.error).first ?? String(localized: "Connection failed.")
+                statusText = String(localized: "Connection failed.")
                 ODLog.shared.log("connection failed: \(errorText)", category: "cat")
                 await teardown()
             }
@@ -570,22 +570,22 @@ final class RigController: ObservableObject {
         var active = [0]
         if config.twoRadios {
             guard config.slots.count > 1, config.slots[1].enabled, config.slots[1].spec != nil else {
-                return "Two radios is on, but Radio 2 (uplink) isn't set up. Turn on \"Use this radio\" and choose a model, or turn off Two radios."
+                return String(localized: "Two radios is on, but Radio 2 (uplink) isn't set up. Turn on \"Use this radio\" and choose a model, or turn off Two radios.")
             }
             active.append(1)
         }
         let ble = active.filter { config.slots[$0].transport == .ble || config.slots[$0].transport == .bleicom }
         for i in ble where UUID(uuidString: config.slots[i].bleIdentifier) == nil {
-            let which = config.twoRadios ? "Radio \(i + 1)" : "the radio"
-            return "Choose a BLE device for \(which) in Rig Control settings."
+            let which = config.twoRadios ? String(localized: "Radio \(i + 1)") : String(localized: "the radio")
+            return String(localized: "Choose a BLE device for \(which) in Rig Control settings.")
         }
         for i in active where config.slots[i].spec?.family == .flex
             && config.slots[i].host.trimmingCharacters(in: .whitespaces).isEmpty {
-            let which = config.twoRadios ? "Radio \(i + 1)" : "the FlexRadio"
-            return "Enter the IP address of \(which) in Rig Control settings (or pick it from the radios found on your network)."
+            let which = config.twoRadios ? String(localized: "Radio \(i + 1)") : String(localized: "the FlexRadio")
+            return String(localized: "Enter the IP address of \(which) in Rig Control settings (or pick it from the radios found on your network).")
         }
         if ble.count == 2, config.slots[0].bleIdentifier == config.slots[1].bleIdentifier {
-            return "Radio 1 and Radio 2 are set to the same BLE device. Each radio needs its own adapter (or its own built-in Bluetooth)."
+            return String(localized: "Radio 1 and Radio 2 are set to the same BLE device. Each radio needs its own adapter (or its own built-in Bluetooth).")
         }
         return nil
     }
@@ -599,7 +599,7 @@ final class RigController: ObservableObject {
         timer?.cancel(); timer = nil
         // Unkey first, while the links are still up: an unconditional PTT-off (whoever
         // keyed, a key in flight included) queued ahead of the exit sequence and teardown.
-        let unkeyed = beginShutdownUnkey(reason: "CAT disconnected")
+        let unkeyed = beginShutdownUnkey(reason: String(localized: "CAT disconnected"))
         networkLease = nil
         SSTVDopplerFeed.set(0)      // stop feeding a stale Doppler residual to the SSTV decoder
         // Clear `connected` BEFORE tearing the transports down: closing a socket can fire
@@ -628,7 +628,7 @@ final class RigController: ObservableObject {
             await sendIcomSatExit()
             await sendFlexExit()
             await teardown()
-            statusText = "Not connected."
+            statusText = String(localized: "Not connected.")
         }
     }
 
@@ -781,7 +781,7 @@ final class RigController: ObservableObject {
         guard connected, !reconnecting else { return }
         reconnecting = true
         // Unkey before teardown, on whatever links still carry it (see `disconnect`).
-        let unkeyed = beginShutdownUnkey(reason: "CAT link dropped")
+        let unkeyed = beginShutdownUnkey(reason: String(localized: "CAT link dropped"))
         networkLease = nil
         connected = false
         timer?.cancel(); timer = nil
@@ -791,14 +791,14 @@ final class RigController: ObservableObject {
             await teardown()
             reconnecting = false
             guard reconnectAttempts < 3 else {
-                statusText = "Connection lost."
-                errorText = "Lost the connection to the radio. Check its power/Wi-Fi/BLE and reconnect."
+                statusText = String(localized: "Connection lost.")
+                errorText = String(localized: "Lost the connection to the radio. Check its power/Wi-Fi/BLE and reconnect.")
                 statuses.removeAll(); reconnectAttempts = 0
                 ODLog.shared.log("link drop: giving up after 3 reconnect attempts", category: "cat")
                 return
             }
             reconnectAttempts += 1
-            statusText = "Connection lost — reconnecting (\(reconnectAttempts)/3)…"
+            statusText = String(localized: "Connection lost — reconnecting (\(reconnectAttempts)/3)…")
             ODLog.shared.log("link drop: reconnect attempt \(reconnectAttempts)/3", category: "cat")
             await pace(2000)
             guard wantConnection else { return }   // operator disconnected during the backoff
@@ -2071,10 +2071,10 @@ final class RigController: ObservableObject {
     var pttBlockedReason: String? {
         guard connected else { return nil }
         if links.contains(where: { $0.rxOnlyLayout }) {
-            return "Transmit disabled: the radio is set up for a receive-only (beacon/telemetry) transponder."
+            return String(localized: "Transmit disabled: the radio is set up for a receive-only (beacon/telemetry) transponder.")
         }
         if !moonTarget, let sat = trackedSatellite, let tp = transponder(for: sat), tp.uplinkCenter <= 0 {
-            return "Transmit disabled: this \(sat.name) transponder has no uplink (receive only)."
+            return String(localized: "Transmit disabled: this \(sat.name) transponder has no uplink (receive only).")
         }
         return nil
     }
@@ -2083,7 +2083,7 @@ final class RigController: ObservableObject {
     /// another owner holding the transmitter. nil = no specific reason.
     func pttRefusalReason(for owner: PTTOwner) -> String? {
         if let why = pttBlockedReason { return why }
-        if let other = ptt.holder, other != owner { return "Transmitter in use by \(other.label) — not keyed." }
+        if let other = ptt.holder, other != owner { return String(localized: "Transmitter in use by \(other.label) — not keyed.") }
         return nil
     }
 
@@ -2222,7 +2222,7 @@ final class RigController: ObservableObject {
         return { [weak self] in
             guard let self else { return }
             if await !self.ptt.finishShutdownUnkey(started, timeoutMs: 1500) {
-                let warning = "PTT release could not be confirmed (\(reason)). Check that the radio isn't still transmitting."
+                let warning = String(localized: "PTT release could not be confirmed (\(reason)). Check that the radio isn't still transmitting.")
                 self.pttWarning = warning
                 self.errorText = warning
                 ODLog.shared.log("PTT: \(warning)", category: "cat")
@@ -2384,17 +2384,18 @@ final class RigController: ObservableObject {
         // 1. Connect.
         do {
             try await transport.connect()
-            add("Connect", true, "\(slot.transport.label) link is up.")
+            let transportName = String(localized: String.LocalizationValue(slot.transport.label))
+            add(String(localized: "Connect"), true, String(localized: "\(transportName) link is up."))
         } catch {
             let hint: String
             switch slot.transport {
-            case .ble: hint = "Make sure the adapter is powered, in range, and not connected to another app. Choose it again in the BLE adapter picker if needed."
-            case .bleicom: hint = "On the radio: Menu ▸ Set ▸ Bluetooth Set ▸ Pairing Reception, then run the test again. Since OrbitDeck 1.2 the radio lists this phone by its name (usually IPHONE); delete any old “ORBITDECK APP” entry first."
-            case .network: hint = "Check the radio's IP address, control port (50001), Network Control and the User1 login."
-            case .rigctld: hint = "Check the host and port and that rigctld is running and reachable on your network."
-            case .flex: hint = "Check the FlexRadio's IP address, that it's powered on and on the same network as this iPhone, and that Local Network access is allowed for OrbitDeck in iOS Settings."
+            case .ble: hint = String(localized: "Make sure the adapter is powered, in range, and not connected to another app. Choose it again in the BLE adapter picker if needed.")
+            case .bleicom: hint = String(localized: "On the radio: Menu ▸ Set ▸ Bluetooth Set ▸ Pairing Reception, then run the test again. Since OrbitDeck 1.2 the radio lists this phone by its name (usually IPHONE); delete any old “ORBITDECK APP” entry first.")
+            case .network: hint = String(localized: "Check the radio's IP address, control port (50001), Network Control and the User1 login.")
+            case .rigctld: hint = String(localized: "Check the host and port and that rigctld is running and reachable on your network.")
+            case .flex: hint = String(localized: "Check the FlexRadio's IP address, that it's powered on and on the same network as this iPhone, and that Local Network access is allowed for OrbitDeck in iOS Settings.")
             }
-            add("Connect", false, error.localizedDescription, hint: hint)
+            add(String(localized: "Connect"), false, error.localizedDescription, hint: hint)
             await transport.disconnect()
             return
         }
@@ -2410,11 +2411,11 @@ final class RigController: ObservableObject {
         // 2. Session handshakes the controller also sends at connect.
         if spec.family == .yaesuFT736 || (spec.family == .yaesuBinary && spec.fullDuplex) {
             await sendRaw(link, CATCodec.yaesuCATOn); await pace(60)
-            add("CAT on", nil, "Sent CAT-ON (this radio needs it before it accepts commands).")
+            add(String(localized: "CAT on"), nil, String(localized: "Sent CAT-ON (this radio needs it before it accepts commands)."))
         }
         if spec.family == .kenwoodHandheld {
             for f in CATCodec.khtSession() { await sendRaw(link, f); await pace(30) }
-            add("Session", nil, "Band B set to VFO mode and made the control band.")
+            add(String(localized: "Session"), nil, String(localized: "Band B set to VFO mode and made the control band."))
         }
         if spec.family == .rigctld {
             _ = await readReply(link, maxWait: 0.05)
@@ -2423,24 +2424,24 @@ final class RigController: ObservableObject {
             let inline = CATCodec.rigctldParseChkVFO(reply)
             selfTestInline = inline
             add("rigctld", reply.isEmpty ? false : true,
-                reply.isEmpty ? "No answer to \\chk_vfo." : (inline ? "Server runs with --vfo (VFO sent inline)." : "Plain server (VFO selected with V)."),
-                hint: reply.isEmpty ? "rigctld didn't answer. Check that it's running and connected to the radio." : nil)
+                reply.isEmpty ? String(localized: "No answer to \\chk_vfo.") : (inline ? String(localized: "Server runs with --vfo (VFO sent inline).") : String(localized: "Plain server (VFO selected with V).")),
+                hint: reply.isEmpty ? String(localized: "rigctld didn't answer. Check that it's running and connected to the radio.") : nil)
         }
 
         let noReplyHint: String = {
             switch spec.family {
             case .civ:
-                return String(format: "No CI-V reply. Check the CI-V address (%02X), that the adapter's serial rate matches the radio's CI-V baud rate (%d), CI-V Transceive, and that the radio routes CI-V to the port you're using.", addr, baud)
+                return String(format: String(localized: "No CI-V reply. Check the CI-V address (%02X), that the adapter's serial rate matches the radio's CI-V baud rate (%d), CI-V Transceive, and that the radio routes CI-V to the port you're using."), addr, baud)
             case .yaesuBinary, .yaesuFT100, .yaesuVR5000, .yaesuFT736:
-                return "No reply. Check that the radio's CAT rate matches the adapter (\(baud) baud) and that the CAT cable is on the CAT jack."
+                return String(localized: "No reply. Check that the radio's CAT rate matches the adapter (\(baud) baud) and that the CAT cable is on the CAT jack.")
             case .kenwoodBase:
-                return "No reply. Check that the radio's COM rate matches the adapter (\(baud) baud) and the cable is on the COM/RS-232 port."
+                return String(localized: "No reply. Check that the radio's COM rate matches the adapter (\(baud) baud) and the cable is on the COM/RS-232 port.")
             case .kenwoodHandheld:
-                return "No reply. Check the B.B. Link pairing and that band B is in VFO mode."
+                return String(localized: "No reply. Check the B.B. Link pairing and that band B is in VFO mode.")
             case .rigctld:
-                return "No frequency from rigctld. Check that rigctld can talk to the radio (try rigctl f on that computer)."
+                return String(localized: "No frequency from rigctld. Check that rigctld can talk to the radio (try rigctl f on that computer).")
             case .flex:
-                return "No slice status from the radio. Open SmartSDR or a Maestro so the radio has a slice."
+                return String(localized: "No slice status from the radio. Open SmartSDR or a Maestro so the radio has a slice.")
             }
         }()
 
@@ -2453,18 +2454,18 @@ final class RigController: ObservableObject {
                 await sendRaw(link, CATCodec.yaesuReadFreq(spec, vfo: .plain))
                 let data = await readReply(link, maxWait: 0.5)
                 if let hz = CATCodec.yaesuParseFreq(spec, data) {
-                    add("Read frequency", true, ODFormat.frequency(Int64(hz)))
+                    add(String(localized: "Read frequency"), true, ODFormat.frequency(Int64(hz)))
                     yaesuModeByte = data.suffix(5).last
                 } else {
-                    add("Read frequency", false, data.isEmpty ? "No reply." : "Unreadable reply: \(CATCodec.hex(data))", hint: noReplyHint)
+                    add(String(localized: "Read frequency"), false, data.isEmpty ? String(localized: "No reply.") : String(localized: "Unreadable reply: \(CATCodec.hex(data))"), hint: noReplyHint)
                 }
             } else if let hz = await readLegFreq(link, leg: .downlink) {
-                add("Read frequency", true, ODFormat.frequency(Int64(hz)))
+                add(String(localized: "Read frequency"), true, ODFormat.frequency(Int64(hz)))
             } else {
-                add("Read frequency", false, "No usable reply.", hint: noReplyHint)
+                add(String(localized: "Read frequency"), false, String(localized: "No usable reply."), hint: noReplyHint)
             }
         } else {
-            add("Read frequency", nil, "\(spec.name) can't report its frequency over CAT (write-only), so the rest of the test can't confirm anything.")
+            add(String(localized: "Read frequency"), nil, String(localized: "\(spec.name) can't report its frequency over CAT (write-only), so the rest of the test can't confirm anything."))
         }
 
         // 4. Mode: read it, set the same mode back, check the acknowledgment, read again.
@@ -2474,70 +2475,70 @@ final class RigController: ObservableObject {
             await sendRaw(link, CATCodec.civReadMode(addr: addr))
             let body = CATCodec.civReply(await readReply(link, maxWait: 0.5), addr: addr, cmd: 0x04)
             let mode = body?.first.flatMap(CATCodec.civModeFromByte)
-            add("Read mode", mode != nil, mode.map { $0.label } ?? "No usable reply.", hint: mode == nil ? noReplyHint : nil)
+            add(String(localized: "Read mode"), mode != nil, mode.map { $0.label } ?? String(localized: "No usable reply."), hint: mode == nil ? noReplyHint : nil)
             // Leave the radio as found: never force a mode we didn't read back.
             guard let setMode = mode else {
-                add("Set mode", nil, "Skipped: the current mode is unknown, so it was left as is.")
+                add(String(localized: "Set mode"), nil, String(localized: "Skipped: the current mode is unknown, so it was left as is."))
                 break
             }
             await sendRaw(link, CATCodec.civSetMode(spec, addr: addr, mode: setMode))
             switch CATCodec.civAck(await readReply(link, maxWait: 0.5), addr: addr) {
-            case true?: add("Set mode (\(setMode.label))", true, "Radio answered OK (FB).")
-            case false?: add("Set mode (\(setMode.label))", false, "Radio answered NG (FA).",
-                             hint: "The radio rejected the mode command. Some rigs refuse it in memory/satellite mode, or reject the filter byte — try VFO mode on the radio.")
-            case nil: add("Set mode (\(setMode.label))", false, "No OK/NG reply.", hint: noReplyHint)
+            case true?: add(String(localized: "Set mode (\(setMode.label))"), true, String(localized: "Radio answered OK (FB)."))
+            case false?: add(String(localized: "Set mode (\(setMode.label))"), false, String(localized: "Radio answered NG (FA)."),
+                             hint: String(localized: "The radio rejected the mode command. Some rigs refuse it in memory/satellite mode, or reject the filter byte — try VFO mode on the radio."))
+            case nil: add(String(localized: "Set mode (\(setMode.label))"), false, String(localized: "No OK/NG reply."), hint: noReplyHint)
             }
         case .kenwoodBase:
             _ = await readReply(link, maxWait: 0.02)
             await sendRaw(link, CATCodec.kwReadMode)
             let mode = CATCodec.kwParseMode(await readReply(link, maxWait: 0.5))
-            add("Read mode", mode != nil, mode.map { $0.label } ?? "No usable reply.", hint: mode == nil ? noReplyHint : nil)
+            add(String(localized: "Read mode"), mode != nil, mode.map { $0.label } ?? String(localized: "No usable reply."), hint: mode == nil ? noReplyHint : nil)
             guard let setMode = mode else {
-                add("Set mode", nil, "Skipped: the current mode is unknown, so it was left as is.")
+                add(String(localized: "Set mode"), nil, String(localized: "Skipped: the current mode is unknown, so it was left as is."))
                 break
             }
             for f in CATCodec.kwSetMode(spec, setMode) { await sendRaw(link, f) }
             let reply = await readReply(link, maxWait: 0.3)
             let rejected = String(decoding: reply, as: UTF8.self).contains("?")
-            add("Set mode (\(setMode.label))", rejected ? false : nil, rejected ? "Radio answered ?; (command error)." : "Sent (Kenwood only answers errors).",
-                hint: rejected ? "The radio refused MD. Check the model choice (TS-990S uses OM) and that it isn't in a menu." : nil)
+            add(String(localized: "Set mode (\(setMode.label))"), rejected ? false : nil, rejected ? String(localized: "Radio answered ?; (command error).") : String(localized: "Sent (Kenwood only answers errors)."),
+                hint: rejected ? String(localized: "The radio refused MD. Check the model choice (TS-990S uses OM) and that it isn't in a menu.") : nil)
             await sendRaw(link, CATCodec.kwReadMode)
             let after = CATCodec.kwParseMode(await readReply(link, maxWait: 0.5))
-            add("Confirm mode", after == setMode, after.map { $0.label } ?? "No reply.")
+            add(String(localized: "Confirm mode"), after == setMode, after.map { $0.label } ?? String(localized: "No reply."))
         case .rigctld:
             await rigctldSend(link, "m", leg: .downlink)
             let name = CATCodec.rigctldParseMode(await readReply(link, maxWait: 0.5))
-            add("Read mode", name != nil, name ?? "No usable reply.", hint: name == nil ? noReplyHint : nil)
+            add(String(localized: "Read mode"), name != nil, name ?? String(localized: "No usable reply."), hint: name == nil ? noReplyHint : nil)
             // Only Hamlib modes that map 1:1 onto ours are set back (PKT* as the data
             // variant); anything else (CWR, RTTY, WFM, …) is left as found.
             let hamlib = name?.uppercased() ?? ""
             let exact: [String: RigMode] = ["USB": .usb, "LSB": .lsb, "CW": .cw, "FM": .fm, "AM": .am,
                                             "PKTUSB": .usb, "PKTLSB": .lsb, "PKTFM": .fm]
             guard let mode = exact[hamlib] else {
-                add("Set mode", nil, name == nil ? "Skipped: the current mode is unknown, so it was left as is."
-                                                 : "Skipped: \(hamlib) is left as is.")
+                add(String(localized: "Set mode"), nil, name == nil ? String(localized: "Skipped: the current mode is unknown, so it was left as is.")
+                                                 : String(localized: "Skipped: \(hamlib) is left as is."))
                 break
             }
             await rigctldSend(link, "M", leg: .downlink, CATCodec.rigctldModeArgs(mode, data: hamlib.hasPrefix("PKT")))
             let status = CATCodec.rigctldStatus(await readReply(link, maxWait: 0.5))
-            add("Set mode (\(mode.label))", status == 0, status.map { "RPRT \($0)" } ?? "No RPRT reply.",
-                hint: status == 0 ? nil : "rigctld refused the mode. Check the Hamlib model and that the radio is in VFO mode.")
+            add(String(localized: "Set mode (\(mode.label))"), status == 0, status.map { "RPRT \($0)" } ?? String(localized: "No RPRT reply."),
+                hint: status == 0 ? nil : String(localized: "rigctld refused the mode. Check the Hamlib model and that the radio is in VFO mode."))
         case .yaesuBinary:
             guard let b = yaesuModeByte else {
-                add("Mode", nil, "Skipped: the frequency read failed, so the current mode is unknown.")
+                add(String(localized: "Mode"), nil, String(localized: "Skipped: the frequency read failed, so the current mode is unknown."))
                 break
             }
             let map: [UInt8: RigMode] = [0x00: .lsb, 0x01: .usb, 0x02: .cw, 0x04: .am, 0x08: .fm, 0x88: .fmn]
-            guard let mode = map[b] else { add("Read mode", nil, String(format: "Mode byte %02X (data/other) — left as is.", b)); break }
-            add("Read mode", true, mode.label)
+            guard let mode = map[b] else { add(String(localized: "Read mode"), nil, String(format: String(localized: "Mode byte %02X (data/other) — left as is."), b)); break }
+            add(String(localized: "Read mode"), true, mode.label)
             await sendRaw(link, CATCodec.yaesuSetMode(spec, mode: mode, vfo: .plain))
             _ = await readReply(link, maxWait: 0.05)
             await sendRaw(link, CATCodec.yaesuReadFreq(spec, vfo: .plain))
             let again = await readReply(link, maxWait: 0.5)
-            add("Set mode (\(mode.label))", again.suffix(5).last == b, again.isEmpty ? "No reply after setting the mode." : "Mode confirmed by read-back.",
+            add(String(localized: "Set mode (\(mode.label))"), again.suffix(5).last == b, again.isEmpty ? String(localized: "No reply after setting the mode.") : String(localized: "Mode confirmed by read-back."),
                 hint: again.isEmpty ? noReplyHint : nil)
         default:
-            add("Mode", nil, "Not tested on this radio (no CAT confirmation).")
+            add(String(localized: "Mode"), nil, String(localized: "Not tested on this radio (no CAT confirmation)."))
         }
 
         await transport.disconnect()
@@ -2632,7 +2633,7 @@ extension RigController {
             created.append(n)
             return n
         }
-        let failure = "The FlexRadio didn't open a slice for OrbitDeck. Open SmartSDR or a Maestro so the radio has a panadapter (or open two slices there and choose them here), then connect again."
+        let failure = String(localized: "The FlexRadio didn't open a slice for OrbitDeck. Open SmartSDR or a Maestro so the radio has a panadapter (or open two slices there and choose them here), then connect again.")
         if plan.createRx {
             guard let n = await create(.downlink) else { flexCreatedSlices[link.index] = created; return (link, failure) }
             rx = n
@@ -2648,13 +2649,17 @@ extension RigController {
         link.flexRx = rx; link.flexTx = tx
         await pace(150)
         let after = flex.state
-        func describe(_ n: Int?, _ role: String, ant: (FlexSlice) -> String) -> String? {
+        func describe(_ n: Int?, downlink: Bool, ant: (FlexSlice) -> String) -> String? {
             guard let n else { return nil }
             let antenna = after.slices[n].map(ant) ?? ""
-            let made = created.contains(n) ? ", opened by OrbitDeck" : ""
-            return "\(role) slice \(FlexProtocol.sliceLetter(n))\(antenna.isEmpty ? "" : " on \(antenna)")\(made)"
+            let made = created.contains(n) ? String(localized: ", opened by OrbitDeck") : ""
+            let via = antenna.isEmpty ? "" : String(localized: " on \(antenna)")
+            let letter = FlexProtocol.sliceLetter(n)
+            return downlink
+                ? String(localized: "Downlink slice \(letter)\(via)\(made)")
+                : String(localized: "uplink slice \(letter)\(via)\(made)")
         }
-        let parts = [describe(rx, "Downlink", ant: \.rxAnt), describe(tx, "uplink", ant: \.txAnt)].compactMap { $0 }
+        let parts = [describe(rx, downlink: true, ant: \.rxAnt), describe(tx, downlink: false, ant: \.txAnt)].compactMap { $0 }
         let summary = parts.joined(separator: " · ")
         flexInfo[link.index] = FlexLinkInfo(summary: summary, rxAntennas: after.rxAntennas, txAntennas: after.txAntennas,
                                             slices: after.activeSlices)
@@ -2699,29 +2704,30 @@ extension RigController {
         for s in FlexProtocol.subscriptions { await flexCommand(link, s) }
         await pace(500)
         let st = flex.state
-        add("SmartSDR", true, "API \(st.version.isEmpty ? "version not reported" : st.version), client handle \(String(format: "0x%08X", st.handle ?? 0)).", nil)
+        let version = st.version.isEmpty ? String(localized: "version not reported") : st.version
+        add("SmartSDR", true, String(localized: "API \(version), client handle \(String(format: "0x%08X", st.handle ?? 0))."), nil)
         let guis = st.guiClients
-        add("Station", nil, guis.isEmpty
-            ? "No SmartSDR or Maestro is connected; OrbitDeck opens its own slices if the radio lets it."
-            : "Connected: " + guis.map { "\($0.program) \($0.station)".trimmingCharacters(in: .whitespaces) }.joined(separator: ", "), nil)
+        add(String(localized: "Station"), nil, guis.isEmpty
+            ? String(localized: "No SmartSDR or Maestro is connected; OrbitDeck opens its own slices if the radio lets it.")
+            : String(localized: "Connected: ") + guis.map { "\($0.program) \($0.station)".trimmingCharacters(in: .whitespaces) }.joined(separator: ", "), nil)
         let slices = st.activeSlices
         if slices.isEmpty {
-            add("Slices", false, "The radio reported no open slices.",
-                "Open SmartSDR or a Maestro and open a slice, or let OrbitDeck open its slices when it connects.")
+            add(String(localized: "Slices"), false, String(localized: "The radio reported no open slices."),
+                String(localized: "Open SmartSDR or a Maestro and open a slice, or let OrbitDeck open its slices when it connects."))
         } else {
-            add("Slices", true, slices.map { s in
+            add(String(localized: "Slices"), true, slices.map { s in
                 "\(FlexProtocol.sliceLetter(s.index)) \(ODFormat.frequency(s.frequencyHz)) \(s.mode)\(s.tx ? " (TX)" : "")"
             }.joined(separator: " · "), nil)
             let s = slices[0]
-            add("Read frequency", s.frequencyHz > 0, s.frequencyHz > 0 ? ODFormat.frequency(s.frequencyHz) : "Not reported.", nil)
-            add("Read mode", FlexProtocol.rigMode(s.mode) != nil ? true : nil, s.mode.isEmpty ? "Not reported." : s.mode, nil)
+            add(String(localized: "Read frequency"), s.frequencyHz > 0, s.frequencyHz > 0 ? ODFormat.frequency(s.frequencyHz) : String(localized: "Not reported."), nil)
+            add(String(localized: "Read mode"), FlexProtocol.rigMode(s.mode) != nil ? true : nil, s.mode.isEmpty ? String(localized: "Not reported.") : s.mode, nil)
         }
         if !st.rxAntennas.isEmpty || !st.txAntennas.isEmpty {
-            add("Antennas", nil, "Receive: \(st.rxAntennas.joined(separator: ", ")). Transmit: \(st.txAntennas.joined(separator: ", ")).", nil)
+            add(String(localized: "Antennas"), nil, String(localized: "Receive: \(st.rxAntennas.joined(separator: ", ")). Transmit: \(st.txAntennas.joined(separator: ", "))."), nil)
         }
         let duplex = st.fullDuplexEnabled
-        add("Full duplex", nil, duplex.map { $0 ? "On." : "Off — OrbitDeck turns it on for cross-band satellites." } ?? "Not reported.", nil)
-        add("Audio", nil, "OrbitDeck controls the radio only: DAX audio isn't supported, so FT4, SSTV and packet need the radio's audio brought to this iPhone another way.", nil)
+        add(String(localized: "Full duplex"), nil, duplex.map { $0 ? String(localized: "On.") : String(localized: "Off — OrbitDeck turns it on for cross-band satellites.") } ?? String(localized: "Not reported."), nil)
+        add(String(localized: "Audio"), nil, String(localized: "OrbitDeck controls the radio only: DAX audio isn't supported, so FT4, SSTV and packet need the radio's audio brought to this iPhone another way."), nil)
         flexInfo[link.index] = FlexLinkInfo(summary: "", rxAntennas: st.rxAntennas, txAntennas: st.txAntennas, slices: slices)
     }
 }
@@ -2959,7 +2965,7 @@ extension RigController {
     /// radio gets the same-band layout (split VFO / the FT-847 hold).
     fileprivate func moonTick(observer: ObserverSite) async {
         let f = config.tuning.emeFrequencyHz
-        guard f > 0 else { return bailLog("no Moon (EME) frequency entered") }
+        guard f > 0 else { return bailLog(String(localized: "no Moon (EME) frequency entered")) }
         bailLog("")
         let mode: RigMode = config.tuning.emeMode == .usb ? .usb : .cw
         let tp = MoonEME.transponder(frequencyHz: f, mode: mode)
@@ -3021,9 +3027,9 @@ extension RigController {
 
     /// Why CW text can't be sent through the radio right now (nil = it can).
     var cwKeyerUnavailableReason: String? {
-        guard config.isConfigured else { return "Set up a radio in Rig Control settings to send CW through its keyer." }
-        guard connected else { return "Connect the radio (CAT) to send CW." }
-        guard let link = keyableLink else { return "No transmitting radio is connected." }
+        guard config.isConfigured else { return String(localized: "Set up a radio in Rig Control settings to send CW through its keyer.") }
+        guard connected else { return String(localized: "Connect the radio (CAT) to send CW.") }
+        guard let link = keyableLink else { return String(localized: "No transmitting radio is connected.") }
         if let why = link.spec.cwKeyerUnavailableReason { return why }
         return pttBlockedReason
     }

@@ -1,0 +1,6 @@
+"NSBluetoothAlwaysUsageDescription" = "OrbitDeck 会在您配置并连接电台时，通过蓝牙低功耗串口适配器进行多普勒频移调谐（CAT 控制）。";
+"NSCalendarsWriteOnlyAccessUsageDescription" = "在您选择添加时，OrbitDeck 会将卫星过境时间写入日历。";
+"NSLocalNetworkUsageDescription" = "OrbitDeck 可连接本地网络中的电台、转台、rigctld/rotctld 服务器、ADS-B 接收机或 DX 集群，也可为网络中的其他应用运行 rigctld/rotctld 服务器。仅在您配置并连接这些设备或服务时使用本地网络。";
+"NSLocationWhenInUseUsageDescription" = "OrbitDeck 使用您的位置作为卫星过境预报的观测站位置。";
+"NSMicrophoneUsageDescription" = "OrbitDeck 会在您选择录音、解码或制作语音备忘时，使用已连接的 USB 音频接口（iOS 将其视为麦克风）或内置麦克风采集卫星接收音频，并使用内置麦克风或耳机录制语音备忘。";
+"NSPhotoLibraryAddUsageDescription" = "在您选择导出时，OrbitDeck 可将解码后的 SSTV 图像保存到照片图库。";

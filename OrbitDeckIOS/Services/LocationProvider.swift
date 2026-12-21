@@ -61,7 +61,7 @@ final class LocationProvider: NSObject, ObservableObject, @preconcurrency CLLoca
             manager.startUpdatingLocation()
         case .denied, .restricted:
             following = false
-            errorMessage = "Location access is disabled. Enter a station location manually or enable access in Settings."
+            errorMessage = String(localized: "Location access is disabled. Enter a station location manually or enable access in Settings.")
         @unknown default:
             break
         }
@@ -111,7 +111,7 @@ final class LocationProvider: NSObject, ObservableObject, @preconcurrency CLLoca
         case .authorizedAlways, .authorizedWhenInUse:
             manager.requestLocation()
         case .denied, .restricted:
-            errorMessage = "Location access is disabled. Enter a station location manually or enable access in Settings."
+            errorMessage = String(localized: "Location access is disabled. Enter a station location manually or enable access in Settings.")
         @unknown default:
             break
         }
@@ -155,7 +155,7 @@ final class LocationProvider: NSObject, ObservableObject, @preconcurrency CLLoca
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         guard let clError = error as? CLError else {
-            errorMessage = "Location isn't available right now."
+            errorMessage = String(localized: "Location isn't available right now.")
             return
         }
         switch clError.code {
@@ -163,13 +163,13 @@ final class LocationProvider: NSObject, ObservableObject, @preconcurrency CLLoca
             // Transient: Core Location keeps trying, so keep waiting for a fix.
             return
         case .denied:
-            errorMessage = "Location access is off. Allow it in Settings to use your position."
+            errorMessage = String(localized: "Location access is off. Allow it in Settings to use your position.")
         case .network:
-            errorMessage = "Location isn't available: no network connection."
+            errorMessage = String(localized: "Location isn't available: no network connection.")
         case .headingFailure:
-            errorMessage = "Compass heading isn't available here (magnetic interference?)."
+            errorMessage = String(localized: "Compass heading isn't available here (magnetic interference?).")
         default:
-            errorMessage = "Location isn't available right now. Try again in a moment."
+            errorMessage = String(localized: "Location isn't available right now. Try again in a moment.")
         }
     }
 }

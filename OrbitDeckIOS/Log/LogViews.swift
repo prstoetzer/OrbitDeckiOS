@@ -299,7 +299,7 @@ struct LogScreen: View {
             Text("Uploads the whole log again, including QSOs already marked as sent. LoTW ignores exact duplicates.")
         }
         .alert("Log", isPresented: Binding(get: { status != nil }, set: { if !$0 { status = nil } })) {
-            Button("OK", role: .cancel) {}
+            Button("Dismiss", role: .cancel) {}
         } message: { Text(status ?? "") }
     }
 
@@ -368,7 +368,7 @@ struct LogScreen: View {
     private func qsoRow(_ q: QSORecord) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack {
-                Text(q.isStub ? "Memo stub" : q.call).font(.headline)
+                Text(q.isStub ? String(localized: "Memo stub") : q.call).font(.headline)
                     .foregroundStyle(q.isStub ? ODTheme.warning : .primary)
                 if !q.name.isEmpty { Text(q.name).font(.subheadline).lineLimit(1) }
                 if !q.grid.isEmpty { Text(q.gridList.first ?? q.grid).font(.caption).foregroundStyle(ODTheme.muted) }
@@ -381,7 +381,7 @@ struct LogScreen: View {
             Text("\(q.sat) · \(modeLabel(q)) · \(ODFormat.utcStamp(q.utc))")
                 .font(.caption).foregroundStyle(ODTheme.muted)
             let rst = (q.rstSent.isEmpty && q.rstRcvd.isEmpty) ? nil
-                : "Sent \(q.rstSent.isEmpty ? "—" : q.rstSent) · Rcvd \(q.rstRcvd.isEmpty ? "—" : q.rstRcvd)"
+                : String(localized: "Sent \(q.rstSent.isEmpty ? "—" : q.rstSent) · Rcvd \(q.rstRcvd.isEmpty ? "—" : q.rstRcvd)")
             let place = [q.state.isEmpty ? nil : q.state, q.country.isEmpty ? nil : q.country].compactMap { $0 }
             let detail = [rst, place.isEmpty ? nil : place.joined(separator: ", ")].compactMap { $0 }
             if !detail.isEmpty {
@@ -424,14 +424,14 @@ struct LogScreen: View {
                     .font(.title2).foregroundStyle(ODTheme.accent)
             }
             .buttonStyle(.borderless)
-            .accessibilityLabel(player.playingID == r.id ? "Stop" : "Play")
+            .accessibilityLabel(player.playingID == r.id ? String(localized: "Stop") : String(localized: "Play"))
             // Tapping the row opens the Audio Explorer (waveform, markers, scrubbing).
             Button { explore(r) } label: {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 4) {
                             if r.isMemo == true { Image(systemName: "mic.fill").font(.caption).foregroundStyle(ODTheme.muted) }
-                            Text(r.sat.isEmpty ? (r.isMemo == true ? "Voice memo" : "Recording") : r.sat)
+                            Text(r.sat.isEmpty ? (r.isMemo == true ? String(localized: "Voice memo") : String(localized: "Recording")) : r.sat)
                                 .font(.subheadline.weight(.semibold))
                         }
                         Text("\(ODFormat.utcStamp(r.start)) · \(ODFormat.duration(r.duration))")
@@ -474,7 +474,7 @@ struct LogScreen: View {
     private func importADIF(_ url: URL) {
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
-        guard let text = try? String(contentsOf: url, encoding: .utf8) else { status = "Could not read the file."; return }
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else { status = String(localized: "Could not read the file."); return }
         let r = qso.adifImport(text)
         var parts = ["Added \(r.added) QSO(s)", "updated \(r.updated) already in the log"]
         if r.unchanged > 0 { parts.append("\(r.unchanged) matched with nothing new") }
@@ -664,14 +664,14 @@ struct QSOEditView: View {
 
     private var derivedSatModePlaceholder: String {
         let derived = ADIF.satMode(ulHz: record.ulHz, dlHz: record.dlHz)
-        return derived.isEmpty ? "e.g. V/U" : derived
+        return derived.isEmpty ? String(localized: "e.g. V/U") : derived
     }
 
     /// A reference field with a non-blocking format warning.
     private func refField(_ label: String, text: Binding<String>, _ program: AwardRef.Program) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack {
-                Text(label)
+                Text(LocalizedStringKey(label))
                 TextField(program.rawValue, text: text)
                     .textInputAutocapitalization(.characters).autocorrectionDisabled()
                     .multilineTextAlignment(.trailing)
@@ -692,7 +692,7 @@ struct QSOEditView: View {
     }
 
     private func labeledField(_ label: String, text: Binding<String>, caps: Bool = false) -> some View {
-        TextField(label, text: text)
+        TextField(LocalizedStringKey(label), text: text)
             .textInputAutocapitalization(caps ? .characters : .sentences)
             .autocorrectionDisabled(caps)
     }
@@ -700,8 +700,8 @@ struct QSOEditView: View {
     /// Free-text mode with a menu of the common ones.
     private func modeField(_ label: String, text: Binding<String>, placeholder: String? = nil) -> some View {
         HStack {
-            Text(label)
-            TextField(placeholder ?? label, text: text)
+            Text(LocalizedStringKey(label))
+            TextField(LocalizedStringKey(placeholder ?? label), text: text)
                 .textInputAutocapitalization(.characters).autocorrectionDisabled()
                 .multilineTextAlignment(.trailing)
             Menu {
@@ -782,8 +782,8 @@ struct LogSettingsView: View {
             Section("QRZ") {
                 Toggle("Fill in names and states from QRZ", isOn: binding(\.qrzNameLookup))
                 Text(qso.qrzCredentials() == nil
-                     ? "Add your QRZ XML username and password in Settings to look up the operator's first name (and a US station's state) for new QSOs."
-                     : "Looks up the operator's first name (or QRZ nickname) in the background when a QSO is logged without one, and a US station's state for WAS.")
+                     ? LocalizedStringKey("Add your QRZ XML username and password in Settings to look up the operator's first name (and a US station's state) for new QSOs.")
+                     : LocalizedStringKey("Looks up the operator's first name (or QRZ nickname) in the background when a QSO is logged without one, and a US station's state for WAS."))
                     .font(.caption).foregroundStyle(ODTheme.muted)
             }
             Section {
@@ -843,10 +843,10 @@ struct LogSettingsView: View {
                 field("Instance URL", cloudBinding(\.url))
                 switch Cloudlog.checkURL(qso.config.cloudlog.url) {
                 case .cleartextLocal:
-                    Label(Cloudlog.cleartextWarning, systemImage: "lock.open.fill")
+                    Label(LocalizedStringKey(Cloudlog.cleartextWarning), systemImage: "lock.open.fill")
                         .font(.caption).foregroundStyle(ODTheme.warning)
                 case .blocked(let reason):
-                    Label(reason, systemImage: "xmark.octagon.fill")
+                    Label(LocalizedStringKey(reason), systemImage: "xmark.octagon.fill")
                         .font(.caption).foregroundStyle(ODTheme.warning)
                 case .secure, nil:
                     EmptyView()
@@ -865,14 +865,14 @@ struct LogSettingsView: View {
             if case .success(let url) = result { loadP12(url) }
         }
         .alert("LoTW", isPresented: Binding(get: { status != nil }, set: { if !$0 { status = nil } })) {
-            Button("OK", role: .cancel) {}
+            Button("Confirm alert", role: .cancel) {}
         } message: { Text(status ?? "") }
     }
 
     private func field(_ label: String, _ text: Binding<String>, caps: Bool = false) -> some View {
         HStack {
-            Text(label); Spacer()
-            TextField(label, text: text).multilineTextAlignment(.trailing)
+            Text(LocalizedStringKey(label)); Spacer()
+            TextField(LocalizedStringKey(label), text: text).multilineTextAlignment(.trailing)
                 .textInputAutocapitalization(caps ? .characters : .never).autocorrectionDisabled()
         }
     }
@@ -881,7 +881,7 @@ struct LogSettingsView: View {
     private func refDefaultField(_ label: String, _ kp: WritableKeyPath<LoggingConfig, String>,
                                  _ program: AwardRef.Program) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            field(label, Binding(get: { qso.config[keyPath: kp] },
+            field(String(localized: String.LocalizationValue(label)), Binding(get: { qso.config[keyPath: kp] },
                                  set: { qso.config[keyPath: kp] = $0.uppercased(); qso.persistConfig() }), caps: true)
             if let warning = AwardRef.warning(qso.config[keyPath: kp], program) {
                 Label(warning, systemImage: "exclamationmark.triangle.fill")
@@ -894,7 +894,7 @@ struct LogSettingsView: View {
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
         pendingP12 = try? Data(contentsOf: url)
-        if pendingP12 == nil { status = "Could not read the file." }
+        if pendingP12 == nil { status = String(localized: "Could not read the file.") }
     }
 
     private func importP12() {
@@ -905,7 +905,7 @@ struct LogSettingsView: View {
             if qso.config.station.call.isEmpty { qso.config.station.call = cn }
             qso.persistConfig()
             pendingP12 = nil; p12Passphrase = ""
-            status = cn.isEmpty ? "Certificate imported." : "Certificate imported for \(cn)."
+            status = cn.isEmpty ? String(localized: "Certificate imported.") : String(localized: "Certificate imported for \(cn).")
         } catch {
             status = error.localizedDescription
         }
@@ -997,9 +997,9 @@ struct LogSettingsView: View {
 
     private func pickerRow(_ label: String, _ value: String) -> some View {
         HStack {
-            Text(label)
+            Text(LocalizedStringKey(label))
             Spacer()
-            Text(value.isEmpty ? "Not set" : value).foregroundStyle(ODTheme.muted).lineLimit(1)
+            Text(value.isEmpty ? String(localized: "Not set") : value).foregroundStyle(ODTheme.muted).lineLimit(1)
         }
     }
 
@@ -1035,7 +1035,7 @@ struct LoTWOptionPicker: View {
             ForEach(groups.indices, id: \.self) { i in
                 let items = filtered(groups[i].1)
                 if !items.isEmpty {
-                    Section(groups[i].0) {
+                    Section(LocalizedStringKey(groups[i].0)) {
                         ForEach(items) { o in
                             Button { onPick(o.code); dismiss() } label: { row(o) }
                         }
@@ -1043,8 +1043,8 @@ struct LoTWOptionPicker: View {
                 }
             }
         }
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always))
-        .navigationTitle(title)
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search by name or code")
+        .navigationTitle(LocalizedStringKey(title))
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -1056,7 +1056,7 @@ struct LoTWOptionPicker: View {
 
     private func row(_ o: LoTWSubdivisions.Option) -> some View {
         HStack {
-            Text(o.name).foregroundStyle(.primary)
+            Text(o.code.isEmpty ? String(localized: "None") : o.name).foregroundStyle(.primary)
             Spacer()
             // Codes that are just the name again (US counties) aren't repeated.
             if !o.code.isEmpty, o.code != o.name, !o.name.hasPrefix(o.code) {
@@ -1216,7 +1216,7 @@ struct AwardsScreen: View {
                     }
                 }
             }
-            AwardListsSection(tally: awards.all, confirmed: awards.hasConfirmations, scope: "All satellites")
+            AwardListsSection(tally: awards.all, confirmed: awards.hasConfirmations, scope: String(localized: "All satellites"))
             if !awards.satellites.isEmpty {
                 Section("By satellite") {
                     ForEach(awards.satellites) { s in
@@ -1247,17 +1247,17 @@ struct AwardsScreen: View {
         }
         .sheet(item: $shareURL) { ShareSheet(items: [$0]) }
         .alert("Awards", isPresented: Binding(get: { status != nil }, set: { if !$0 { status = nil } })) {
-            Button("OK", role: .cancel) {}
+            Button("Dismiss", role: .cancel) {}
         } message: { Text(status ?? "") }
     }
 
     private func footer(_ a: LogAwards) -> String {
-        var s = "Grids count each 4-character VUCC field (every grid of a rover or grid-line QSO). States come from each QSO's State field (editable, ADIF STATE or QRZ) — never guessed from a grid. DXCC uses the entity resolved from the call."
+        var s = String(localized: "Grids count each 4-character VUCC field (every grid of a rover or grid-line QSO). States come from each QSO's State field (editable, ADIF STATE or QRZ) — never guessed from a grid. DXCC uses the entity resolved from the call.")
         s += a.hasConfirmations
-            ? " Confirmed counts use the LoTW QSL status imported with your ADIF log."
-            : " Worked totals only: there's no LoTW confirmation data in this log (import your QSL download from LoTW — matching QSOs already in the log are marked confirmed rather than added again)."
-        if a.usWithoutState > 0 { s += " \(a.usWithoutState) US QSO(s) have no state yet." }
-        s += " A working estimate for your own tracking, not an official award check."
+            ? String(localized: " Confirmed counts use the LoTW QSL status imported with your ADIF log.")
+            : String(localized: " Worked totals only: there's no LoTW confirmation data in this log (import your QSL download from LoTW — matching QSOs already in the log are marked confirmed rather than added again).")
+        if a.usWithoutState > 0 { s += String(localized: " \(a.usWithoutState) US QSO(s) have no state yet.") }
+        s += String(localized: " A working estimate for your own tracking, not an official award check.")
         return s
     }
 
@@ -1290,7 +1290,7 @@ struct AwardTotalsView: View {
 
     private func row(_ label: String, _ worked: Int, _ conf: Int?, of total: Int? = nil) -> some View {
         HStack {
-            Text(label)
+            Text(LocalizedStringKey(label))
             Spacer()
             Text(total.map { "\(worked) / \($0)" } ?? "\(worked)").font(.body.monospacedDigit().weight(.semibold))
             if confirmed, let conf {
@@ -1318,12 +1318,12 @@ struct AwardListsSection: View {
     var body: some View {
         Section("Lists") {
             NavigationLink("Grids (\(tally.grids.count))") {
-                AwardItemList(title: "Grids — \(scope)",
+                AwardItemList(title: String(localized: "Grids — \(scope)"),
                               items: tally.grids.sorted().map { AwardItem(code: $0, name: "", confirmed: tally.confirmedGrids.contains($0)) },
                               confirmed: confirmed)
             }
             NavigationLink("US states (\(tally.states.count) of \(LogAwards.wasTotal))") {
-                AwardItemList(title: "States — \(scope)",
+                AwardItemList(title: String(localized: "States — \(scope)"),
                               items: LoTWSubdivisions.usStates.map { AwardItem(code: $0.code, name: $0.name, confirmed: tally.confirmedStates.contains($0.code)) },
                               confirmed: confirmed, worked: tally.states)
             }
@@ -1357,7 +1357,7 @@ struct AwardItemList: View {
                     if !isWorked {
                         Text("needed").font(.caption).foregroundStyle(ODTheme.muted)
                     } else if confirmed {
-                        Text(item.confirmed ? "confirmed" : "worked").font(.caption)
+                        Text(item.confirmed ? String(localized: "confirmed") : String(localized: "worked")).font(.caption)
                             .foregroundStyle(item.confirmed ? ODTheme.good : ODTheme.muted)
                     } else {
                         Image(systemName: "checkmark").foregroundStyle(ODTheme.good)
@@ -1468,17 +1468,17 @@ struct LogReportView: View {
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
         .sheet(item: $shareURL) { ShareSheet(items: [$0]) }
         .alert("Log report", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
-            Button("OK", role: .cancel) {}
+            Button("Dismiss", role: .cancel) {}
         } message: { Text(error ?? "") }
     }
 
     private func makePDF() {
         var scope: [String] = []
-        if onlyIDs != nil { scope.append("selected QSOs") }
-        scope.append(sat.isEmpty ? "all satellites" : sat)
+        if onlyIDs != nil { scope.append(String(localized: "selected QSOs")) }
+        scope.append(sat.isEmpty ? String(localized: "all satellites") : sat)
         if useDates {
             let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; f.timeZone = TimeZone(identifier: "UTC")
-            scope.append("\(f.string(from: min(from, to))) to \(f.string(from: max(from, to))) UTC")
+            scope.append(String(localized: "\(f.string(from: min(from, to))) to \(f.string(from: max(from, to))) UTC"))
         }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("orbitdeck-log.pdf")
         do {
@@ -1501,11 +1501,11 @@ enum LogPDF {
     static func log(_ qsos: [QSORecord], myCall: String, scope: String) -> Data {
         let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH:mm"; f.timeZone = TimeZone(identifier: "UTC")
         func mhz(_ hz: Int64) -> String { hz > 0 ? String(format: "%.3f", Double(hz) / 1e6) : "" }
-        let cols = [Column(title: "UTC", width: 70), Column(title: "Call", width: 60), Column(title: "Satellite", width: 68),
-                    Column(title: "Mode", width: 44), Column(title: "Up MHz", width: 48), Column(title: "Down MHz", width: 48),
-                    Column(title: "Sent", width: 28), Column(title: "Rcvd", width: 28), Column(title: "Grid", width: 60),
-                    Column(title: "St", width: 22), Column(title: "Country", width: 90), Column(title: "Name", width: 120),
-                    Column(title: "Flags", width: 34)]
+        let cols = [Column(title: String(localized: "UTC"), width: 86), Column(title: String(localized: "Call"), width: 60), Column(title: String(localized: "Satellite"), width: 68),
+                    Column(title: String(localized: "Mode"), width: 44), Column(title: String(localized: "Up MHz"), width: 48), Column(title: String(localized: "Down MHz"), width: 48),
+                    Column(title: String(localized: "Sent"), width: 28), Column(title: String(localized: "Rcvd"), width: 28), Column(title: String(localized: "Grid"), width: 60),
+                    Column(title: String(localized: "St"), width: 22), Column(title: String(localized: "Country"), width: 90), Column(title: String(localized: "Name"), width: 104),
+                    Column(title: String(localized: "Flags"), width: 34)]
         let rows = qsos.map { q -> [String] in
             let mode = q.effectiveUplinkMode == q.effectiveDownlinkMode ? q.mode : "\(q.effectiveUplinkMode)/\(q.effectiveDownlinkMode)"
             let flags = [q.uploaded.contains(.lotw) ? "L" : nil, q.uploaded.contains(.cloudlog) ? "C" : nil,
@@ -1513,8 +1513,8 @@ enum LogPDF {
             return [f.string(from: q.utc), q.call, q.sat, mode, mhz(q.ulHz), mhz(q.dlHz), q.rstSent, q.rstRcvd,
                     q.gridList.joined(separator: ","), q.state, q.country, q.name, flags]
         }
-        let title = "OrbitDeck satellite log" + (myCall.isEmpty ? "" : " — \(myCall.uppercased())")
-        let sub = "\(qsos.count) QSOs · \(scope) · Flags: L = sent to LoTW, C = sent to Cloudlog, Q = LoTW confirmed"
+        let title = String(localized: "OrbitDeck satellite log") + (myCall.isEmpty ? "" : " — \(myCall.uppercased())")
+        let sub = String(localized: "\(qsos.count) QSOs · \(scope) · Flags: L = sent to LoTW, C = sent to Cloudlog, Q = LoTW confirmed")
         return render(title: title, subtitle: sub, tables: [Table(heading: nil, columns: cols, rows: rows)], landscape: true)
     }
 
@@ -1526,40 +1526,40 @@ enum LogPDF {
             a.satellites.filter { has($0.tally) }.map(\.name).joined(separator: ", ")
         }
         var tables: [Table] = []
-        tables.append(Table(heading: "Totals",
-                            columns: [Column(title: "Award", width: 220), Column(title: "Worked", width: 80), Column(title: "Confirmed", width: 80)],
-                            rows: [["QSOs", String(a.all.qsos), c(a.all.confirmedQSOs)],
-                                   ["Satellites", String(a.satellites.count), ""],
-                                   ["Grids (VUCC)", String(a.all.grids.count), c(a.all.confirmedGrids.count)],
-                                   ["US states (WAS, of \(LogAwards.wasTotal))", String(a.all.states.count), c(a.all.confirmedStates.count)],
-                                   ["DXCC entities", String(a.all.dxcc.count), c(a.all.confirmedDXCC.count)]]))
-        tables.append(Table(heading: "By satellite",
-                            columns: [Column(title: "Satellite", width: 200), Column(title: "QSOs", width: 70), Column(title: "Grids", width: 70),
-                                      Column(title: "States", width: 70), Column(title: "DXCC", width: 70)],
+        tables.append(Table(heading: String(localized: "Totals"),
+                            columns: [Column(title: String(localized: "Award"), width: 220), Column(title: String(localized: "Worked"), width: 80), Column(title: String(localized: "Confirmed"), width: 80)],
+                            rows: [[String(localized: "QSOs"), String(a.all.qsos), c(a.all.confirmedQSOs)],
+                                   [String(localized: "Satellites"), String(a.satellites.count), ""],
+                                   [String(localized: "Grids (VUCC)"), String(a.all.grids.count), c(a.all.confirmedGrids.count)],
+                                   [String(localized: "US states (WAS, of \(LogAwards.wasTotal))"), String(a.all.states.count), c(a.all.confirmedStates.count)],
+                                   [String(localized: "DXCC entities"), String(a.all.dxcc.count), c(a.all.confirmedDXCC.count)]]))
+        tables.append(Table(heading: String(localized: "By satellite"),
+                            columns: [Column(title: String(localized: "Satellite"), width: 200), Column(title: String(localized: "QSOs"), width: 70), Column(title: String(localized: "Grids"), width: 70),
+                                      Column(title: String(localized: "States"), width: 70), Column(title: String(localized: "DXCC"), width: 70)],
                             rows: a.satellites.map { [$0.name, String($0.tally.qsos), String($0.tally.grids.count),
                                                       String($0.tally.states.count), String($0.tally.dxcc.count)] }))
         let stateRows: [[String]] = LoTWSubdivisions.usStates.map { s in
-            guard a.all.states.contains(s.code) else { return [s.code, s.name, "", "(needed)"] }
+            guard a.all.states.contains(s.code) else { return [s.code, s.name, "", String(localized: "(needed)")] }
             return [s.code, s.name, mark(a.all.confirmedStates.contains(s.code)), sats { $0.states.contains(s.code) }]
         }
-        tables.append(Table(heading: "US states",
-                            columns: [Column(title: "State", width: 40), Column(title: "Name", width: 150), Column(title: "Cfm", width: 34),
-                                      Column(title: "Satellites", width: 316)],
+        tables.append(Table(heading: String(localized: "US states"),
+                            columns: [Column(title: String(localized: "State"), width: 40), Column(title: String(localized: "Name"), width: 150), Column(title: String(localized: "Cfm"), width: 34),
+                                      Column(title: String(localized: "Satellites"), width: 316)],
                             rows: stateRows))
         let dxccRows: [[String]] = a.all.dxcc.sorted { LogAwards.entityName($0) < LogAwards.entityName($1) }.map { d in
             [String(d), LogAwards.entityName(d), mark(a.all.confirmedDXCC.contains(d)), sats { $0.dxcc.contains(d) }]
         }
-        tables.append(Table(heading: "DXCC entities",
-                            columns: [Column(title: "DXCC", width: 40), Column(title: "Entity", width: 150), Column(title: "Cfm", width: 34),
-                                      Column(title: "Satellites", width: 316)],
+        tables.append(Table(heading: String(localized: "DXCC entities"),
+                            columns: [Column(title: String(localized: "DXCC"), width: 40), Column(title: String(localized: "Entity"), width: 150), Column(title: String(localized: "Cfm"), width: 34),
+                                      Column(title: String(localized: "Satellites"), width: 316)],
                             rows: dxccRows))
         let gridRows: [[String]] = a.all.grids.sorted().map { g in [g, mark(a.all.confirmedGrids.contains(g)), sats { $0.grids.contains(g) }] }
-        tables.append(Table(heading: "Grids",
-                            columns: [Column(title: "Grid", width: 50), Column(title: "Cfm", width: 34), Column(title: "Satellites", width: 456)],
+        tables.append(Table(heading: String(localized: "Grids"),
+                            columns: [Column(title: String(localized: "Grid"), width: 50), Column(title: String(localized: "Cfm"), width: 34), Column(title: String(localized: "Satellites"), width: 456)],
                             rows: gridRows))
-        let title = "OrbitDeck awards summary" + (myCall.isEmpty ? "" : " — \(myCall.uppercased())")
-        let sub = cfm ? "Worked and LoTW-confirmed (from imported QSL status). A working estimate, not an official award check."
-                      : "Worked only — the log has no LoTW confirmation data. A working estimate, not an official award check."
+        let title = String(localized: "OrbitDeck awards summary") + (myCall.isEmpty ? "" : " — \(myCall.uppercased())")
+        let sub = cfm ? String(localized: "Worked and LoTW-confirmed (from imported QSL status). A working estimate, not an official award check.")
+                      : String(localized: "Worked only — the log has no LoTW confirmation data. A working estimate, not an official award check.")
         return render(title: title, subtitle: sub, tables: tables, landscape: false)
     }
 
@@ -1568,9 +1568,17 @@ enum LogPDF {
         let margin: CGFloat = 36, rowH: CGFloat = 12
         let bottom = page.height - margin - 14
         let width = page.width - 2 * margin
-        let titleFont = UIFont.boldSystemFont(ofSize: 15), subFont = UIFont.systemFont(ofSize: 9)
-        let headFont = UIFont.boldSystemFont(ofSize: 8), cellFont = UIFont.systemFont(ofSize: 8)
-        let sectionFont = UIFont.boldSystemFont(ofSize: 11), footFont = UIFont.systemFont(ofSize: 7)
+        // Explicit CJK fonts keep Chinese glyphs intact in the generated PDF.
+        // UIKit's generic system font can produce malformed glyph mappings in PDF text.
+        func pdfFont(_ name: String, size: CGFloat, fallback: UIFont) -> UIFont {
+            UIFont(name: name, size: size) ?? fallback
+        }
+        let titleFont = pdfFont("PingFangSC-Semibold", size: 15, fallback: .boldSystemFont(ofSize: 15))
+        let subFont = pdfFont("PingFangSC-Regular", size: 9, fallback: .systemFont(ofSize: 9))
+        let headFont = pdfFont("PingFangSC-Semibold", size: 8, fallback: .boldSystemFont(ofSize: 8))
+        let cellFont = pdfFont("PingFangSC-Regular", size: 8, fallback: .systemFont(ofSize: 8))
+        let sectionFont = pdfFont("PingFangSC-Semibold", size: 11, fallback: .boldSystemFont(ofSize: 11))
+        let footFont = pdfFont("PingFangSC-Regular", size: 7, fallback: .systemFont(ofSize: 7))
         let para = NSMutableParagraphStyle(); para.lineBreakMode = .byTruncatingTail
         func attrs(_ f: UIFont, _ c: UIColor = .black) -> [NSAttributedString.Key: Any] {
             [.font: f, .foregroundColor: c, .paragraphStyle: para]
@@ -1591,7 +1599,7 @@ enum LogPDF {
                     (subtitle as NSString).draw(in: CGRect(x: margin, y: y, width: width, height: 13), withAttributes: attrs(subFont, .darkGray))
                     y += 20
                 }
-                let footer = "\(title) · generated \(stamp) · page \(pageNo)"
+                let footer = "\(String(localized: "Generated at")) \(stamp) · \(String(localized: "Page \(pageNo)"))"
                 (footer as NSString).draw(in: CGRect(x: margin, y: page.height - margin, width: width, height: 12),
                                           withAttributes: attrs(footFont, .gray))
             }

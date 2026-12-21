@@ -9,8 +9,8 @@ enum PassAlarmError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .denied: "Notification permission is not available for OrbitDeck."
-        case .tooLate: "That pass is too close or already underway for the selected reminder time."
+        case .denied: String(localized: "Notification permission is not available for OrbitDeck.")
+        case .tooLate: String(localized: "That pass is too close or already underway for the selected reminder time.")
         }
     }
 }
@@ -26,8 +26,9 @@ enum PassAlarmService {
         guard granted else { throw PassAlarmError.denied }
 
         let content = UNMutableNotificationContent()
-        content.title = "\(satellite.name) pass"
-        content.body = "AOS in \(leadMinutes) min from \(observer.name); max elevation \(String(format: "%.0f", pass.maxElevation))°."
+        content.title = String(localized: "\(satellite.name) pass")
+        let elevation = ODFormat.angle(pass.maxElevation, decimals: 0)
+        content.body = String(localized: "AOS in \(leadMinutes) min at \(observer.displayName). Maximum elevation: \(elevation).")
         content.sound = .default
         content.userInfo = ["norad": satellite.id, "aos": pass.aos.timeIntervalSince1970]
 
@@ -127,10 +128,12 @@ enum PassAlarmService {
         for c in chosen {
             let r = c.reminder
             let content = UNMutableNotificationContent()
-            let call = r.callsign.isEmpty ? "Activation" : r.callsign
-            content.title = "\(call) on \(r.satellite)"
-            content.body = "Starts in \(c.lead) min" + (r.grid.isEmpty ? "" : " from \(r.grid)")
-                + " (\(ODFormat.utcStamp(r.start)) UTC)."
+            let call = r.callsign.isEmpty ? String(localized: "Activation") : r.callsign
+            content.title = String(localized: "\(call) on \(r.satellite)")
+            let start = ODFormat.utcStamp(r.start)
+            content.body = r.grid.isEmpty
+                ? String(localized: "Starts in \(c.lead) min (\(start)).")
+                : String(localized: "Starts in \(c.lead) min from \(r.grid) (\(start)).")
             content.sound = .default
             content.userInfo = ["activation": r.key, "start": r.start.timeIntervalSince1970]
             let trigger = UNTimeIntervalNotificationTrigger(timeInterval: c.fire.timeIntervalSince(now), repeats: false)

@@ -19,7 +19,7 @@ struct FT4TuneGateTests {
 
     @Test func refusedWithTransmitOff() {
         let why = FT4Engine.tuneBlockedReason(txEnabled: false, myCall: "N8HM", fmOnly: nil, pttBlocked: nil)
-        #expect(why == "Turn on Transmit to tune.")
+        #expect(why == String(localized: "Turn on Transmit to tune."))
     }
 
     @Test func refusedWithoutCallsign() {

@@ -171,7 +171,7 @@ final class OrbitStore: ObservableObject {
             feedRecords = records
             satellites = mergeLocalCatalog(records)
             normalizeSelection()
-            statusMessage = "Loaded cached GP catalog (\(records.count) objects)"
+            statusMessage = String(localized: "Loaded cached GP catalog (\(records.count) objects)")
         } else if !importedElements.isEmpty {
             // No feed cached yet: still show imports (and custom satellites).
             satellites = mergeLocalCatalog([])
@@ -240,7 +240,7 @@ final class OrbitStore: ObservableObject {
         guard !isRefreshingGP else { return }
         isRefreshingGP = true
         lastError = nil
-        statusMessage = "Updating GP data…"
+        statusMessage = String(localized: "Updating GP data…")
         defer { isRefreshingGP = false }
 
         let usingCelestrak = preferences.sourceKind == .celestrak
@@ -256,11 +256,11 @@ final class OrbitStore: ObservableObject {
 
         // Honor CelesTrak's ≤1-request-per-2-hours policy for this same dataset.
         if usingCelestrak && !celestrakAllowed(gpKey) && !satellites.isEmpty {
-            statusMessage = "Using cached elements — CelesTrak permits one update of this group every 2 hours (try again in ~\(celestrakCooldownMinutes(gpKey)) min)."
+            statusMessage = String(localized: "Using cached elements — CelesTrak permits one update of this group every 2 hours (try again in ~\(celestrakCooldownMinutes(gpKey)) min).")
             return
         }
         if usingCelestrak && !celestrakAllowed(Self.celestrakRateLimitKey) {
-            statusMessage = "Using cached elements — CelesTrak rate-limited this device; try again in ~\(celestrakCooldownMinutes(Self.celestrakRateLimitKey)) min."
+            statusMessage = String(localized: "Using cached elements — CelesTrak rate-limited this device; try again in ~\(celestrakCooldownMinutes(Self.celestrakRateLimitKey)) min.")
             return
         }
 
@@ -300,22 +300,25 @@ final class OrbitStore: ObservableObject {
             try result.rawData.write(to: Self.gpCacheURL, options: [.atomic])
             lastGPRefresh = .now
             normalizeSelection()
-            statusMessage = "GP updated: \(satellites.count) objects"
-                + (result.skipped > 0 ? " (\(result.skipped) malformed record\(result.skipped == 1 ? "" : "s") skipped)" : "")
+            if result.skipped > 0 {
+                statusMessage = String(localized: "GP updated: \(satellites.count) objects; skipped \(result.skipped) malformed records")
+            } else {
+                statusMessage = String(localized: "GP updated: \(satellites.count) objects")
+            }
         } catch {
             // A CelesTrak 403/429 means we're being rate-limited; back off a full
             // window so we never escalate toward an IP ban.
             if usingCelestrak, case GPServiceError.badResponse(let code) = error, code == 403 || code == 429 {
                 recordCelestrakFetch(gpKey)
                 recordCelestrakFetch(Self.celestrakRateLimitKey)
-                lastError = "CelesTrak rate limit reached (HTTP \(code)). OrbitDeck will wait 2 hours before querying again to avoid an IP ban; cached elements remain in use."
-                statusMessage = "GP update failed"
+                lastError = String(localized: "CelesTrak rate limit reached (HTTP \(code)). OrbitDeck will wait 2 hours before querying again to avoid an IP ban; cached elements remain in use.")
+                statusMessage = String(localized: "GP update failed")
             } else if Self.isOffline(error) {
                 // Offline: keep running on cached elements, no popup.
-                statusMessage = satellites.isEmpty ? "Offline — connect to download elements" : "Offline — using cached elements"
+                statusMessage = satellites.isEmpty ? String(localized: "Offline — connect to download elements") : String(localized: "Offline — using cached elements")
             } else {
-                lastError = error.localizedDescription
-                statusMessage = "GP update failed"
+                lastError = String(localized: "Could not update orbital elements: \(error.localizedDescription)")
+                statusMessage = String(localized: "GP update failed")
             }
         }
     }
@@ -325,7 +328,7 @@ final class OrbitStore: ObservableObject {
     func refreshAllTransponders() async {
         guard !isRefreshingTransponders else { return }
         isRefreshingTransponders = true
-        statusMessage = "Fetching SatNOGS transmitter database…"
+        statusMessage = String(localized: "Fetching SatNOGS transmitter database…")
         lastError = nil
         defer { isRefreshingTransponders = false }
         do {
@@ -360,13 +363,13 @@ final class OrbitStore: ObservableObject {
             }
             satellites = satellites.map { applyManualTransponders(to: $0) }
             lastTransponderRefresh = .now
-            statusMessage = "Cached transmitters for \(fetched.byNorad.count) satellites"
+            statusMessage = String(localized: "Cached transmitters for \(fetched.byNorad.count) satellites")
         } catch {
             if Self.isOffline(error) {
-                statusMessage = "Offline — using cached transmitters"
+                statusMessage = String(localized: "Offline — using cached transmitters")
             } else {
-                lastError = error.localizedDescription
-                statusMessage = "Transmitter fetch failed"
+                lastError = String(localized: "Could not update the SatNOGS transmitter database: \(error.localizedDescription)")
+                statusMessage = String(localized: "Transmitter fetch failed")
             }
         }
     }
@@ -379,9 +382,9 @@ final class OrbitStore: ObservableObject {
     func importTLEText(_ text: String) {
         let parsed = GPService.parseElementTextCounting(text)
         let imported = parsed.records
-        let skippedNote = parsed.skipped > 0 ? " (\(parsed.skipped) malformed entr\(parsed.skipped == 1 ? "y" : "ies") skipped)" : ""
+        let skippedNote = parsed.skipped > 0 ? " " + String(localized: "Skipped malformed entries: \(parsed.skipped).") : ""
         guard !imported.isEmpty else {
-            lastError = "No usable elements were found\(skippedNote). Supported formats: OMM (JSON, XML, or CSV) and classic TLE."
+            lastError = String(localized: "No usable elements were found. Supported formats: OMM (JSON, XML, or CSV) and classic TLE.") + skippedNote
             return
         }
 
@@ -406,9 +409,9 @@ final class OrbitStore: ObservableObject {
         let older = imported.count - kept - updatedManual
         saveImportedElements()
         normalizeSelection()
-        var message = "Imported \(imported.count) element set\(imported.count == 1 ? "" : "s")"
-        if updatedManual > 0 { message += ", updated \(updatedManual) manual satellite\(updatedManual == 1 ? "" : "s")" }
-        if older > 0 { message += ", \(older) not newer than the downloaded elements (ignored)" }
+        var message = String(localized: "Imported element sets: \(imported.count).")
+        if updatedManual > 0 { message += " " + String(localized: "Updated manual satellites: \(updatedManual).") }
+        if older > 0 { message += " " + String(localized: "Skipped \(older) sets that were no newer than the downloaded elements.") }
         statusMessage = message + skippedNote
     }
 
@@ -418,7 +421,7 @@ final class OrbitStore: ObservableObject {
         saveImportedElements()
         rebuildCatalog(dropping: norads)
         normalizeSelection()
-        statusMessage = "Removed \(norads.count) imported element set\(norads.count == 1 ? "" : "s")"
+        statusMessage = String(localized: "Removed imported element sets: \(norads.count).")
     }
 
     /// Re-merge the local layers over `feedRecords` without a download. Records
@@ -454,10 +457,10 @@ final class OrbitStore: ObservableObject {
             guard let index = satellites.firstIndex(where: { $0.id == norad }) else { return }
             let manual = preferences.manualTransponders?[String(norad)] ?? []
             satellites[index].transponders = mergeTransponderLists(records, manual)
-            statusMessage = "Loaded \(records.count) SatNOGS transmitters"
+            statusMessage = String(localized: "Loaded \(records.count) SatNOGS transmitters")
         } catch {
             // Offline transponder loads are silent — cached/bundled data still applies.
-            if !Self.isOffline(error) { lastError = error.localizedDescription }
+            if !Self.isOffline(error) { lastError = String(localized: "Could not load transponders: \(error.localizedDescription)") }
         }
     }
 
@@ -487,7 +490,7 @@ final class OrbitStore: ObservableObject {
         } catch {
             // Space weather is ancillary and refreshes automatically — never pop an
             // alert (especially offline); the indices just stay on the cached values.
-            statusMessage = Self.isOffline(error) ? "Offline — space weather not updated" : "Space weather update failed"
+            statusMessage = Self.isOffline(error) ? String(localized: "Offline — space weather not updated") : String(localized: "Space weather update failed")
         }
     }
 
@@ -554,7 +557,7 @@ final class OrbitStore: ObservableObject {
         merged.isManual = false
         merged.transponders = transponders
         addOrUpdateSatellite(merged, favorite: true)
-        statusMessage = "Added \(record.name) to my satellites"
+        statusMessage = String(localized: "Added \(record.name) to my satellites")
     }
 
 
@@ -580,7 +583,7 @@ final class OrbitStore: ObservableObject {
         preferences.manualSatellites = definitions
         let record = applyManualTransponders(to: GPService.makeManualRecord(definition))
         addOrUpdateSatellite(record, favorite: true)
-        statusMessage = "Saved manual satellite \(definition.name)"
+        statusMessage = String(localized: "Saved manual satellite \(definition.name)")
     }
 
     func deleteManualSatellite(_ norad: UInt) {
@@ -593,7 +596,7 @@ final class OrbitStore: ObservableObject {
         satellites.removeAll { $0.id == norad && $0.isManual }
         preferences.favorites.remove(norad)
         normalizeSelection()
-        statusMessage = "Deleted manual satellite"
+        statusMessage = String(localized: "Deleted manual satellite")
     }
 
     func addManualTransponder(_ transponder: TransponderRecord, to norad: UInt) {
@@ -609,7 +612,7 @@ final class OrbitStore: ObservableObject {
         if let index = satellites.firstIndex(where: { $0.id == norad }) {
             satellites[index].transponders = mergeTransponderLists(satellites[index].transponders, list)
         }
-        statusMessage = "Saved manual transponder"
+        statusMessage = String(localized: "Saved manual transponder")
     }
 
     func deleteManualTransponder(id: String, from norad: UInt) {
@@ -1142,7 +1145,7 @@ final class AutoSwitchController: ObservableObject {
             if settings.enabled != oldValue.enabled { restartLoop() } else { tick() }
         }
     }
-    @Published private(set) var status = "Off"
+    @Published private(set) var status = String(localized: "Off")
     @Published private(set) var lastEvent: AutoSwitchEvent?
     /// The next switch the rules will make (from a background simulation of the
     /// coming hours), for the Home banner. nil when none is due in the window.
@@ -1192,7 +1195,7 @@ final class AutoSwitchController: ObservableObject {
         lastSeenSelection = nil
         currentWasInRange = false
         nextSwitch = nil; planKey = ""
-        guard settings.enabled, store != nil else { setStatus("Off"); return }
+        guard settings.enabled, store != nil else { setStatus(String(localized: "Off")); return }
         loop = Task { [weak self] in
             while !Task.isCancelled {
                 self?.tick()
@@ -1230,7 +1233,7 @@ final class AutoSwitchController: ObservableObject {
         if let hold = manualHold {
             let up = (elevation(hold.norad) ?? -1) >= 0
             if hold.norad == selected, up || now.timeIntervalSince(hold.since) < Self.manualHoldGrace {
-                setStatus("Paused for your selection of \(name(hold.norad))")
+                setStatus(String(localized: "Paused for your selection of \(name(hold.norad))"))
                 return
             }
             manualHold = nil
@@ -1264,11 +1267,11 @@ final class AutoSwitchController: ObservableObject {
 
         let active = store.preferences.selectedNorad
         if let current = candidates.first(where: { $0.norad == active }), current.elevation >= rangeFloor {
-            setStatus("Tracking \(name(current.norad)) · priority \(current.rank + 1)")
+            setStatus(String(localized: "Tracking \(name(current.norad)) · priority \(current.rank + 1)"))
         } else if settings.priorities.isEmpty {
-            setStatus("Add priority satellites to start")
+            setStatus(String(localized: "Add priority satellites to start"))
         } else {
-            setStatus("Waiting for a priority satellite to reach \(ODFormat.angle(floor, decimals: 0))")
+            setStatus(String(localized: "Waiting for a priority satellite to reach \(ODFormat.angle(floor, decimals: 0))"))
         }
         refreshPlanIfNeeded(now: now, store: store)
     }
@@ -2025,12 +2028,16 @@ final class LiveActivityController: ObservableObject {
         for activity in pending { await activity.end(nil, dismissalPolicy: .immediate) }
         let minutes = Int((pass.aos.timeIntervalSince(start) / 60).rounded())
         let name = shortName(pass.satellite)
-        let title = minutes > 0 ? "\(name) pass in \(minutes) min" : "\(name) pass now"
-        var body = "AOS \(clock(pass.aos, utc: wanted.utc)), max \(Int(pass.maxElevation.rounded()))°"
-        if let switchAt = pass.switchAt { body += ", auto switch at \(clock(switchAt, utc: wanted.utc))" }
-        let alert = AlertConfiguration(title: LocalizedStringResource(String.LocalizationValue(title)),
-                                       body: LocalizedStringResource(String.LocalizationValue(body)),
-                                       sound: .default)
+        let title: LocalizedStringResource = minutes > 0 ? "\(name) pass in \(minutes) min" : "\(name) pass now"
+        let acquisition = clock(pass.aos, utc: wanted.utc)
+        let elevation = Int(pass.maxElevation.rounded())
+        let body: LocalizedStringResource
+        if let switchAt = pass.switchAt {
+            body = "AOS \(acquisition), max \(elevation)°, auto switch at \(clock(switchAt, utc: wanted.utc))"
+        } else {
+            body = "AOS \(acquisition), max \(elevation)°"
+        }
+        let alert = AlertConfiguration(title: title, body: body, sound: .default)
         let content = ActivityContent(state: wanted, staleDate: wanted.passChange(after: start) ?? pass.los,
                                       relevanceScore: scheduledRelevance)
         do {
@@ -2337,7 +2344,7 @@ final class WatchSyncService: NSObject, ObservableObject {
         let key = "\(inputs.usePriorities)|\(inputs.records.map(\.id))|\(inputs.observer.stableKey)|\(inputs.minElevation)|\(inputs.utc)|\(LiveActivityController.elementsFingerprint(inputs.records.map(\.epoch)))"
         let expired = firstLOS.map { $0 <= now } ?? false
         guard force || key != lastKey || expired || now.timeIntervalSince(lastSent) > Self.maxAge else { return }
-        let siteName = store.preferences.observer.name
+        let siteName = store.preferences.observer.displayName
         let payload = await Task.detached(priority: .utility) {
             Self.plan(inputs, siteName: siteName, now: now)
         }.value

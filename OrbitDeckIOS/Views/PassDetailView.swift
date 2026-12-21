@@ -51,10 +51,13 @@ struct PassDetailView: View {
                                         )
                                         .interpolationMethod(.catmullRom)
                                         .lineStyle(StrokeStyle(lineWidth: 2.5))
-                                        .foregroundStyle(by: .value("Illumination", point.sunlit ? "Sunlit" : "Eclipse"))
+                                        .foregroundStyle(by: .value("Illumination", String(localized: point.sunlit ? "Sunlit" : "Eclipse")))
                                     }
                                 }
-                                .chartForegroundStyleScale(["Sunlit": ODTheme.warning, "Eclipse": Color.indigo])
+                                .chartForegroundStyleScale([
+                                    String(localized: "Sunlit"): ODTheme.warning,
+                                    String(localized: "Eclipse"): Color.indigo
+                                ])
                                 .chartYScale(domain: 0...90)
                                 .chartYAxisLabel("Elevation (°)")
                                 .frame(height: 200)
@@ -62,9 +65,9 @@ struct PassDetailView: View {
                         }
 
                         SectionCard("Next pass") {
-                            PassTimeRow("AOS", pass.aos, valueColor: ODTheme.good)
-                            PassTimeRow("TCA", pass.tca)
-                            PassTimeRow("LOS", pass.los, valueColor: ODTheme.warning)
+                            PassTimeRow(String(localized: "AOS"), pass.aos, valueColor: ODTheme.good)
+                            PassTimeRow(String(localized: "TCA"), pass.tca)
+                            PassTimeRow(String(localized: "LOS"), pass.los, valueColor: ODTheme.warning)
                             MetricRow("Duration", ODFormat.duration(pass.duration))
                             MetricRow("Maximum elevation", ODFormat.angle(pass.maxElevation))
                             MetricRow("AOS azimuth", "\(ODFormat.angle(pass.aosAzimuth)) \(ODFormat.compass(pass.aosAzimuth))")
@@ -82,7 +85,7 @@ struct PassDetailView: View {
                                 MetricRow("Range rate", ODFormat.velocity(tcaLook.rangeRateKmS))
                                 MetricRow("Subpoint", String(format: "%.3f°, %.3f°", tcaLook.subLatitude, tcaLook.subLongitude))
                                 MetricRow("Altitude", ODFormat.units(String(format: "%.1f km", tcaLook.altitudeKm)))
-                                MetricRow("Illumination", tcaLook.sunlit ? "Sunlit" : "Eclipsed", valueColor: tcaLook.sunlit ? ODTheme.warning : ODTheme.muted)
+                                MetricRow("Illumination", String(localized: tcaLook.sunlit ? "Sunlit" : "Eclipsed"), valueColor: tcaLook.sunlit ? ODTheme.warning : ODTheme.muted)
                             }
                         }
                     }
@@ -92,7 +95,7 @@ struct PassDetailView: View {
                     ContentUnavailableView(
                         errorMessage == nil ? "No qualifying pass" : "Pass detail unavailable",
                         systemImage: "chart.xyaxis.line",
-                        description: Text(errorMessage ?? "No pass above the configured minimum elevation was found.")
+                        description: Text(errorMessage ?? String(localized: "No pass above the configured minimum elevation was found."))
                     )
                     .padding(.top, 40)
                 }

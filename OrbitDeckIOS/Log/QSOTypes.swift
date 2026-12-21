@@ -340,9 +340,9 @@ enum AwardRef {
     static func warning(_ raw: String, _ program: Program) -> String? {
         guard !isPlausible(raw, program) else { return nil }
         switch program {
-        case .pota: return "Doesn't look like a POTA park (e.g. US-1234 or K-1234)."
-        case .sota: return "Doesn't look like a SOTA summit (e.g. W4C/CM-001)."
-        case .wwff: return "Doesn't look like a WWFF reference (e.g. KFF-1234)."
+        case .pota: return String(localized: "Doesn't look like a POTA park (e.g. US-1234 or K-1234).")
+        case .sota: return String(localized: "Doesn't look like a SOTA summit (e.g. W4C/CM-001).")
+        case .wwff: return String(localized: "Doesn't look like a WWFF reference (e.g. KFF-1234).")
         }
     }
 

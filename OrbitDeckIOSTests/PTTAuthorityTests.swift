@@ -238,7 +238,8 @@ struct PTTAuthorityTests {
         #expect(radio.frames == ["key", "unkey"])
         #expect(ptt.holder == nil)
         #expect(forced?.0 == lease)
-        #expect(forced?.1.contains("maximum key time") == true)
+        let duration = String(localized: "\(5) s")
+        #expect(forced?.1 == String(localized: "keyed for \(duration) (maximum key time)"))
     }
 
     @Test func ownerLimitsAreCappedByTheGlobalMaximum() async {
